@@ -1,0 +1,243 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Casos de referencia de la rampa de la corta por guía (spec 032, T01; HU-032-1 a 4; CE-032-01 a 05; plan 032 §7.1).
+
+Cada clase tiene **el caso con sus cifras a mano** (del oráculo ``tests/support/pit_guide_hand.py``, independiente del producto), que
+se comprueban ya, y **el cable del motor**: mientras la pieza del motor que el CE necesita no exista, la prueba comprueba ese rojo
+(``ModuleNotFoundError`` del módulo, o la función que falta) en lugar de marcarse ``expectedFailure``, que la regla TST-07 y
+``tools/check.py`` no dan por verde. La tarea que crea la pieza **ve fallar el cable** y lo sustituye por la comparación del motor con
+estas cifras (si su tarea no completa el CE, lo pasa a la pieza que aún falte; nunca a un verde sin comparar):
+
+| CE | Pieza | Tarea |
+| --- | --- | --- |
+| CE-032-01, el eje | ``design.pit_guide_axis.seat`` | T04 |
+| CE-032-01, entronques y caras | ``design.pit_guide_insert.insert_steps`` | T09 |
+| CE-032-02 | ``design.pit_guide_axis.seat`` | T04 |
+| CE-032-03, revuelta, rellano y apartadero | ``design.pit_guide_axis.band_of`` | T08 (con la T07) |
+| CE-032-03, desmonte del apartadero | ``design.pit_guide_report.figures`` | T13 |
+| CE-032-04 | ``design.pit_guide_report.check`` | T12 |
+| CE-032-05 | ``design.pit_guide_report.figures`` | T13 (la T10 lo prueba antes en su unitaria) |
+"""
+
+from __future__ import annotations
+
+import math
+import unittest
+from fractions import Fraction
+
+import numpy as np
+
+from tests.support import pit_guide_hand as hand
+from tests.support.package import import_geoblender
+
+TOL_M = 1e-9
+SQRT3 = math.sqrt(3.0)
+
+
+def assert_engine_missing(test: unittest.TestCase, module: str, name: str, task: str) -> None:
+    """El rojo de un CE cuyo motor no existe: ``geoblender.<module>`` no se importa (``ModuleNotFoundError`` de ese mismo módulo) o no tiene
+    ``name``. Cuando la ``task`` lo crea, esto falla y la tarea pone aquí la comparación del motor con el oráculo."""
+    try:
+        found = import_geoblender(module)
+    except ModuleNotFoundError as error:
+        test.assertEqual(error.name, f"geoblender.{module}", "falla otra importación, no la del motor que falta")
+        return
+    test.assertFalse(hasattr(found, name), f"«{module}.{name}» ya existe: la {task} sustituye este cable por la comparación del motor "
+                                            "con el oráculo a mano (tests/support/pit_guide_hand.py)")
+
+
+def segments_cross(a: np.ndarray, b: np.ndarray, c: np.ndarray, d: np.ndarray) -> bool:
+    def side(p: np.ndarray, q: np.ndarray, r: np.ndarray) -> float:
+        return float((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]))
+    return side(a, b, c) * side(a, b, d) < 0 and side(c, d, a) * side(c, d, b) < 0
+
+
+class AxisOnTheFaceTest(unittest.TestCase):
+    """CE-032-01: la corta de seis bancos de 10 m, cara de 60° y berma de 5 m sobre el octógono irregular, y la guía de nueve vértices: rampa al
+    10 % del fondo (400 m) a la cresta del banco 4 (440 m), «ampliar», W = 8 m, margen 0,5 m, desvío 8 m, estaciones cada 5 m."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.pit = hand.ce01_pit()
+        cls.seat = hand.ce01_seat()
+
+    def test_the_018_ramps_do_not_fit(self) -> None:
+        """RF-032-04, CE-032-01: el caso es uno donde la espiral y el zig-zag de la 018 no caben: el lado más largo del fondo (60 m) no da
+        los ``h/g`` = 100 m de un tramo de zig-zag, y un vértice del fondo deja al eje de la espiral (a ``W/2`` del pie) un radio de 4 m,
+        menor que Rmín = 15 m. El fondo es convexo y sus lados miden de 43 a 60 m."""
+        ring = np.array(hand.CE01_FLOOR)
+        sides = np.hypot(*(np.roll(ring, -1, axis=0) - ring).T)
+        self.assertAlmostEqual(float(sides.max()), 60.0, delta=TOL_M)
+        self.assertGreater(float(sides.min()), 43.0)
+        self.assertLess(float(sides.max()), float(hand.HEIGHT_M / hand.GRADIENT))
+        self.assertLess(hand.WIDTH_M / 2, hand.CE01_RMIN_M)
+
+    def test_the_guide_is_valid(self) -> None:
+        """RF-032-03, CE-032-01: la guía no se corta a sí misma y queda dentro de la corta (a menos de 59,6 m del fondo, la coronación)."""
+        guide = np.array(hand.CE01_GUIDE)
+        crossings = [(i, j) for i in range(len(guide) - 1) for j in range(i + 2, len(guide) - 1)
+                     if segments_cross(guide[i], guide[i + 1], guide[j], guide[j + 1])]
+        self.assertEqual(crossings, [])
+        self.assertLess(float(self.pit.distance(guide).max()), 5 * hand.RUN_M + 10 / SQRT3)
+
+    def test_axis_by_hand(self) -> None:
+        """RF-032-04, CE-032-01: el eje asentado a mano: 81 estaciones, 12 vueltas, desvío real 7,0687 m (≤ 8 m), la cota de cada estación la de
+        la rasante en su abscisa (``400 + 0,1·s`` hasta 440 m), la cota tope a 400 m de eje y el eje entero de 414,617 m (lo que pasa de 400 m,
+        a 440 m)."""
+        seat = self.seat
+        self.assertEqual((len(seat.s), seat.iterations), (81, 12))
+        self.assertAlmostEqual(seat.deviation_m, 7.0687, delta=1e-4)
+        self.assertAlmostEqual(seat.length_m, 414.617, delta=1e-3)
+        self.assertLess(float(np.max(np.abs(seat.z - np.minimum(400.0 + 0.1 * seat.s, 440.0)))), TOL_M)
+        self.assertEqual(hand.ce01_grade().crossings([Fraction(440)]), (400,))
+
+    def test_band_edge_on_the_contour_and_band_in_cut(self) -> None:
+        """RF-032-04 (DIFF-032a), CE-032-01: en cada estación, la curva de nivel a la cota de la rasante (salvo en una berma), el borde del
+        lado del hueco a 0,5 m de ella hacia la roca y toda la banda (los dos bordes y el eje) en desmonte: ``S ≥ z``."""
+        seat = self.seat
+        on_berm = np.isclose((seat.z - hand.FLOOR_Z_M) % hand.HEIGHT_M, 0.0, atol=1e-9)
+        level = self.pit.surface(seat.contour)
+        self.assertLess(float(np.max(np.abs(level[~on_berm] - seat.z[~on_berm]))), 1e-8)
+        self.assertLess(float(np.max(np.abs(np.hypot(*(seat.edge - seat.contour).T) - hand.MARGIN_M))), TOL_M)
+        rock_edge = seat.axis + hand.WIDTH_M / 2 * seat.normal
+        for points in (seat.edge, seat.axis, rock_edge):
+            self.assertTrue(bool(np.all(self.pit.surface(points) >= seat.z - 1e-9)))
+
+    def test_the_seat_jumps_each_berm_it_crosses(self) -> None:
+        """RF-032-04, RF-032-10, CE-032-01: la rasante cruza las bermas 410, 420 y 430 a 100, 200 y 300 m; entre las dos estaciones que
+        las cruzan, la curva de nivel salta la berma (su distancia al fondo crece al menos B = 5 m)."""
+        seat = self.seat
+        distance = self.pit.distance(seat.contour)
+        for level in (410.0, 420.0, 430.0):
+            with self.subTest(berma=level):
+                i = int(np.nonzero((seat.z[:-1] < level) & (seat.z[1:] >= level))[0][0])
+                self.assertGreater(float(distance[i + 1] - distance[i]), hand.BERM_M)
+
+    def test_engine_axis(self) -> None:
+        """RF-032-04, CE-032-01: el eje del motor a ≤ 1 mm del de a mano en planta y en cota. Rojo hasta la T04."""
+        assert_engine_missing(self, "design.pit_guide_axis", "seat", "T04")
+
+    def test_engine_insertion(self) -> None:
+        """RF-032-09, RF-032-10, CE-032-01: cada berma que cruza la rampa entronca a su cota y ninguna cara pasa de α más la tolerancia.
+        Rojo hasta la T09."""
+        assert_engine_missing(self, "design.pit_guide_insert", "insert_steps", "T09")
+
+
+class ShiftedGuideTest(unittest.TestCase):
+    """CE-032-02: el primer tramo de la guía de CE-032-01 (50 m, paralelo al lado sur del fondo, a 6 m) desplazado hacia el hueco."""
+
+    def test_shifted_3_m_gives_the_same_axis(self) -> None:
+        """RF-032-04, CE-032-02: desplazado 3 m (dentro del desvío de 8 m) da el mismo eje a ≤ 10⁻⁹ m: el de la forma cerrada de la cara plana,
+        con el eje a ``4,5 + (z − 400)/tan α`` del pie y ``s = q·σ``."""
+        base = hand.ce01_seat(hand.ce02_guide(0.0))
+        moved = hand.ce01_seat(hand.ce02_guide(hand.CE02_SHIFT_OK_M))
+        self.assertLess(float(np.max(np.abs(base.axis - moved.axis))), TOL_M)
+        self.assertLess(float(np.max(np.abs(base.z - moved.z))), TOL_M)
+        s, z, offset = hand.plane_seat_by_formula(base.sigma, z_start=400.0, offset0_m=-1.5)
+        self.assertLess(float(np.max(np.abs(base.s - s))), TOL_M)
+        self.assertLess(float(np.max(np.abs(base.offset - offset))), TOL_M)
+        self.assertLess(float(np.max(np.abs(base.axis[:, 1] + 4.5 + (z - 400.0) / SQRT3))), TOL_M)
+
+    def test_shifted_beyond_the_deviation_is_rejected(self) -> None:
+        """RF-032-04, CE-032-02: desplazado 12 m, se rechaza en la última estación, (55, 6), con el desvío que haría falta:
+        ``10,5 + 5·q/tan α`` = 13,3916 m."""
+        with self.assertRaises(hand.SeatRejected) as caught:
+            hand.ce01_seat(hand.ce02_guide(hand.CE02_SHIFT_FAR_M))
+        self.assertEqual(caught.exception.station, 10)
+        self.assertEqual(tuple(caught.exception.point), (55.0, 6.0))
+        self.assertAlmostEqual(caught.exception.needed_m, 10.5 + 5.0 * hand.DRIFT_Q / SQRT3, delta=TOL_M)
+        self.assertAlmostEqual(caught.exception.needed_m, 13.3916, delta=1e-4)
+
+    def test_engine(self) -> None:
+        """RF-032-04, CE-032-02: el motor da el mismo eje (≤ 1 mm) y el mismo rechazo con su lugar y su desvío. Rojo hasta la T04."""
+        assert_engine_missing(self, "design.pit_guide_axis", "seat", "T04")
+
+
+class SwitchbackLandingTurnoutTest(unittest.TestCase):
+    """CE-032-03: la revuelta en rellano (Ri = 10 m, Δ = 2 m, W = 8 m) con su isla en la berma ancha, y el rellano y el apartadero."""
+
+    def test_switchback_by_hand(self) -> None:
+        """RF-032-13, CE-032-03: ``Re = 16`` m, tangente ``16·(2 + √3)`` = 59,713 m, arco ``40π/3`` = 41,888 m, cota de salida 410 m en
+        rellano y ``410 + 0,05·40π/3`` = 412,094 m al 5 %, y la banda de la revuelta ``125π`` m²."""
+        sb = hand.ce03_switchback()
+        self.assertEqual(sb.radius_m, 16.0)
+        self.assertAlmostEqual(sb.tangent_m, 59.7128, delta=1e-4)
+        self.assertAlmostEqual(sb.arc_m, 41.8879, delta=1e-4)
+        self.assertEqual(hand.CE03_SWITCHBACK_Z_M + 0.0 * sb.arc_m, 410.0)
+        self.assertAlmostEqual(hand.CE03_SWITCHBACK_Z_M + hand.CE03_SWITCHBACK_GRADIENT * sb.arc_m, 412.0944, delta=1e-4)
+        self.assertAlmostEqual(hand.switchback_band_area(sb), 125 * math.pi, delta=TOL_M)
+
+    def test_island_on_the_berm_below(self) -> None:
+        """RF-032-13, RF-032-15, CE-032-03: la isla (centro a 28 m, radio 10 m) cae entera sobre la berma ancha de 410 m; con el vértice 14 m
+        más al sur, no: su punto más bajo está a ``400 + 4·√3`` m y del centro a la cresta hay 8,2265 m (hacen falta 10)."""
+        sb = hand.ce03_switchback()
+        self.assertEqual(hand.CE03_WALL.lowest_on_disc(sb.center, hand.CE03_INNER_M), 410.0)
+        moved = hand.switchback((100.0, -2.0), (0.0, -2.0), (hand.CE03_AFTER[0], 48.0), inner_m=hand.CE03_INNER_M, width_m=hand.WIDTH_M,
+                                widening_m=hand.CE03_WIDENING_M)
+        self.assertAlmostEqual(float(moved.center[1]), 14.0, delta=TOL_M)
+        self.assertAlmostEqual(hand.CE03_WALL.lowest_on_disc(moved.center, hand.CE03_INNER_M), 400.0 + 4.0 * SQRT3, delta=TOL_M)
+        self.assertAlmostEqual(float(moved.center[1]) - 10 / SQRT3, 8.2265, delta=1e-4)
+
+    def test_landing_and_turnout_by_hand(self) -> None:
+        """RF-032-06, RF-032-14, CE-032-03: el rellano de 20 m a 405 m (90 m con pendiente, 110 m de eje) y el apartadero de 15 × 4 m (60 m²)
+        con su desmonte, 351,77 m³ (300 m³ de retranquear la cara 4 m a lo largo de 15 m y lo de sus dos extremos), convergido a ≤ 10⁻⁴."""
+        grade = hand.CE03_GRADE
+        self.assertEqual((grade.ramp_m, grade.landings_m, grade.axis_m), (90, 20, 110))
+        self.assertEqual(hand.rectangle_area(hand.CE03_TURNOUT_LENGTH_M, hand.CE03_TURNOUT_WIDTH_M), 60.0)
+        fine, coarse = hand.ce03_turnout_cut_m3(0.1), hand.ce03_turnout_cut_m3(0.2)
+        self.assertAlmostEqual(fine, 351.77, delta=0.05)
+        self.assertLess(abs(fine / coarse - 1.0), 1e-4)
+        self.assertGreater(fine, hand.CE03_TURNOUT_WIDTH_M * 5.0 * hand.CE03_TURNOUT_LENGTH_M)
+
+    def test_engine_band(self) -> None:
+        """RF-032-13, RF-032-14, CE-032-03: el motor da Re, la longitud y las cotas de la revuelta a ≤ 1 mm, y las longitudes del rellano y del
+        apartadero. Rojo hasta la T08 (con la revuelta de la T07)."""
+        assert_engine_missing(self, "design.pit_guide_axis", "band_of", "T08")
+
+    def test_engine_turnout_cut(self) -> None:
+        """RF-032-14, CE-032-03: el desmonte del apartadero del motor a ≤ 0,1 % del de a mano. Rojo hasta la T13."""
+        assert_engine_missing(self, "design.pit_guide_report", "figures", "T13")
+
+
+class FillAndOutsideTest(unittest.TestCase):
+    """CE-032-04: la banda que sube sobre una berma llana sin cara que excavar y la que sale del límite."""
+
+    def test_fill_by_hand(self) -> None:
+        """RF-032-16, CE-032-04: 8 m de banda que sube al 10 % 60 m desde la berma, con 0,5 m de tolerancia: terraplén desde los 5 m, 55 m de
+        largo y ``8·0,1·(60² − 5²)/2`` = 1.430 m³."""
+        found = hand.fill_wedge(hand.WIDTH_M, float(hand.GRADIENT), hand.CE04_LENGTH_M, hand.CE04_TOLERANCE_M)
+        self.assertEqual((found.start_m, found.length_m), (5.0, 55.0))
+        self.assertAlmostEqual(found.volume_m3, 1430.0, delta=1e-9)
+
+    def test_outside_by_hand(self) -> None:
+        """RF-032-17, CE-032-04: la misma banda bajo el terreno a 410 m, cortada a 50 m por el límite: 10 m, 80 m² y 360 m³ de banda fuera."""
+        found = hand.band_outside(hand.WIDTH_M, float(hand.GRADIENT), hand.FLOOR_Z_M, hand.CE04_TERRAIN_Z_M, hand.CE04_LIMIT_M,
+                                  hand.CE04_LENGTH_M)
+        self.assertEqual(found, (10.0, 80.0, 360.0))
+
+    def test_engine(self) -> None:
+        """RF-032-16, RF-032-17, CE-032-04: el hallazgo en terraplén del motor con su volumen a ≤ 0,1 % (celdas de ≤ 1 m) y el rechazo por
+        el límite con su volumen de banda fuera. Rojo hasta la T12."""
+        assert_engine_missing(self, "design.pit_guide_report", "check", "T12")
+
+
+class InsideTest(unittest.TestCase):
+    """CE-032-05: la rampa «dentro» en la pared de un banco (terreno a 410 m), de 400 a 408 m al 10 %, sin margen."""
+
+    def test_volumes_by_hand(self) -> None:
+        """RF-032-11, CE-032-05: no excava nada (0 m³) y deja 2.696,1 m³: los ``W·g·L²/2`` = 2.560 m³ de la cara trasladada ``W`` hacia el
+        hueco a lo largo de la rampa y el cono de su extremo; convergido a ≤ 10⁻⁴."""
+        cut, left = hand.ce05_volumes_m3(0.1)
+        _, coarse = hand.ce05_volumes_m3(0.2)
+        self.assertEqual(cut, 0.0)
+        self.assertAlmostEqual(left, 2696.1, delta=0.05)
+        self.assertLess(abs(left / coarse - 1.0), 1e-4)
+        self.assertGreater(left, hand.WIDTH_M * float(hand.GRADIENT) * 80.0 ** 2 / 2)
+
+    def test_engine(self) -> None:
+        """RF-032-11, CE-032-05: el motor no excava fuera de la corta sin rampa (0 m³ con media celda) y deja el volumen de a mano a ≤ 0,1 %.
+        Rojo hasta la T13 (la T10 lo prueba antes en su unitaria)."""
+        assert_engine_missing(self, "design.pit_guide_report", "figures", "T13")
+
+
+if __name__ == "__main__":
+    unittest.main()
