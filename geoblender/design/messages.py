@@ -4014,6 +4014,78 @@ CATALOG: tuple[Message, ...] = (
         "de diseño ({limit} %) (x = {x} m, y = {y} m); el eje no se corrige.",
         "warning",
     ),
+    # La revuelta en rellano de la rampa por guía (spec 032, T07; RF-032-13 y 15; plan 032 A4; UI-09): cuál, por qué, lo necesario y lo
+    # disponible y el lugar, con qué hacer. -----------------------------------------------------------------------------------------------
+    Message(
+        "des.pit_guide_switchback_vertex",
+        "Ramp «{profile}»: in «{field}» vertex {vertex} cannot take a switchback: a switchback goes at an inner vertex of the guide line, "
+        "by its number in the layer and in the order of the guide ({vertices}); mark another vertex or edit the guide in its layer; "
+        "nothing is calculated with this ramp.",
+        "Rampa «{profile}»: en «{field}» el vértice {vertex} no admite una revuelta: una revuelta va en un vértice interior de la línea "
+        "de la guía, por su número en la capa y en el orden de la guía ({vertices}); marque otro vértice o edite la guía en su capa; "
+        "no se calcula nada con esta rampa.",
+    ),
+    Message(
+        "des.pit_guide_switchback_angle",
+        "Ramp «{profile}»: in «{field}» the guide turns {angle}° at vertex {vertex} (x = {x} m, y = {y} m), and a switchback needs a "
+        "turn of more than 0° and less than 180° between the two stretches that meet there; move the vertex or remove the switchback; "
+        "nothing is calculated with this ramp.",
+        "Rampa «{profile}»: en «{field}» la guía gira {angle}° en el vértice {vertex} (x = {x} m, y = {y} m), y una revuelta necesita "
+        "un giro de más de 0° y menos de 180° entre los dos tramos que llegan a él; mueva el vértice o quite la revuelta; no se calcula "
+        "nada con esta rampa.",
+    ),
+    Message(
+        "des.pit_guide_switchback_radius",
+        "Ramp «{profile}»: in «{field}» the switchback at vertex {vertex} (x = {x} m, y = {y} m) has an axis radius of {available} m "
+        "(inner radius {inner} m, half the band {half_width} m and widening {widening} m), less than the minimum radius of the road "
+        "profile «{road}» ({needed} m); raise the inner radius to {inner_min} m or more or the widening; nothing is calculated with "
+        "this ramp.",
+        "Rampa «{profile}»: en «{field}» la revuelta del vértice {vertex} (x = {x} m, y = {y} m) tiene un radio de eje de {available} m "
+        "(radio interior {inner} m, media banda {half_width} m y sobreancho {widening} m), menor que el radio mínimo del perfil de pista "
+        "«{road}» ({needed} m); suba el radio interior a {inner_min} m o más o el sobreancho; no se calcula nada con esta rampa.",
+    ),
+    Message(
+        "des.pit_guide_switchback_tangent",
+        "Ramp «{profile}»: in «{field}» the switchback at vertex {vertex} (x = {x} m, y = {y} m), with an axis radius of {radius} m "
+        "and a turn of {angle}°, needs {needed} m of straight axis next to the vertex for its tangent, and only {available} m fit up "
+        "to the nearest curve, switchback or end; lengthen the stretches of the guide that meet there, open the turn or lower the "
+        "inner radius; nothing is calculated with this ramp.",
+        "Rampa «{profile}»: en «{field}» la revuelta del vértice {vertex} (x = {x} m, y = {y} m), con un radio de eje de {radius} m y "
+        "un giro de {angle}°, necesita {needed} m de eje recto junto al vértice para su tangente, y solo caben {available} m hasta la "
+        "curva, la revuelta o el extremo más próximos; alargue los tramos de la guía que llegan a él, abra el giro o baje el radio "
+        "interior; no se calcula nada con esta rampa.",
+    ),
+    Message(
+        "des.pit_guide_switchback_island",
+        "Ramp «{profile}»: in «{field}» the island of the switchback at vertex {vertex} (the circle of radius {needed} m around "
+        "x = {x} m, y = {y} m) does not lie on the berm below, at level {berm} m: the berm only reaches {available} m from its centre "
+        "(tolerance {tolerance} m); move the vertex, change the level of the switchback or lower the inner radius; nothing is "
+        "calculated with this ramp.",
+        "Rampa «{profile}»: en «{field}» la isla de la revuelta del vértice {vertex} (el círculo de radio {needed} m alrededor de "
+        "x = {x} m, y = {y} m) no queda sobre la berma de debajo, a la cota {berm} m: la berma solo llega a {available} m de su centro "
+        "(tolerancia {tolerance} m); mueva el vértice, cambie la cota de la revuelta o baje el radio interior; no se calcula nada con "
+        "esta rampa.",
+    ),
+    Message(
+        "des.pit_guide_switchback_outside",
+        "Ramp «{profile}»: in «{field}» the band of the switchback at vertex {vertex} reaches {needed} m from the centre of its island "
+        "and leaves the limit at {available} m (x = {x} m, y = {y} m); move the vertex or lower the inner radius or the widening; "
+        "nothing is calculated with this ramp.",
+        "Rampa «{profile}»: en «{field}» la banda de la revuelta del vértice {vertex} llega a {needed} m del centro de su isla y sale "
+        "del límite a {available} m (x = {x} m, y = {y} m); mueva el vértice o baje el radio interior o el sobreancho; no se calcula "
+        "nada con esta rampa.",
+    ),
+    Message(
+        "des.pit_guide_switchback_place",
+        "Ramp «{profile}»: in «{field}» the switchback at vertex {vertex} would start {station} m from the start of the axis (level "
+        "{z} m, x = {x} m, y = {y} m), and with its gradient it only fits from {low} m (the start of the axis or the end of the "
+        "previous landing or switchback) to {high} m (beyond, it would pass the top level); move the vertex, raise the top level or "
+        "lower the gradient of the switchback; nothing is calculated with this ramp.",
+        "Rampa «{profile}»: en «{field}» la revuelta del vértice {vertex} empezaría a {station} m del comienzo del eje (cota {z} m, "
+        "x = {x} m, y = {y} m), y con su pendiente solo cabe desde {low} m (el comienzo del eje o el final del rellano o la revuelta "
+        "anterior) hasta {high} m (más allá pasaría de la cota tope); mueva el vértice, suba la cota tope o baje la pendiente de la "
+        "revuelta; no se calcula nada con esta rampa.",
+    ),
     Message(
         "des.pit_rose_gap",
         "Slope rose «{profile}»: there is a gap between {from_deg}° and {to_deg}°; the ranges must cover 0° to 360° without gaps.",

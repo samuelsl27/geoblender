@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """El eje de una rampa por guía (spec 032; HU-032-1; plan 032 §5.3.1 y §5.4): por ahora, **el asiento en la cara** (T04; RF-032-04 con la
-DIFF-032a; A2), **las curvas horizontales** (T05; RF-032-05; A3) y **la rasante** con sus rellanos y acuerdos y la comprobación del eje 3D
-de la 017 (T06; RF-032-06 a 08; A4). La revuelta (A4) y la banda (A5) vienen en las T07 y T08.
+DIFF-032a; A2), **las curvas horizontales** (T05; RF-032-05; A3), **la rasante** con sus rellanos y acuerdos y la comprobación del eje 3D
+de la 017 (T06; RF-032-06 a 08; A4) y **la revuelta en rellano** (T07; RF-032-13 y 15; A4). La banda (A5) viene en la T08.
 
 **El asiento** (:func:`seat`). La cara es la superficie de la corta **sin rampas por guía** (H-1), una función de los puntos en planta
 (:data:`Face`; la de la rejilla del proyecto, :func:`grid_face`, por interpolación bilineal entre centros de celda, la misma regla que la 017).
@@ -52,6 +52,19 @@ eje 3D de la 017 (``road_gradient.check_axis_3d``, RF-017-18): cada tramo sobre 
 avisa (``des.pit_ramp_mean_gradient``) y pide la confirmación de RF-017-17 (``pit_ramp.confirm_mean``, la de la 018); el eje **no se
 corrige**. Rechazos: ``des.pit_guide_landing_place``, ``des.pit_guide_axis_short`` y ``des.pit_guide_vertical_curve``.
 
+**La revuelta en rellano** (:func:`switchback_turns`, :func:`check_switchbacks`; A4, RF-032-13 y 15). Los vértices de revuelta se dan por
+su número en la capa (H-5) y :func:`check_switchback_vertices` los comprueba antes de asentar (``des.pit_guide_switchback_vertex``, N-7). El
+asiento hace de cada uno una estación y da a cada tramo entre revueltas **su** lado de la roca (una guía que se invierte la tiene a un lado y
+luego al otro); el eje con curvas se parte en ellos (A3). En cada uno, el eje es un **arco de radio de eje** ``Re = Ri + W/2 + Δ`` tangente al
+último tramo recto que llega y al primero que sale (tangente ``T = Re·tan(|δ|/2)``, longitud ``Re·|δ|``, centro del lado del giro), con la
+pendiente ``g_r`` de la revuelta en la rasante (0 %: rellano a la cota donde empieza); :func:`guide_axis` lo mete en el eje entero entre los
+tramos recortados en su tangente, con estaciones cada ``w`` m. **La isla**, el círculo de radio ``Ri`` del mismo centro, tiene que caer sobre la
+**berma de debajo** (la más alta que no pasa de la cota de entrada): la cara a esa cota en todo el círculo, medida por rayos desde el centro
+con la tolerancia que se dé (media celda en la rejilla). Rechazos, con cuál, por qué, lo necesario, lo disponible y el lugar:
+``des.pit_guide_switchback_radius`` (``Re`` < Rmín: no baja de Rmín, D-5), ``_angle`` (sin giro o de 180°), ``_tangent`` (la tangente no
+cabe en el tramo recto), ``_island``, ``_outside`` (la banda de la revuelta, de ``Ri`` a ``Re + W/2``, fuera del límite) y ``_place`` (la
+revuelta empieza dentro del rellano anterior o pasaría de la tope).
+
 Python puro (nivel 8): numpy y lo de ``design``.
 """
 
@@ -79,6 +92,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "CONVERGED_M",
+    "ISLAND_RAYS",
     "MARGIN_TOWARD_ROCK",
     "MAX_ITERATIONS",
     "REACH_EXTRA_M",
@@ -89,12 +103,16 @@ __all__ = [
     "LevelLine",
     "PlacedLanding",
     "Seat",
+    "SwitchbackTurn",
     "VerticalCurve",
+    "check_switchback_vertices",
+    "check_switchbacks",
     "fit_curves",
     "grid_face",
     "guide_axis",
     "level_line",
     "seat",
+    "switchback_turns",
 ]
 
 Face = Callable[[np.ndarray], np.ndarray]
@@ -125,7 +143,8 @@ class Seat:
     de la guía ``guide`` y su normal unitaria hacia la roca ``normal``, el punto ``contour`` de la curva de nivel, el borde asentado ``edge`` (del
     lado del hueco en «ampliar», del de la roca en «dentro»), el eje ``axis``, su desvío con signo respecto de la guía ``offset`` (m, + hacia la
     roca), la abscisa del eje ``s`` (m) y su cota ``z`` (m); ``iterations``, las vueltas hasta converger; ``rock``, el lado de la roca
-    (``"right"`` o ``"left"`` del sentido de la guía); ``mode``, el modo."""
+    (``"right"`` o ``"left"`` del sentido de la guía; el del primer tramo); ``mode``, el modo; ``rocks``, el lado de la roca de cada tramo
+    entre revueltas (T07: una guía que se invierte en una revuelta la tiene a un lado en un tramo y al otro en el siguiente)."""
 
     sigma: np.ndarray
     guide: np.ndarray
@@ -139,6 +158,7 @@ class Seat:
     iterations: int
     rock: str
     mode: str
+    rocks: tuple[str, ...] = ()
 
     @property
     def deviation_m(self) -> float:
@@ -173,15 +193,23 @@ def _positive(value: float, what: str, *, zero: bool = False) -> float:
     return number
 
 
-def _stations(points: np.ndarray, station_m: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """``(σ, puntos, normales a la derecha)`` de las estaciones de la guía (``points``, locales): la normal del tramo; en un vértice interior,
-    la bisectriz de las de sus dos tramos."""
+def _stations(points: np.ndarray, station_m: float, breaks: Sequence[int] = ()
+              ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """``(σ, puntos, normales a la derecha, tramo, normales de los tramos)`` de las estaciones de la guía (``points``, locales): la normal del
+    tramo; en un vértice interior, la bisectriz de las de sus dos tramos. Los vértices de revuelta (``breaks``, sus índices en ``points``)
+    son también estaciones (si no lo son ya), para que el eje se parta exactamente en ellos (A3, A4)."""
     legs = np.diff(points, axis=0)
     lengths = np.hypot(legs[:, 0], legs[:, 1])
     units = legs / lengths[:, None]
     right = np.column_stack([units[:, 1], -units[:, 0]])
     cum = np.concatenate([[0.0], np.cumsum(lengths)])
     sigma = np.array(stations_for(float(cum[-1]), station_m))
+    for j in breaks:
+        near = int(np.argmin(np.abs(sigma - cum[j])))
+        if abs(sigma[near] - cum[j]) <= _VERTEX_TOL_M:
+            sigma[near] = cum[j]
+        else:
+            sigma = np.sort(np.append(sigma, cum[j]))
     leg = np.clip(np.searchsorted(cum, sigma, side="right") - 1, 0, len(legs) - 1)
     found = points[leg] + (sigma - cum[leg])[:, None] * units[leg]
     normals = right[leg].copy()
@@ -190,7 +218,23 @@ def _stations(points: np.ndarray, station_m: float) -> tuple[np.ndarray, np.ndar
         if np.any(at):
             bisector = right[j - 1] + right[j]
             normals[at] = bisector / math.hypot(*bisector)
-    return sigma, found, normals
+    return sigma, found, normals, leg, right
+
+
+def check_switchback_vertices(guide: Guide, vertices: Sequence[int]) -> tuple[int, ...]:
+    """Los índices en ``guide.points`` de los vértices de revuelta ``vertices`` (sus números en la capa, H-5; N-7). Cada uno tiene que ser
+    el número de un **vértice interior** de la guía (no un extremo, ni uno que no existe, ni el repetido que se quitó al leerla) y van en el
+    orden de la guía, sin repetirse; si no, ``DesignError`` ``des.pit_guide_switchback_vertex`` con el número y los que valen (RF-032-15;
+    nada se registra)."""
+    inner = guide.numbers[1:-1]
+    found: list[int] = []
+    for number in vertices:
+        if number not in inner or (found and guide.numbers.index(number) <= found[-1]):
+            raise DesignError("des.pit_guide_switchback_vertex", obj=f"Rampa «{guide.ramp}»",
+                              field=pitramp_key(guide.code, PitRampParam.SWITCHBACKS), value=number, profile=guide.ramp, vertex=number,
+                              vertices=", ".join(str(item) for item in inner) or "—")
+        found.append(guide.numbers.index(number))
+    return tuple(found)
 
 
 def _rock_side(face: Callable[[np.ndarray], np.ndarray], points: np.ndarray, right: np.ndarray, reach: float) -> float:
@@ -233,13 +277,17 @@ def _frozen(array: np.ndarray) -> np.ndarray:
 
 
 def seat(guide: Guide, face: Face, *, gradient_pct: float, deviation_m: float, margin_m: float, half_width_m: float, mode: str,
-         station_m: float, levels: Callable[[np.ndarray], np.ndarray] | None = None) -> Seat:
+         station_m: float, levels: Callable[[np.ndarray], np.ndarray] | None = None, switchbacks: Sequence[int] = ()) -> Seat:
     """El eje de la rampa de ``guide`` asentado en la cara ``face`` (A2 con la DIFF-032a; el método, en el módulo): la rasante sube con
     ``gradient_pct`` (%) desde la cota de arranque de la guía hasta la tope; ``deviation_m``, el desvío máximo del eje respecto de la guía (m);
     ``margin_m``, el margen del borde de la banda (m); ``half_width_m``, el semiancho de la banda ``W/2`` (m); ``mode``, ``"widen"`` («ampliar»)
     o ``"inside"`` («dentro»); ``station_m``, el paso de las estaciones (m, el de la 017); ``levels``, la rasante provisional (la cota en
-    cada abscisa del eje; A4: :meth:`LevelLine.at` con ``curves=False``, con sus rellanos), y sin ella ``z₀ + g·s`` hasta la tope. Rechaza con ``des.pit_guide_no_contour``,
+    cada abscisa del eje; A4: :meth:`LevelLine.at` con ``curves=False``, con sus rellanos), y sin ella ``z₀ + g·s`` hasta la tope.
+    ``switchbacks``, los números en la capa de los vértices de revuelta (T07; :func:`check_switchback_vertices` los comprueba antes de
+    nada): cada uno es una estación, cada tramo entre revueltas tiene **su** lado de la roca y la normal del vértice es la bisectriz de las
+    normales hacia la roca de sus dos tramos. Rechaza con ``des.pit_guide_switchback_vertex``, ``des.pit_guide_no_contour``,
     ``des.pit_guide_deviation`` o ``des.pit_guide_seat_diverges``; un valor fuera de su dominio es un error del programa (``ValueError``)."""
+    breaks = check_switchback_vertices(guide, switchbacks)
     if mode not in PIT_GUIDE_MODES:
         raise ValueError(f"el modo de la rampa por guía es {' o '.join(PIT_GUIDE_MODES)}, no {mode!r}")
     gradient = _positive(gradient_pct, "la pendiente") / 100.0
@@ -263,9 +311,23 @@ def seat(guide: Guide, face: Face, *, gradient_pct: float, deviation_m: float, m
     margin_shift = MARGIN_TOWARD_ROCK[mode] * margin
     shift = margin_shift + (half if mode == "widen" else -half)
     reach = allowed + abs(shift) + REACH_EXTRA_M
-    sigma, points, right = _stations(local, step)
-    side = _rock_side(local_face, points, right, reach)
-    normals = side * right
+    sigma, points, right, leg, leg_right = _stations(local, step, breaks)
+    cum = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(local, axis=0).T))])
+    run = np.searchsorted(np.asarray(breaks, dtype=np.intp), leg, side="right")
+    corner = np.zeros(len(sigma), dtype=bool)
+    for j in breaks:
+        corner |= np.abs(sigma - cum[j]) <= _VERTEX_TOL_M
+    sides = []
+    for k in range(len(breaks) + 1):
+        own = (run == k) & ~corner
+        own = own if np.any(own) else run == k
+        sides.append(_rock_side(local_face, points[own], right[own], reach))
+    normals = np.asarray(sides)[run][:, None] * right
+    for k, j in enumerate(breaks):
+        bisector = sides[k] * leg_right[j - 1] + sides[k + 1] * leg_right[j]
+        size = math.hypot(*bisector)
+        normals[np.abs(sigma - cum[j]) <= _VERTEX_TOL_M] = bisector / size if size > _VERTEX_TOL_M else sides[k + 1] * leg_right[j]
+    side = sides[0]
     field = pitramp_key(guide.code, PitRampParam.DEVIATION)
     s = sigma.copy()
     moved = math.inf
@@ -291,7 +353,8 @@ def seat(guide: Guide, face: Face, *, gradient_pct: float, deviation_m: float, m
             contour = points + ts[:, None] * normals
             return Seat(_frozen(sigma), _frozen(points + origin), _frozen(normals), _frozen(contour + origin),
                         _frozen(contour + margin_shift * normals + origin), _frozen(axis + origin), _frozen(offset), _frozen(s_new),
-                        _frozen(rasante(s_new)), iteration, "right" if side > 0 else "left", mode)
+                        _frozen(rasante(s_new)), iteration, "right" if side > 0 else "left", mode,
+                        tuple("right" if item > 0 else "left" for item in sides))
         s = s_new
     raise DesignError("des.pit_guide_seat_diverges", obj=f"Rampa «{guide.ramp}»", field=pitramp_key(guide.code, PitRampParam.GUIDE),
                       value=guide.fid, profile=guide.ramp, iterations=MAX_ITERATIONS, moved=round(moved, 3), tolerance=CONVERGED_M,
@@ -398,6 +461,153 @@ def fit_curves(guide: Guide, seated: Seat, profile: RoadProfile, *, margin_m: fl
     if offenders:
         raise RadiusBelowMinimum(offenders, profile.min_radius_m).error(layer=layer, entity=guide.ramp, profile=profile) from None
     return CurvedAxis(tuple(runs), tuple(lines), bounds[:-1], breaks, tolerance, tuple(notices))
+
+
+# --- La revuelta en rellano (A4; T07) --------------------------------------------------------------------------------------
+
+
+_TURN_TOL_RAD = 1e-9
+"""Un giro de menos de esto (rad) o a menos de esto de 180° no admite una revuelta tangente a sus dos tramos."""
+_FIT_TOL_M = 1e-9
+"""La tolerancia (m) de las medidas de la revuelta frente a lo que cabe (Rmín, el tramo recto, la berma, el límite)."""
+_BERM_TOL_M = 1e-6
+"""La tolerancia en cota (m) de la cara frente a la berma de debajo: la berma de una rejilla, a su cota salvo el redondeo."""
+ISLAND_RAYS = 720
+"""Los rayos (uno cada medio grado) con que se mide hasta dónde la isla cae sobre la berma de debajo y la banda de la revuelta dentro del
+límite: el error del rayo de en medio es ``r·(1 − cos 0,25°)`` < 10⁻⁵·r."""
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class SwitchbackTurn:
+    """Una revuelta en rellano (A4; RF-032-13): el ``vertex`` de la guía (su número en la capa), el radio interior ``Ri`` (``inner_m``),
+    el sobreancho ``Δ`` (``widening_m``), el semiancho de la banda ``W/2`` (``half_width_m``) y el **radio de eje** ``Re = Ri + W/2 + Δ``
+    (``radius_m``), todos en m; la pendiente en la revuelta ``g_r`` (``gradient_pct``, %; 0 = rellano); el giro ``δ`` (``deflection_rad``,
+    con signo: + a la izquierda, antihorario), la tangente ``T = Re·tan(|δ|/2)`` y el arco ``Re·|δ|`` (m); el vértice del eje asentado
+    (``corner``), el centro de la isla (``center``) y los puntos de tangencia de entrada (``start``) y de salida (``end``), absolutos float64 de
+    solo lectura; la abscisa del comienzo del arco en el eje entero (``start_m``, m) y, en el eje con su rasante (:func:`guide_axis`), la cota
+    de la rasante al entrar y al salir (``level_in_m`` y ``level_out_m``, m; la poligonal, sin acuerdos)."""
+
+    vertex: int
+    inner_m: float
+    widening_m: float
+    half_width_m: float
+    radius_m: float
+    gradient_pct: float
+    deflection_rad: float
+    tangent_m: float
+    arc_m: float
+    corner: np.ndarray
+    center: np.ndarray
+    start: np.ndarray
+    end: np.ndarray
+    start_m: float
+    level_in_m: float = math.nan
+    level_out_m: float = math.nan
+
+    @property
+    def end_m(self) -> float:
+        """La abscisa del final del arco en el eje entero (m)."""
+        return self.start_m + self.arc_m
+
+    @property
+    def outer_m(self) -> float:
+        """El radio del borde exterior de la banda en la revuelta (m): ``Re + W/2`` (la banda va de ``Ri`` a él: el sobreancho, por dentro)."""
+        return self.radius_m + self.half_width_m
+
+    @property
+    def deflection_deg(self) -> float:
+        """El giro en valor absoluto (°)."""
+        return math.degrees(abs(self.deflection_rad))
+
+    def at(self, t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """El punto (absoluto, ``(n, 2)``) y el azimut (rad, desde el norte en sentido horario) del arco a ``t`` m de su comienzo."""
+        along = np.asarray(t, dtype=np.float64)
+        sign = math.copysign(1.0, self.deflection_rad)
+        turn = sign * along / self.radius_m
+        local = np.asarray(self.start, dtype=np.float64) - self.corner
+        centre = np.asarray(self.center, dtype=np.float64) - self.corner
+        rel = local - centre
+        cos, sin = np.cos(turn), np.sin(turn)
+        points = np.column_stack([centre[0] + rel[0] * cos - rel[1] * sin, centre[1] + rel[0] * sin + rel[1] * cos]) + self.corner
+        heading = self.start - self.corner
+        tangent = -np.asarray(heading, dtype=np.float64) / max(math.hypot(*heading), _FIT_TOL_M)
+        return points, math.atan2(tangent[0], tangent[1]) - turn
+
+
+def _straights(run: Axis) -> tuple[float, float]:
+    """Lo recto al comienzo y al final de un tramo del eje con curvas (m): hasta su primera curva y desde su última (todo, sin curvas)."""
+    if not run.curves:
+        return run.length_m, run.length_m
+    last = run.curves[-1]
+    return run.curves[0].station_m, run.length_m - (last.station_m + last.length_m)
+
+
+def switchback_turns(guide: Guide, curved: CurvedAxis, profile: RoadProfile, switchbacks: object, *, half_width_m: float
+                     ) -> tuple[SwitchbackTurn, ...]:
+    """Las revueltas en rellano del eje con curvas ``curved`` de ``guide`` (A4; RF-032-13; el método, en el módulo), una por vértice de
+    ``switchbacks`` (``pit_ramp_def.Switchbacks``: los vértices, ``Ri``, ``Δ`` y ``g_r``) en el orden de los cortes del eje: en cada una, el
+    arco de radio ``Re = Ri + W/2 + Δ`` (``half_width_m`` = ``W/2``) tangente al último tramo recto del eje que llega al vértice y al primero
+    que sale, con el centro del lado del giro (la isla). Rechazos (RF-032-15; UI-09; nada se registra ni se cambia), con el vértice, las
+    medidas necesaria y disponible y el lugar: ``des.pit_guide_switchback_radius`` (``Re`` < Rmín del perfil de pista ``profile``; el radio no
+    baja de Rmín, D-5), ``des.pit_guide_switchback_angle`` (un vértice sin giro o de 180°) y ``des.pit_guide_switchback_tangent`` (la tangente
+    no cabe en el tramo recto del eje junto al vértice: hasta la curva de la 017 o la revuelta más próximas). ``ValueError`` si los vértices no
+    son los cortes del eje o un valor está fuera de su dominio (errores del programa)."""
+    vertices = tuple(getattr(switchbacks, "vertices"))
+    if len(vertices) != len(curved.switchbacks):
+        raise ValueError(f"las revueltas {vertices} no son los {len(curved.switchbacks)} cortes del eje con curvas")
+    inner = _positive(getattr(switchbacks, "inner_radius_m"), "el radio interior de la revuelta")
+    widening = _positive(getattr(switchbacks, "widening_m"), "el sobreancho de la revuelta", zero=True)
+    gradient = _positive(getattr(switchbacks, "gradient_pct"), "la pendiente de la revuelta", zero=True)
+    half = _positive(half_width_m, "el semiancho de la banda")
+    radius = inner + half + widening
+    runs = curved.runs
+    common: dict[str, object] = {"obj": f"Rampa «{guide.ramp}»", "field": pitramp_key(guide.code, PitRampParam.SWITCHBACKS),
+                                 "profile": guide.ramp}
+    corners = [np.asarray(runs[k].vertices[-1], dtype=np.float64) for k in range(len(vertices))]
+    minimum = float(profile.min_radius_m)
+    if vertices and radius < minimum - _FIT_TOL_M:
+        raise DesignError("des.pit_guide_switchback_radius", value=inner, vertex=vertices[0], needed=round(minimum, 3),
+                          available=round(radius, 3), inner=round(inner, 3), half_width=round(half, 3), widening=round(widening, 3),
+                          inner_min=round(minimum - half - widening, 3), road=profile.name, **_place(corners[0]), **common)
+    shapes: list[tuple[float, np.ndarray, np.ndarray, float]] = []
+    for k, number in enumerate(vertices):
+        corner = corners[k]
+        u1 = corner - np.asarray(runs[k].vertices[-2], dtype=np.float64)
+        u2 = np.asarray(runs[k + 1].vertices[1], dtype=np.float64) - corner
+        u1, u2 = u1 / math.hypot(*u1), u2 / math.hypot(*u2)
+        delta = math.atan2(float(u1[0] * u2[1] - u1[1] * u2[0]), float(u1 @ u2))
+        if not _TURN_TOL_RAD < abs(delta) < math.pi - _TURN_TOL_RAD:
+            raise DesignError("des.pit_guide_switchback_angle", value=number, vertex=number, angle=round(math.degrees(abs(delta)), 3),
+                              **_place(corner), **common)
+        shapes.append((delta, u1, u2, radius * math.tan(abs(delta) / 2.0)))
+    head = [0.0] + [shape[3] for shape in shapes]
+    tail = [shape[3] for shape in shapes] + [0.0]
+    for r, run in enumerate(runs):
+        first, last = _straights(run)
+        if not run.curves and head[r] + tail[r] > run.length_m + _FIT_TOL_M:
+            k = r if tail[r] > 0.0 else r - 1
+            needed, available = head[r] + tail[r], run.length_m
+        elif tail[r] > last + _FIT_TOL_M:
+            k, needed, available = r, tail[r], last
+        elif head[r] > first + _FIT_TOL_M:
+            k, needed, available = r - 1, head[r], first
+        else:
+            continue
+        raise DesignError("des.pit_guide_switchback_tangent", value=vertices[k], vertex=vertices[k], needed=round(needed, 3),
+                          available=round(available, 3), radius=round(radius, 3), angle=round(math.degrees(abs(shapes[k][0])), 3),
+                          **_place(corners[k]), **common)
+    turns: list[SwitchbackTurn] = []
+    at = 0.0
+    for k, (delta, u1, u2, tangent) in enumerate(shapes):
+        at += runs[k].length_m - head[k] - tail[k]
+        corner = corners[k]
+        start = -tangent * u1
+        center = start + math.copysign(radius, delta) * np.array([-u1[1], u1[0]])
+        arc = radius * abs(delta)
+        turns.append(SwitchbackTurn(int(vertices[k]), inner, widening, half, radius, gradient, delta, tangent, arc, _frozen(corner),
+                                    _frozen(center + corner), _frozen(start + corner), _frozen(tangent * u2 + corner), at))
+        at += arc
+    return tuple(turns)
 
 
 # --- La rasante: pendiente, rellanos y acuerdos (A4; T06) ----------------------------------------------------------------
@@ -514,13 +724,16 @@ def _landing_start(landing: object, s: float, z: float, pct: float) -> float:
 
 def level_line(start_m: float, top_m: float, gradient_pct: float, *, landings: Sequence[object] = (), final_landing: object = None,
                kv_m: float | None = None, length_m: float | None = None, ramp: str, code: str,
-               place: Callable[[float], Sequence[float]]) -> LevelLine:
+               place: Callable[[float], Sequence[float]], turns: Sequence[SwitchbackTurn] = ()) -> LevelLine:
     """La rasante de la rampa ``ramp`` (de código ``code``) sobre la abscisa de su eje (A4; RF-032-06 y 07): ``z₀ + g·s`` desde
     ``start_m`` con ``gradient_pct`` (%) fuera de los rellanos; cada rellano intermedio de ``landings`` (``pit_ramp_def.Landing``: su
     longitud y su cota **o** su abscisa), horizontal y de su longitud, desde donde la rasante alcanza su cota (o desde su abscisa), en el
     orden de sus abscisas; la tope ``top_m`` con la pendiente g después del último; el rellano final de ``final_landing``
     (``pit_ramp_def.FinalLanding``), a la tope; con ``length_m`` (la longitud del eje), la tope hasta su final. Con ``kv_m``, cada cambio de
     pendiente se une con una parábola de longitud ``kv·|Δg|`` centrada en el vértice (su pendiente queda entre las dos que une, ≤ g ≤ pd).
+    Cada revuelta de ``turns`` (:class:`SwitchbackTurn`, T07; RF-032-13) es un tramo de su arco desde su abscisa con su pendiente ``g_r``
+    (0 %: un rellano a la cota donde empieza), en el orden de las abscisas con los rellanos; tiene que empezar después del rellano o la
+    revuelta anterior y acabar sin pasar de la tope (``des.pit_guide_switchback_place``).
     ``place`` da el lugar (x, y absolutos) de una abscisa, para los rechazos (UI-09; nada se registra ni se corrige):
     ``des.pit_guide_landing_place`` (un rellano que empieza dentro del anterior o donde la rasante ya llegó a la tope),
     ``des.pit_guide_axis_short`` (el eje no llega a la tope con su rellano final) y ``des.pit_guide_vertical_curve`` (un acuerdo más largo
@@ -533,11 +746,33 @@ def level_line(start_m: float, top_m: float, gradient_pct: float, *, landings: S
     s, z = 0.0, start
     breaks: list[tuple[float, float]] = [(s, z)]
     placed: list[PlacedLanding] = []
-    pending = list(enumerate(landings, start=1))
+    pending: list[tuple[int, int, object]] = [(0, number, item) for number, item in enumerate(landings, start=1)]
+    pending += [(1, k, turn) for k, turn in enumerate(turns)]
+
+    def begin_of(entry: tuple[int, int, object]) -> float:
+        kind, _number, item = entry
+        return float(getattr(item, "start_m")) if kind else _landing_start(item, s, z, pct)
+
     while pending:
-        index = min(range(len(pending)), key=lambda i: (_landing_start(pending[i][1], s, z, pct), pending[i][0]))
-        number, landing = pending.pop(index)
-        begin = _landing_start(landing, s, z, pct)
+        index = min(range(len(pending)), key=lambda i: (begin_of(pending[i]), pending[i][0], pending[i][1]))
+        kind, number, landing = pending.pop(index)
+        begin = begin_of((kind, number, landing))
+        if kind:
+            rise = float(getattr(landing, "gradient_pct")) * float(getattr(landing, "arc_m")) / 100.0
+            high = s + (top - z - rise) * 100.0 / pct
+            if begin < s - _LEVEL_TOL_M or begin > high + _LEVEL_TOL_M:
+                vertex = int(getattr(landing, "vertex"))
+                raise DesignError("des.pit_guide_switchback_place", obj=f"Rampa «{ramp}»",
+                                  field=pitramp_key(code, PitRampParam.SWITCHBACKS), value=vertex, profile=ramp, vertex=vertex,
+                                  station=round(begin, 3), z=round(z + (begin - s) * pct / 100.0, 3), low=round(s, 3),
+                                  high=round(max(high, s), 3), **_shown_place(place, max(begin, 0.0)))
+            begin = max(begin, s)
+            level = z + (begin - s) * pct / 100.0
+            if begin > s:
+                breaks.append((begin, level))
+            s, z = begin + float(getattr(landing, "arc_m")), level + rise
+            breaks.append((s, z))
+            continue
         high = s + (top - z) * 100.0 / pct
         if begin < s - _LEVEL_TOL_M or begin >= high - _LEVEL_TOL_M:
             raise DesignError("des.pit_guide_landing_place", obj=f"Rampa «{ramp}»", field=pitramp_key(code, PitRampParam.LANDINGS),
@@ -553,9 +788,10 @@ def level_line(start_m: float, top_m: float, gradient_pct: float, *, landings: S
         breaks.append((begin + length, level))
         placed.append(PlacedLanding(number, begin, length, level, False))
         s, z = begin + length, level
-    s += (top - z) * 100.0 / pct
+    if top - z > _LEVEL_TOL_M:
+        s += (top - z) * 100.0 / pct
+        breaks.append((s, top))
     top_station = s
-    breaks.append((s, top))
     if final_landing is not None:
         final = _positive(getattr(final_landing, "length_m"), "el largo del rellano final")
         placed.append(PlacedLanding(0, s, final, top, True))
@@ -603,7 +839,8 @@ class GuideAxis:
     entero (``stations``, m: las de sus tramos, seguidas, sin repetir la de un vértice de revuelta), sus puntos (``points``, ``(n, 2)``
     absolutos) y su cota (``z``), de solo lectura; los avisos (los de las curvas de la 017, ``des.pit_guide_gradient`` por cada tramo sobre
     pd y ``des.pit_ramp_mean_gradient`` si la media pasa de pm), la pendiente media y la mayor (%) y si la media pasa de pm
-    (``mean_exceeded``: la corta no se crea sin ``pit_ramp.confirm_mean``, la confirmación de RF-017-17 de la 018)."""
+    (``mean_exceeded``: la corta no se crea sin ``pit_ramp.confirm_mean``, la confirmación de RF-017-17 de la 018); y las revueltas (``turns``,
+    :class:`SwitchbackTurn` con sus cotas de entrada y de salida; T07)."""
 
     code: str
     name: str
@@ -617,6 +854,7 @@ class GuideAxis:
     mean_gradient_pct: float
     max_gradient_pct: float
     mean_exceeded: bool
+    turns: tuple[SwitchbackTurn, ...] = ()
 
     @property
     def length_m(self) -> float:
@@ -629,41 +867,73 @@ class GuideAxis:
         return _frozen(np.column_stack([self.points, self.z]))
 
 
-def _whole(curved: CurvedAxis) -> tuple[Axis, np.ndarray, np.ndarray]:
-    """El eje entero por estaciones: ``(eje, estaciones, puntos)``. Con un tramo, el suyo; con varios (revueltas), una vista del primero con
-    las estaciones, los puntos y el azimut de todos seguidos (sin repetir el primero de cada tramo, que es el último del anterior) y sin
-    curvas: la que leen las comprobaciones de la 017 (solo estaciones y puntos; las curvas ya cumplen Rmín, A3)."""
-    if len(curved.runs) == 1:
-        run = curved.runs[0]
-        return run, np.asarray(run.stations, dtype=np.float64), np.asarray(run.points, dtype=np.float64)
-    stations, points, azimuth = [], [], []
-    for k, (run, offset) in enumerate(zip(curved.runs, curved.starts_m)):
-        cut = 0 if k == 0 else 1
-        stations.append(np.asarray(run.stations, dtype=np.float64)[cut:] + offset)
-        points.append(np.asarray(run.points, dtype=np.float64)[cut:])
-        azimuth.append(np.asarray(run.azimuth, dtype=np.float64)[cut:])
-    s, p = _frozen(np.concatenate(stations)), _frozen(np.concatenate(points))
-    whole = replace(curved.runs[0], curves=(), length_m=float(s[-1]), stations=s, points=p, azimuth=_frozen(np.concatenate(azimuth)))
-    return whole, s, p
+def _whole(curved: CurvedAxis, turns: Sequence[SwitchbackTurn]
+           ) -> tuple[Axis, np.ndarray, np.ndarray, Callable[[np.ndarray], np.ndarray]]:
+    """El eje entero por estaciones: ``(eje, estaciones, puntos, puntos en otras abscisas)``. Con un tramo, el suyo; con revueltas, cada tramo sin las tangentes de sus
+    revueltas y el arco de cada una entre ellos, con estaciones cada ``w`` m del eje entero y la última en su extremo (las de la 017), en una
+    vista del primer tramo con las estaciones, los puntos y el azimut de todo y sin curvas: la que leen las comprobaciones de la 017 (solo
+    estaciones y puntos; las curvas ya cumplen Rmín, A3, y las revueltas, A4). ``ValueError`` si las revueltas no son los cortes del eje."""
+    runs = curved.runs
+    if len(turns) != len(runs) - 1:
+        raise ValueError(f"el eje con curvas tiene {len(runs) - 1} cortes de revuelta y llegan {len(turns)} revueltas (switchback_turns)")
+    if len(runs) == 1:
+        run = runs[0]
+        return (run, np.asarray(run.stations, dtype=np.float64), np.asarray(run.points, dtype=np.float64),
+                lambda s: run.sample(np.asarray(s, dtype=np.float64))[0])
+    head = [0.0] + [turn.tangent_m for turn in turns]
+    tail = [turn.tangent_m for turn in turns] + [0.0]
+    pieces: list[tuple[float, float, object, float]] = []  # (comienzo en el eje entero, largo, tramo o revuelta, desfase en el tramo)
+    at = 0.0
+    for k, run in enumerate(runs):
+        size = run.length_m - head[k] - tail[k]
+        pieces.append((at, size, run, head[k]))
+        at += size
+        if k < len(turns):
+            pieces.append((at, turns[k].arc_m, turns[k], 0.0))
+            at += turns[k].arc_m
+    starts = np.array([piece[0] for piece in pieces])
+
+    def sample(abscissa: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        x = np.clip(np.asarray(abscissa, dtype=np.float64).reshape(-1), 0.0, at)
+        which = np.clip(np.searchsorted(starts, x, side="right") - 1, 0, len(pieces) - 1)
+        points, azimuth = np.empty((len(x), 2)), np.empty(len(x))
+        for i, (begin, size, item, shift) in enumerate(pieces):
+            mine = which == i
+            if np.any(mine):
+                local = np.clip(x[mine] - begin, 0.0, size) + shift
+                points[mine], azimuth[mine] = item.sample(local) if isinstance(item, Axis) else item.at(local)
+        points[x <= 0.0], points[x >= at] = runs[0].points[0], runs[-1].points[-1]
+        return points, np.angle(np.exp(1j * azimuth))  # el azimut, en (−π, π]
+
+    stations = np.asarray(stations_for(at, runs[0].step_m), dtype=np.float64)
+    points, azimuth = sample(stations)
+    s, p = _frozen(stations), _frozen(points)
+    whole = replace(runs[0], curves=(), length_m=float(s[-1]), stations=s, points=p, azimuth=_frozen(azimuth))
+    return whole, s, p, lambda x: sample(x)[0]
 
 
 def guide_axis(guide: Guide, curved: CurvedAxis, profile: RoadProfile, *, gradient_pct: float, landings: Sequence[object] = (),
-               final_landing: object = None, kv_m: float | None = None) -> GuideAxis:
+               final_landing: object = None, kv_m: float | None = None, turns: Sequence[SwitchbackTurn] = ()) -> GuideAxis:
     """La rasante del eje con curvas ``curved`` de ``guide`` (A4; RF-032-06 a 08; el método, en :func:`level_line`) **sobre su abscisa**
     (no la cota interpolada de ``road_axis.plan_of_line``, que no ve los cambios de pendiente; N-9), desde la cota de arranque de la guía a
     su tope con ``gradient_pct`` (%), los rellanos ``landings``, el rellano final ``final_landing`` y los acuerdos de ``kv_m``; la tope sigue
     hasta el final del eje. Después, la comprobación del eje 3D de la 017 (RF-017-18, ``road_gradient.check_axis_3d`` con el perfil de pista
     ``profile``): cada tramo entre estaciones sobre pd avisa (``des.pit_guide_gradient``, con su abscisa y su lugar) y la media sobre pm
     avisa (``des.pit_ramp_mean_gradient``) y pide la confirmación de RF-017-17 (``mean_exceeded``); **el eje no se corrige**. Los rechazos,
-    los de :func:`level_line`, con el lugar en el eje."""
-    whole, stations, points = _whole(curved)
+    los de :func:`level_line`, con el lugar en el eje. Un eje partido en revueltas (``curved.switchbacks``) lleva las suyas (``turns``, de
+    :func:`switchback_turns`; T07): cada tramo sin sus tangentes y el arco de cada revuelta entre ellos, con su pendiente ``g_r`` en la
+    rasante y estaciones cada ``w`` m del eje entero; ``ValueError`` si no son sus cortes (un error del programa)."""
+    whole, stations, points, sample = _whole(curved, turns)
 
     def place(s: float) -> tuple[float, float]:
-        return float(np.interp(s, stations, points[:, 0])), float(np.interp(s, stations, points[:, 1]))
+        x, y = sample(np.array([s]))[0]
+        return float(x), float(y)
 
     levels = level_line(guide.start_m, guide.top_m, gradient_pct, landings=landings, final_landing=final_landing, kv_m=kv_m,
-                        length_m=float(stations[-1]), ramp=guide.ramp, code=guide.code, place=place)
+                        length_m=float(stations[-1]), ramp=guide.ramp, code=guide.code, place=place, turns=turns)
     z = levels.at(stations)
+    placed = tuple(replace(turn, level_in_m=float(levels.at(np.array([turn.start_m]), curves=False)[0]),
+                           level_out_m=float(levels.at(np.array([turn.end_m]), curves=False)[0])) for turn in turns)
     notices: list[Notice] = list(curved.notices)
     exceeded = False
     for item in check_axis_3d(whole, z, profile, guide.ramp):
@@ -674,4 +944,80 @@ def guide_axis(guide: Guide, curved: CurvedAxis, profile: RoadProfile, *, gradie
             notices.append(Notice("des.pit_ramp_mean_gradient", dict(item.values)))
     gradients = np.abs(np.diff(z)) / np.diff(stations)
     return GuideAxis(guide.code, guide.ramp, profile, curved, levels, _frozen(stations), _frozen(points), _frozen(z), tuple(notices),
-                     mean_gradient(stations, z) * 100.0, float(gradients.max(initial=0.0)) * 100.0, exceeded)
+                     mean_gradient(stations, z) * 100.0, float(gradients.max(initial=0.0)) * 100.0, exceeded, placed)
+
+
+def _first_failure(test: Callable[[np.ndarray], np.ndarray], centre: np.ndarray, angles: np.ndarray, low: float, high: float
+                   ) -> tuple[float, np.ndarray]:
+    """Por los rayos de ``centre`` (local) en las direcciones ``angles`` (rad), la menor distancia en ``[low, high]`` donde ``test`` (sobre
+    puntos locales) deja de cumplirse, y ese punto (local): barrido de :data:`SCAN_M` y bisección; ``high`` si se cumple en todo el
+    tramo."""
+    directions = np.column_stack([np.cos(angles), np.sin(angles)])
+    t = np.arange(low, high, SCAN_M)
+    t = np.append(t, high) if t.size == 0 or high - t[-1] > _FIT_TOL_M else t
+    passed = np.asarray(test(centre + t[None, :, None] * directions[:, None, :]), dtype=bool)
+    failing = ~passed
+    if not np.any(failing):
+        return high, centre + high * directions[0]
+    first = np.where(failing.any(axis=1), failing.argmax(axis=1), len(t))
+    reach = np.full(len(angles), high)
+    for ray in np.flatnonzero(first < len(t)):
+        k = int(first[ray])
+        if k == 0:
+            reach[ray] = t[0]
+            continue
+        lo, hi = float(t[k - 1]), float(t[k])
+        for _ in range(_BISECTIONS):
+            mid = 0.5 * (lo + hi)
+            if bool(np.asarray(test((centre + mid * directions[ray])[None, :]), dtype=bool)[0]):
+                lo = mid
+            else:
+                hi = mid
+        reach[ray] = lo
+    ray = int(np.argmin(reach))
+    return float(reach[ray]), centre + reach[ray] * directions[ray]
+
+
+def check_switchbacks(axis: GuideAxis, face: Face, *, berm_levels_m: Sequence[float], tolerance_m: float,
+                      limit: Callable[[np.ndarray], np.ndarray] | None = None) -> None:
+    """Las comprobaciones de las revueltas del eje ``axis`` (A4; RF-032-13 y 15) sobre la cara de la corta sin rampa ``face``: **la isla**
+    (el círculo de radio ``Ri`` alrededor del centro del arco) **cae sobre la berma de debajo** —la más alta de ``berm_levels_m`` (las cotas
+    de las bermas de la corta, con el fondo) que no pasa de la cota de entrada de la revuelta—: la cara llega a esa cota en todo el círculo,
+    medido por :data:`ISLAND_RAYS` rayos desde el centro; y, con ``limit`` (la función que dice si cada punto absoluto ``(…, 2)`` está dentro
+    del corte admitido de la 012), **la banda de la revuelta** (de ``Ri`` a ``Re + W/2`` del centro, entre sus dos tangencias) queda dentro.
+    ``tolerance_m`` es lo que una medida puede quedarse corta (m; media celda en una cara de la rejilla, plan A4). Rechazos (UI-09; nada se
+    registra ni se cambia): ``des.pit_guide_switchback_island`` (con el radio necesario, ``Ri``, el disponible, la berma y el centro) y
+    ``des.pit_guide_switchback_outside`` (con el radio exterior de la banda, el que queda dentro y el punto por donde sale). ``ValueError``
+    si ninguna berma queda por debajo de una revuelta (un error del programa: la lista empieza en el fondo)."""
+    tolerance = _positive(tolerance_m, "la tolerancia", zero=True)
+    berms = sorted(float(level) for level in berm_levels_m)
+    common: dict[str, object] = {"obj": f"Rampa «{axis.name}»", "field": pitramp_key(axis.code, PitRampParam.SWITCHBACKS),
+                                 "profile": axis.name}
+    for turn in axis.turns:
+        below = [level for level in berms if level <= turn.level_in_m + _BERM_TOL_M]
+        if not below:
+            raise ValueError(f"ninguna berma de {berms} está por debajo de la revuelta del vértice {turn.vertex} ({turn.level_in_m} m)")
+        berm = below[-1]
+        origin = np.asarray(turn.center, dtype=np.float64)
+
+        def on_berm(points: np.ndarray, origin: np.ndarray = origin, berm: float = berm) -> np.ndarray:
+            level = np.asarray(face(points + origin), dtype=np.float64)
+            return np.isfinite(level) & (level >= berm - _BERM_TOL_M)
+
+        angles = np.arange(ISLAND_RAYS) * (2.0 * math.pi / ISLAND_RAYS)
+        reach, _point = _first_failure(on_berm, np.zeros(2), angles, 0.0, turn.inner_m)
+        if reach + tolerance < turn.inner_m - _FIT_TOL_M:
+            raise DesignError("des.pit_guide_switchback_island", value=turn.inner_m, vertex=turn.vertex, needed=round(turn.inner_m, 3),
+                              available=round(reach, 3), berm=round(berm, 3), tolerance=round(tolerance, 3), **_place(origin), **common)
+        if limit is None:
+            continue
+
+        def inside(points: np.ndarray, origin: np.ndarray = origin) -> np.ndarray:
+            return np.asarray(limit(points + origin), dtype=bool)
+
+        first = np.asarray(turn.start, dtype=np.float64) - origin
+        sweep = np.linspace(0.0, turn.deflection_rad, max(2, math.ceil(abs(turn.deflection_rad) / (2.0 * math.pi) * ISLAND_RAYS) + 1))
+        reach, point = _first_failure(inside, np.zeros(2), math.atan2(float(first[1]), float(first[0])) + sweep, turn.inner_m, turn.outer_m)
+        if reach + tolerance < turn.outer_m - _FIT_TOL_M:
+            raise DesignError("des.pit_guide_switchback_outside", value=turn.vertex, vertex=turn.vertex, needed=round(turn.outer_m, 3),
+                              available=round(reach, 3), **_place(point + origin), **common)

@@ -330,32 +330,5 @@ class GuideAxisTest(unittest.TestCase):
         self.assertLess(float(np.max(np.hypot(*(found.points - FAR - self.axis().points).T))), MM)
 
 
-class SwitchbackRunsTest(unittest.TestCase):
-    """A4 con A3: un eje partido en un vértice de revuelta (la revuelta en sí es de la T07) lleva la rasante por la abscisa del eje entero."""
-
-    def test_the_abscissa_runs_through_both_runs(self) -> None:
-        """RF-032-06: los dos tramos del giro de 150° de CE-032-03 (sin redondear) dan una sola abscisa creciente, sin repetir la estación
-        del vértice, de 0 a 200 m, y la cota de la rasante (400 → 409 m al 10 %, rellano de 20 m a 405 m) en ella."""
-        points = np.array((hand.CE03_BEFORE, hand.CE03_VERTEX, hand.CE03_AFTER))
-        legs = np.diff(points, axis=0)
-        sigma = np.arange(0.0, 200.0 + 1e-9, hand.STATION_M)
-        leg = np.minimum((sigma // 100.0).astype(int), 1)
-        along = points[leg] + ((sigma - 100.0 * leg) / 100.0)[:, None] * legs[leg]
-        level = np.full(len(sigma), 410.0)
-        normal = np.zeros_like(along)
-        seated = axis_mod.Seat(sigma, along, normal, along, along, along, np.zeros(len(sigma)), sigma.copy(), level, 1, "right", "widen")
-        guide = guide_of(points, 409.0, (1, 2, 3))
-        curved = axis_mod.fit_curves(guide, seated, profile(), margin_m=hand.MARGIN_M, layer=LAYER, switchbacks=(2,))
-        found = axis_mod.guide_axis(guide, curved, profile(), gradient_pct=10.0, landings=(Landing(20.0, level=405.0),))
-        self.assertEqual(len(curved.runs), 2)
-        self.assertTrue(bool(np.all(np.diff(found.stations) > 0.0)))
-        self.assertEqual(len(found.stations), 41)
-        self.assertAlmostEqual(float(found.stations[-1]), 200.0, delta=1e-6)
-        self.assertTrue(np.array_equal(found.points[20], np.asarray(hand.CE03_VERTEX)))
-        expected = oracle(landings=((405, 20),), final=Fraction(found.length_m) - 110).z(found.stations)
-        self.assertLess(float(np.max(np.abs(found.z - expected))), TOL_M)
-        self.assertEqual(float(found.z[-1]), 409.0)
-
-
 if __name__ == "__main__":
     unittest.main()
