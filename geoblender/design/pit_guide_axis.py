@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """El eje de una rampa por guía (spec 032; HU-032-1; plan 032 §5.3.1 y §5.4): por ahora, **el asiento en la cara** (T04; RF-032-04 con la
-DIFF-032a; A2) y **las curvas horizontales** (T05; RF-032-05; A3). La rasante con rellanos, revueltas y acuerdos (A4) y la banda (A5) vienen
-en las T06 a T08.
+DIFF-032a; A2), **las curvas horizontales** (T05; RF-032-05; A3) y **la rasante** con sus rellanos y acuerdos y la comprobación del eje 3D
+de la 017 (T06; RF-032-06 a 08; A4). La revuelta (A4) y la banda (A5) vienen en las T07 y T08.
 
 **El asiento** (:func:`seat`). La cara es la superficie de la corta **sin rampas por guía** (H-1), una función de los puntos en planta
 (:data:`Face`; la de la rejilla del proyecto, :func:`grid_face`, por interpolación bilineal entre centros de celda, la misma regla que la 017).
@@ -42,6 +42,16 @@ cada estación del eje con curvas, la abscisa del eje asentado que le correspond
 asentado la salta en un tramo de ``w`` m (N-4): la simplificación a ``margin_m/2`` no borra ese salto, y si en él no cabe Rmín, se rechaza
 como cualquier otro vértice.
 
+**La rasante** (:func:`level_line`, :func:`guide_axis`; A4). Sobre la abscisa del eje: ``z₀ + g·s`` fuera de los rellanos; cada rellano
+intermedio, horizontal y de su longitud, desde donde la rasante alcanza su cota (o desde su abscisa, si se dio así), en el orden de sus
+abscisas; la cota tope con la pendiente g; el rellano final, a la tope; y la tope hasta el final del eje. Con ``kv_m``, cada cambio de
+pendiente se une con una parábola de longitud ``kv·|Δg|`` centrada en el vértice, que tiene que caber en los dos tramos que une. La
+rasante sin acuerdos es también la **provisional del asiento** (``seat(…, levels=…)``, A2). :func:`guide_axis` la pone **sobre la abscisa
+del eje con curvas** (no la cota interpolada de ``plan_of_line``, que no ve los cambios de pendiente) y comprueba el eje con las reglas del
+eje 3D de la 017 (``road_gradient.check_axis_3d``, RF-017-18): cada tramo sobre pd avisa (``des.pit_guide_gradient``) y la media sobre pm
+avisa (``des.pit_ramp_mean_gradient``) y pide la confirmación de RF-017-17 (``pit_ramp.confirm_mean``, la de la 018); el eje **no se
+corrige**. Rechazos: ``des.pit_guide_landing_place``, ``des.pit_guide_axis_short`` y ``des.pit_guide_vertical_curve``.
+
 Python puro (nivel 8): numpy y lo de ``design``.
 """
 
@@ -61,6 +71,7 @@ from .params import PIT_GUIDE_MODES, PitRampParam, pitramp_key
 from .pit_guide import Guide
 from .preview import Notice
 from .road_axis import Axis, LinePlan, RadiusBelowMinimum, axis_of, plan_of_line, stations_for
+from .road_gradient import check_axis_3d, mean_gradient
 from .road_section import sample_terrain
 
 if TYPE_CHECKING:
@@ -74,9 +85,15 @@ __all__ = [
     "SCAN_M",
     "CurvedAxis",
     "Face",
+    "GuideAxis",
+    "LevelLine",
+    "PlacedLanding",
     "Seat",
+    "VerticalCurve",
     "fit_curves",
     "grid_face",
+    "guide_axis",
+    "level_line",
     "seat",
 ]
 
@@ -216,11 +233,12 @@ def _frozen(array: np.ndarray) -> np.ndarray:
 
 
 def seat(guide: Guide, face: Face, *, gradient_pct: float, deviation_m: float, margin_m: float, half_width_m: float, mode: str,
-         station_m: float) -> Seat:
+         station_m: float, levels: Callable[[np.ndarray], np.ndarray] | None = None) -> Seat:
     """El eje de la rampa de ``guide`` asentado en la cara ``face`` (A2 con la DIFF-032a; el método, en el módulo): la rasante sube con
     ``gradient_pct`` (%) desde la cota de arranque de la guía hasta la tope; ``deviation_m``, el desvío máximo del eje respecto de la guía (m);
     ``margin_m``, el margen del borde de la banda (m); ``half_width_m``, el semiancho de la banda ``W/2`` (m); ``mode``, ``"widen"`` («ampliar»)
-    o ``"inside"`` («dentro»); ``station_m``, el paso de las estaciones (m, el de la 017). Rechaza con ``des.pit_guide_no_contour``,
+    o ``"inside"`` («dentro»); ``station_m``, el paso de las estaciones (m, el de la 017); ``levels``, la rasante provisional (la cota en
+    cada abscisa del eje; A4: :meth:`LevelLine.at` con ``curves=False``, con sus rellanos), y sin ella ``z₀ + g·s`` hasta la tope. Rechaza con ``des.pit_guide_no_contour``,
     ``des.pit_guide_deviation`` o ``des.pit_guide_seat_diverges``; un valor fuera de su dominio es un error del programa (``ValueError``)."""
     if mode not in PIT_GUIDE_MODES:
         raise ValueError(f"el modo de la rampa por guía es {' o '.join(PIT_GUIDE_MODES)}, no {mode!r}")
@@ -238,6 +256,8 @@ def seat(guide: Guide, face: Face, *, gradient_pct: float, deviation_m: float, m
     start, top = float(guide.start_m), float(guide.top_m)
 
     def rasante(s: np.ndarray) -> np.ndarray:
+        if levels is not None:
+            return np.asarray(levels(s), dtype=np.float64)
         return np.minimum(start + gradient * s, top)
 
     margin_shift = MARGIN_TOWARD_ROCK[mode] * margin
@@ -378,3 +398,280 @@ def fit_curves(guide: Guide, seated: Seat, profile: RoadProfile, *, margin_m: fl
     if offenders:
         raise RadiusBelowMinimum(offenders, profile.min_radius_m).error(layer=layer, entity=guide.ramp, profile=profile) from None
     return CurvedAxis(tuple(runs), tuple(lines), bounds[:-1], breaks, tolerance, tuple(notices))
+
+
+# --- La rasante: pendiente, rellanos y acuerdos (A4; T06) ----------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class PlacedLanding:
+    """Un rellano de la rasante, situado (RF-032-06): su número (el orden en que se dio, desde 1; 0 el final), la abscisa donde empieza
+    (``start_m``), su longitud de eje y su cota (m); ``final``, si es el rellano final (a la cota tope)."""
+
+    number: int
+    start_m: float
+    length_m: float
+    level_m: float
+    final: bool
+
+    @property
+    def end_m(self) -> float:
+        """La abscisa donde acaba (m)."""
+        return self.start_m + self.length_m
+
+
+@dataclass(frozen=True, slots=True)
+class VerticalCurve:
+    """Un acuerdo vertical parabólico (RF-032-07): el vértice de la rasante que redondea (``station_m`` y ``level_m``, m), su longitud
+    ``kv·|Δg|`` (m, centrada en el vértice) y las pendientes de entrada y de salida (%)."""
+
+    station_m: float
+    level_m: float
+    length_m: float
+    gradient_in_pct: float
+    gradient_out_pct: float
+
+    @property
+    def start_m(self) -> float:
+        """La abscisa donde empieza (m)."""
+        return self.station_m - self.length_m / 2.0
+
+    @property
+    def end_m(self) -> float:
+        """La abscisa donde acaba (m)."""
+        return self.station_m + self.length_m / 2.0
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class LevelLine:
+    """La rasante de una rampa por guía sobre la abscisa de su eje (A4; RF-032-06 y 07): de la cota de arranque ``start_m`` a la tope
+    ``top_m`` con la pendiente ``gradient_pct`` (%); los vértices de la rasante poligonal (``breaks_s`` y ``breaks_z``, m, de solo lectura;
+    el último, el final del eje si se dio su longitud); los rellanos situados, por abscisa y con el final al cabo (``landings``); los acuerdos
+    de ``kv_m`` (``curves``; vacío sin ``kv_m``); la abscisa donde se alcanza la tope (``top_station_m``), el final de la rasante pedida
+    (``end_m``: la tope más el rellano final) y la longitud que cubre (``length_m``: la del eje, si se dio, o ``end_m``)."""
+
+    start_m: float
+    top_m: float
+    gradient_pct: float
+    kv_m: float | None
+    breaks_s: np.ndarray
+    breaks_z: np.ndarray
+    landings: tuple[PlacedLanding, ...]
+    curves: tuple[VerticalCurve, ...]
+    top_station_m: float
+    end_m: float
+    length_m: float
+
+    @property
+    def ramp_m(self) -> float:
+        """La longitud con pendiente (m): ``(tope − arranque)/g``."""
+        return (self.top_m - self.start_m) * 100.0 / self.gradient_pct
+
+    @property
+    def landings_m(self) -> float:
+        """La longitud de los rellanos intermedios (m)."""
+        return math.fsum(item.length_m for item in self.landings if not item.final)
+
+    @property
+    def final_m(self) -> float:
+        """La longitud del rellano final (m; 0 sin él)."""
+        return math.fsum(item.length_m for item in self.landings if item.final)
+
+    def at(self, s: np.ndarray, *, curves: bool = True) -> np.ndarray:
+        """La cota de la rasante (m) en las abscisas ``s`` (m; antes del comienzo, la de arranque, y después del final, la tope): la poligonal
+        y, con ``curves`` (y ``kv_m``), los acuerdos parabólicos ``z = z_v − g₁·L/2 + g₁·x + Δg·x²/(2L)``, ``x`` desde su comienzo."""
+        x = np.asarray(s, dtype=np.float64)
+        z = np.interp(x, self.breaks_s, self.breaks_z)
+        if not curves:
+            return z
+        for curve in self.curves:
+            g1, g2 = curve.gradient_in_pct / 100.0, curve.gradient_out_pct / 100.0
+            inside = (x >= curve.start_m) & (x <= curve.end_m)
+            if np.any(inside):
+                u = x[inside] - curve.start_m
+                z[inside] = curve.level_m - g1 * curve.length_m / 2.0 + g1 * u + (g2 - g1) * u * u / (2.0 * curve.length_m)
+        return z
+
+
+_LEVEL_TOL_M = 1e-9
+"""La tolerancia (m) de las abscisas de la rasante: un rellano que empieza a 10⁻⁹ m del final del anterior empieza en él."""
+_FLAT_CHANGE = 1e-12
+"""Un cambio de pendiente (tanto por uno) menor que esto no es un cambio: no lleva acuerdo."""
+
+
+def _shown_place(place: Callable[[float], Sequence[float]], s: float) -> dict[str, float]:
+    x, y = place(float(s))
+    return {"x": round(float(x), 2), "y": round(float(y), 2)}
+
+
+def _landing_start(landing: object, s: float, z: float, pct: float) -> float:
+    """La abscisa donde empieza ``landing`` desde el punto ``(s, z)`` de la rasante: la suya o donde la rasante alcanza su cota."""
+    station = getattr(landing, "station", None)
+    if station is not None:
+        return float(station)
+    return s + (float(getattr(landing, "level")) - z) * 100.0 / pct
+
+
+def level_line(start_m: float, top_m: float, gradient_pct: float, *, landings: Sequence[object] = (), final_landing: object = None,
+               kv_m: float | None = None, length_m: float | None = None, ramp: str, code: str,
+               place: Callable[[float], Sequence[float]]) -> LevelLine:
+    """La rasante de la rampa ``ramp`` (de código ``code``) sobre la abscisa de su eje (A4; RF-032-06 y 07): ``z₀ + g·s`` desde
+    ``start_m`` con ``gradient_pct`` (%) fuera de los rellanos; cada rellano intermedio de ``landings`` (``pit_ramp_def.Landing``: su
+    longitud y su cota **o** su abscisa), horizontal y de su longitud, desde donde la rasante alcanza su cota (o desde su abscisa), en el
+    orden de sus abscisas; la tope ``top_m`` con la pendiente g después del último; el rellano final de ``final_landing``
+    (``pit_ramp_def.FinalLanding``), a la tope; con ``length_m`` (la longitud del eje), la tope hasta su final. Con ``kv_m``, cada cambio de
+    pendiente se une con una parábola de longitud ``kv·|Δg|`` centrada en el vértice (su pendiente queda entre las dos que une, ≤ g ≤ pd).
+    ``place`` da el lugar (x, y absolutos) de una abscisa, para los rechazos (UI-09; nada se registra ni se corrige):
+    ``des.pit_guide_landing_place`` (un rellano que empieza dentro del anterior o donde la rasante ya llegó a la tope),
+    ``des.pit_guide_axis_short`` (el eje no llega a la tope con su rellano final) y ``des.pit_guide_vertical_curve`` (un acuerdo más largo
+    que alguno de los tramos que une). En float64; las abscisas, ``Δz·100/g``, exactas con cifras redondas. ``ValueError`` si un valor está
+    fuera de su dominio (un error del programa: la definición ya los comprobó)."""
+    start, top = float(start_m), float(top_m)
+    pct = _positive(gradient_pct, "la pendiente")
+    if not top > start:
+        raise ValueError(f"la cota tope ({top}) debe estar por encima de la de arranque ({start})")
+    s, z = 0.0, start
+    breaks: list[tuple[float, float]] = [(s, z)]
+    placed: list[PlacedLanding] = []
+    pending = list(enumerate(landings, start=1))
+    while pending:
+        index = min(range(len(pending)), key=lambda i: (_landing_start(pending[i][1], s, z, pct), pending[i][0]))
+        number, landing = pending.pop(index)
+        begin = _landing_start(landing, s, z, pct)
+        high = s + (top - z) * 100.0 / pct
+        if begin < s - _LEVEL_TOL_M or begin >= high - _LEVEL_TOL_M:
+            raise DesignError("des.pit_guide_landing_place", obj=f"Rampa «{ramp}»", field=pitramp_key(code, PitRampParam.LANDINGS),
+                              value=number, profile=ramp, landing=number, station=round(begin, 3),
+                              z=round(z + (begin - s) * pct / 100.0, 3), low=round(s, 3), high=round(high, 3),
+                              **_shown_place(place, max(begin, 0.0)))
+        begin = max(begin, s)
+        given = getattr(landing, "level", None)
+        level = float(given) if getattr(landing, "station", None) is None and given is not None else z + (begin - s) * pct / 100.0
+        length = _positive(getattr(landing, "length_m"), "la longitud del rellano")
+        if begin > s:
+            breaks.append((begin, level))
+        breaks.append((begin + length, level))
+        placed.append(PlacedLanding(number, begin, length, level, False))
+        s, z = begin + length, level
+    s += (top - z) * 100.0 / pct
+    top_station = s
+    breaks.append((s, top))
+    if final_landing is not None:
+        final = _positive(getattr(final_landing, "length_m"), "el largo del rellano final")
+        placed.append(PlacedLanding(0, s, final, top, True))
+        s += final
+        breaks.append((s, top))
+    end = covered = s
+    if length_m is not None:
+        covered = float(length_m)
+        if covered < end - _LEVEL_TOL_M:
+            raise DesignError("des.pit_guide_axis_short", obj=f"Rampa «{ramp}»", field=pitramp_key(code, PitRampParam.LEVELS), value=top,
+                              profile=ramp, length=round(covered, 3), needed=round(end, 3), start=start, gradient=pct,
+                              landings=round(math.fsum(item.length_m for item in placed if not item.final), 3),
+                              final=round(end - top_station, 3), **_shown_place(place, covered))
+        if covered > end + _LEVEL_TOL_M:
+            breaks.append((covered, top))
+        else:
+            covered = end
+    bs = np.array([item[0] for item in breaks], dtype=np.float64)
+    bz = np.array([item[1] for item in breaks], dtype=np.float64)
+    curves: list[VerticalCurve] = []
+    if kv_m is not None:
+        kv = _positive(kv_m, "el parámetro del acuerdo vertical")
+        steps = np.diff(bs)
+        slopes = np.diff(bz) / steps
+        for i in range(1, len(bs) - 1):
+            change = float(slopes[i] - slopes[i - 1])
+            if abs(change) <= _FLAT_CHANGE:
+                continue
+            needed = kv * abs(change)
+            available = float(min(steps[i - 1], steps[i]))
+            if needed > available + _LEVEL_TOL_M:
+                raise DesignError("des.pit_guide_vertical_curve", obj=f"Rampa «{ramp}»", field=pitramp_key(code, PitRampParam.KV), value=kv,
+                                  profile=ramp, station=round(float(bs[i]), 3), z=round(float(bz[i]), 3), needed=round(needed, 3),
+                                  available=round(available, 3), kv_max=round(available / abs(change), 3),
+                                  **_shown_place(place, float(bs[i])))
+            curves.append(VerticalCurve(float(bs[i]), float(bz[i]), needed, float(slopes[i - 1] * 100.0), float(slopes[i] * 100.0)))
+    return LevelLine(start, top, pct, None if kv_m is None else float(kv_m), _frozen(bs), _frozen(bz), tuple(placed), tuple(curves),
+                     top_station, end, covered)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class GuideAxis:
+    """El eje 3D de una rampa por guía con su rasante (A4; RF-032-06 a 08): ``code`` y ``name`` de la rampa, su perfil de pista
+    (``profile``), el eje con curvas (``curved``, :class:`CurvedAxis`), la rasante (``levels``, :class:`LevelLine`), las estaciones del eje
+    entero (``stations``, m: las de sus tramos, seguidas, sin repetir la de un vértice de revuelta), sus puntos (``points``, ``(n, 2)``
+    absolutos) y su cota (``z``), de solo lectura; los avisos (los de las curvas de la 017, ``des.pit_guide_gradient`` por cada tramo sobre
+    pd y ``des.pit_ramp_mean_gradient`` si la media pasa de pm), la pendiente media y la mayor (%) y si la media pasa de pm
+    (``mean_exceeded``: la corta no se crea sin ``pit_ramp.confirm_mean``, la confirmación de RF-017-17 de la 018)."""
+
+    code: str
+    name: str
+    profile: RoadProfile
+    curved: CurvedAxis
+    levels: LevelLine
+    stations: np.ndarray
+    points: np.ndarray
+    z: np.ndarray
+    notices: tuple[Notice, ...]
+    mean_gradient_pct: float
+    max_gradient_pct: float
+    mean_exceeded: bool
+
+    @property
+    def length_m(self) -> float:
+        """La longitud del eje con curvas (m)."""
+        return float(self.stations[-1])
+
+    @property
+    def line(self) -> np.ndarray:
+        """El eje con su cota por estaciones, ``(n, 3)`` absolutas y de solo lectura: la línea del eje 3D (RF-017-18)."""
+        return _frozen(np.column_stack([self.points, self.z]))
+
+
+def _whole(curved: CurvedAxis) -> tuple[Axis, np.ndarray, np.ndarray]:
+    """El eje entero por estaciones: ``(eje, estaciones, puntos)``. Con un tramo, el suyo; con varios (revueltas), una vista del primero con
+    las estaciones, los puntos y el azimut de todos seguidos (sin repetir el primero de cada tramo, que es el último del anterior) y sin
+    curvas: la que leen las comprobaciones de la 017 (solo estaciones y puntos; las curvas ya cumplen Rmín, A3)."""
+    if len(curved.runs) == 1:
+        run = curved.runs[0]
+        return run, np.asarray(run.stations, dtype=np.float64), np.asarray(run.points, dtype=np.float64)
+    stations, points, azimuth = [], [], []
+    for k, (run, offset) in enumerate(zip(curved.runs, curved.starts_m)):
+        cut = 0 if k == 0 else 1
+        stations.append(np.asarray(run.stations, dtype=np.float64)[cut:] + offset)
+        points.append(np.asarray(run.points, dtype=np.float64)[cut:])
+        azimuth.append(np.asarray(run.azimuth, dtype=np.float64)[cut:])
+    s, p = _frozen(np.concatenate(stations)), _frozen(np.concatenate(points))
+    whole = replace(curved.runs[0], curves=(), length_m=float(s[-1]), stations=s, points=p, azimuth=_frozen(np.concatenate(azimuth)))
+    return whole, s, p
+
+
+def guide_axis(guide: Guide, curved: CurvedAxis, profile: RoadProfile, *, gradient_pct: float, landings: Sequence[object] = (),
+               final_landing: object = None, kv_m: float | None = None) -> GuideAxis:
+    """La rasante del eje con curvas ``curved`` de ``guide`` (A4; RF-032-06 a 08; el método, en :func:`level_line`) **sobre su abscisa**
+    (no la cota interpolada de ``road_axis.plan_of_line``, que no ve los cambios de pendiente; N-9), desde la cota de arranque de la guía a
+    su tope con ``gradient_pct`` (%), los rellanos ``landings``, el rellano final ``final_landing`` y los acuerdos de ``kv_m``; la tope sigue
+    hasta el final del eje. Después, la comprobación del eje 3D de la 017 (RF-017-18, ``road_gradient.check_axis_3d`` con el perfil de pista
+    ``profile``): cada tramo entre estaciones sobre pd avisa (``des.pit_guide_gradient``, con su abscisa y su lugar) y la media sobre pm
+    avisa (``des.pit_ramp_mean_gradient``) y pide la confirmación de RF-017-17 (``mean_exceeded``); **el eje no se corrige**. Los rechazos,
+    los de :func:`level_line`, con el lugar en el eje."""
+    whole, stations, points = _whole(curved)
+
+    def place(s: float) -> tuple[float, float]:
+        return float(np.interp(s, stations, points[:, 0])), float(np.interp(s, stations, points[:, 1]))
+
+    levels = level_line(guide.start_m, guide.top_m, gradient_pct, landings=landings, final_landing=final_landing, kv_m=kv_m,
+                        length_m=float(stations[-1]), ramp=guide.ramp, code=guide.code, place=place)
+    z = levels.at(stations)
+    notices: list[Notice] = list(curved.notices)
+    exceeded = False
+    for item in check_axis_3d(whole, z, profile, guide.ramp):
+        if item.code == "des.road_axis3d_gradient":
+            notices.append(Notice("des.pit_guide_gradient", dict(item.values)))
+        elif item.code == "des.road_mean_gradient":
+            exceeded = True
+            notices.append(Notice("des.pit_ramp_mean_gradient", dict(item.values)))
+    gradients = np.abs(np.diff(z)) / np.diff(stations)
+    return GuideAxis(guide.code, guide.ramp, profile, curved, levels, _frozen(stations), _frozen(points), _frozen(z), tuple(notices),
+                     mean_gradient(stations, z) * 100.0, float(gradients.max(initial=0.0)) * 100.0, exceeded)

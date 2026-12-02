@@ -3977,6 +3977,43 @@ CATALOG: tuple[Message, ...] = (
         "{iterations} vueltas (la última aún lo movió {moved} m, más de {tolerance} m); simplifique la guía donde cruza las bermas o "
         "dibújela más cerca de la cara; no se calcula nada con esta rampa.",
     ),
+    # La rasante de la rampa por guía (spec 032, T06; RF-032-06 a 08; plan 032 A4; UI-09): rellanos, longitud, acuerdos y pendiente. ------
+    Message(
+        "des.pit_guide_landing_place",
+        "Ramp «{profile}»: in «{field}» the landing {landing} would start {station} m from the start of the axis (level {z} m, x = {x} m, "
+        "y = {y} m), and a landing only fits from {low} m (the start of the axis or the end of the previous landing) to {high} m (where "
+        "the gradient line reaches the top level); move it, shorten the previous one or raise the top level; nothing is calculated with "
+        "this ramp.",
+        "Rampa «{profile}»: en «{field}» el rellano {landing} empezaría a {station} m del comienzo del eje (cota {z} m, x = {x} m, "
+        "y = {y} m), y un rellano solo cabe desde {low} m (el comienzo del eje o el final del rellano anterior) hasta {high} m (donde la "
+        "rasante alcanza la cota tope); muévalo, acorte el anterior o suba la cota tope; no se calcula nada con esta rampa.",
+    ),
+    Message(
+        "des.pit_guide_axis_short",
+        "Ramp «{profile}»: «{field}» = {value} m: the axis of the ramp measures {length} m and its gradient line needs {needed} m to "
+        "reach the top level (from {start} m at {gradient} %, with {landings} m of landings and a final landing of {final} m); "
+        "lengthen the guide beyond its end (x = {x} m, y = {y} m) or lower the top level; nothing is calculated with this ramp.",
+        "Rampa «{profile}»: «{field}» = {value} m: el eje de la rampa mide {length} m y su rasante necesita {needed} m para llegar a la "
+        "cota tope (desde {start} m al {gradient} %, con {landings} m de rellanos y un rellano final de {final} m); alargue la guía más "
+        "allá de su final (x = {x} m, y = {y} m) o baje la cota tope; no se calcula nada con esta rampa.",
+    ),
+    Message(
+        "des.pit_guide_vertical_curve",
+        "Ramp «{profile}»: «{field}» = {value} m: the vertical curve at {station} m from the start of the axis (level {z} m, x = {x} m, "
+        "y = {y} m) needs {needed} m and only {available} m fit between the neighbouring changes of gradient; lower Kv to {kv_max} m "
+        "or less or space the landings out; nothing is calculated with this ramp.",
+        "Rampa «{profile}»: «{field}» = {value} m: el acuerdo vertical a {station} m del comienzo del eje (cota {z} m, x = {x} m, "
+        "y = {y} m) necesita {needed} m y solo caben {available} m entre los cambios de pendiente vecinos; baje Kv a {kv_max} m o menos "
+        "o separe los rellanos; no se calcula nada con esta rampa.",
+    ),
+    Message(
+        "des.pit_guide_gradient",
+        "Ramp «{entity}»: the gradient of the stretch at s = {station} m of its axis is {gradient} %, more than the maximum design "
+        "gradient ({limit} %) (x = {x} m, y = {y} m); the axis is not corrected.",
+        "Rampa «{entity}»: la pendiente del tramo en la abscisa {station} m de su eje es del {gradient} %, más que la pendiente máxima "
+        "de diseño ({limit} %) (x = {x} m, y = {y} m); el eje no se corrige.",
+        "warning",
+    ),
     Message(
         "des.pit_rose_gap",
         "Slope rose «{profile}»: there is a gap between {from_deg}° and {to_deg}°; the ranges must cover 0° to 360° without gaps.",
