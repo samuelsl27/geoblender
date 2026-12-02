@@ -75,6 +75,11 @@ antes y el de después). Los bordes, con ``pit_ramp.Band`` (horizontales en su a
 más próximo del eje (``quarry.axis_abscissa``, la regla de los corredores de la 014) y, en un apartadero, la suya. Rechazo:
 ``des.pit_guide_turnout_place`` (el apartadero que no cabe entero en un tramo del eje entre sus extremos y las revueltas).
 
+**El borde de la banda con su cota** (``BandCells.rings``; A6 y A7). La inserción siembra también un anillo de celdas justo fuera de la
+banda con su valor exacto (``pit_guide_insert``): para eso :func:`band_cells` da el polígono de la banda con la cota de cada vértice (la de
+la rasante en su estación, lineal a lo largo de cada lado; la de su apartadero en los vértices ensanchados de uno) y deja en su ventana el
+ancho de ese anillo (``pit_guide_insert.RING_CELLS``).
+
 Python puro (nivel 8): numpy y lo de ``design``.
 """
 
@@ -93,6 +98,7 @@ from .messages import DesignError
 from .params import PIT_GUIDE_MODES, PitRampParam, pitramp_key
 from .pit_band import band_polygon
 from .pit_guide import Guide
+from .pit_guide_insert import RING_CELLS
 from .pit_ramp import Band
 from .preview import Notice
 from .quarry import axis_abscissa
@@ -1054,6 +1060,9 @@ BAND_SIDES = ("left", "right")
 """Los lados de la banda, a la izquierda y a la derecha del sentido de la guía (el lado de la roca de cada tramo, ``Seat.rocks``)."""
 _BAND_TOL_M = 1e-9
 """La tolerancia (m) de las abscisas de la banda: un cambio de ancho a menos de esto de una estación cae en ella."""
+_TURNOUT_TOL_M = 1e-6
+"""Lo que puede apartarse un vértice ensanchado del polígono de la banda del anillo de su apartadero (m): los dos salen de las mismas
+estaciones por caminos distintos."""
 
 
 def _ring_area(ring: np.ndarray) -> float:
@@ -1133,7 +1142,8 @@ class BandCells:
     """Las celdas de la banda en una rejilla (A5): la ventana de la rejilla que la contiene (``rows`` y ``cols``) y, en ella, las celdas con
     el centro dentro del polígono de la banda (``inside``, D-16 de la 013), la abscisa del eje de su punto más próximo (``abscissa``, m), su
     cota (``level``, m: la de la rasante en esa abscisa o, en un apartadero, la suya) y el número del apartadero (``turnout``; 0 fuera de
-    ellos); ``NaN`` (y 0) fuera de la banda. Arrays nuevos."""
+    ellos), ``NaN`` (y 0) fuera de la banda; y el borde de la banda con su cota (``rings``: el polígono ``(m, 3)``, absoluto y abierto, con
+    la cota de cada vértice, de solo lectura), el que la inserción usa para su anillo. Arrays nuevos."""
 
     rows: slice
     cols: slice
@@ -1141,6 +1151,7 @@ class BandCells:
     abscissa: np.ndarray
     level: np.ndarray
     turnout: np.ndarray
+    rings: tuple[np.ndarray, ...]
 
     @property
     def count(self) -> int:
@@ -1265,24 +1276,49 @@ def band_of(axis: GuideAxis, *, half_width_m: float, rocks: Sequence[str], turno
                      _frozen(sides[:, 1]), band, _frozen(outline), tuple(found_turnouts), final, final_width)
 
 
+def _band_edges(band: GuideBand) -> np.ndarray:
+    """El polígono de la banda ``(m, 3)`` (el borde izquierdo de ida y el derecho de vuelta sin vértices repetidos, como ``polygon``) con la
+    cota de cada vértice:
+    la de la rasante en su estación y, en los vértices **ensanchados** de un apartadero (más allá de ``W/2`` y sobre su anillo, a
+    :data:`_TURNOUT_TOL_M`), la del apartadero, que es horizontal. De solo lectura."""
+    left, right = np.asarray(band.band.left, dtype=np.float64), np.asarray(band.band.right, dtype=np.float64)
+    edges = np.vstack([left, right[::-1]])
+    widened = np.concatenate([np.asarray(band.left_m), np.asarray(band.right_m)[::-1]]) > band.half_width_m + _BAND_TOL_M
+    for item in band.turnouts:
+        ring = np.asarray(item.ring, dtype=np.float64)
+        a, b = ring, np.roll(ring, -1, axis=0)
+        e = b - a
+        rel = edges[:, None, :2] - a[None, :, :]
+        u = np.clip(np.sum(rel * e[None], axis=-1) / np.sum(e * e, axis=-1)[None], 0.0, 1.0)
+        on_ring = np.min(np.hypot(*(rel - u[..., None] * e[None]).transpose(2, 0, 1)), axis=1) <= _TURNOUT_TOL_M
+        edges[widened & on_ring, 2] = item.level_m
+    edges = edges[np.hypot(*(edges[:, :2] - np.roll(edges[:, :2], 1, axis=0)).T) > _BAND_TOL_M]  # sin los repetidos, como ``polygon``
+    edges.flags.writeable = False
+    return edges
+
+
 def band_cells(band: GuideBand, grid: Grid) -> BandCells:
     """Las celdas de ``band`` en la rejilla ``grid`` (A5): las de centro dentro de su polígono (D-16 de la 013) en la ventana de la rejilla
     que lo contiene, con la abscisa de su punto más próximo del eje (``quarry.axis_abscissa``, la regla de los corredores de la 014, sobre
     el eje por las estaciones de la banda y llevada de la longitud de esa poligonal a la abscisa del eje) y la cota de la rasante en ella
-    (``LevelLine.at``, con sus acuerdos); en las de un apartadero, su cota y su número. Una banda fuera de la rejilla no tiene celdas."""
+    (``LevelLine.at``, con sus acuerdos); en las de un apartadero, su cota y su número. La ventana deja fuera del polígono el ancho del anillo
+    de la inserción (``pit_guide_insert.RING_CELLS`` celdas y una más) y ``rings`` lleva el borde con su cota (:func:`_band_edges`). Una banda
+    fuera de la rejilla no tiene celdas."""
     polygon = np.asarray(band.polygon, dtype=np.float64)
     units = to_cell_units([polygon], grid)[0]
-    c0 = min(max(int(math.floor(units[:, 0].min())) - 1, 0), grid.ncols)
-    r0 = min(max(int(math.floor(units[:, 1].min())) - 1, 0), grid.nrows)
-    c1 = max(min(int(math.ceil(units[:, 0].max())) + 1, grid.ncols), c0)
-    r1 = max(min(int(math.ceil(units[:, 1].max())) + 1, grid.nrows), r0)
+    pad = int(math.ceil(RING_CELLS)) + 1
+    c0 = min(max(int(math.floor(units[:, 0].min())) - pad, 0), grid.ncols)
+    r0 = min(max(int(math.floor(units[:, 1].min())) - pad, 0), grid.nrows)
+    c1 = max(min(int(math.ceil(units[:, 0].max())) + pad, grid.ncols), c0)
+    r1 = max(min(int(math.ceil(units[:, 1].max())) + pad, grid.nrows), r0)
     rows, cols = slice(r0, r1), slice(c0, c1)
     shape = (r1 - r0, c1 - c0)
     level = np.full(shape, np.nan)
     abscissa = np.full(shape, np.nan)
     turnout = np.zeros(shape, dtype=np.int64)
+    rings = (_band_edges(band),)
     if 0 in shape:
-        return BandCells(rows, cols, np.zeros(shape, dtype=bool), abscissa, level, turnout)
+        return BandCells(rows, cols, np.zeros(shape, dtype=bool), abscissa, level, turnout, rings)
     shift = np.array([c0, r0], dtype=np.float64)
     inside = cells_inside([units - shift], *shape)
     points = np.asarray(band.points, dtype=np.float64)
@@ -1298,4 +1334,4 @@ def band_cells(band: GuideBand, grid: Grid) -> BandCells:
         mine = cells_inside([to_cell_units([item.ring], grid)[0] - shift], *shape) & inside & (turnout == 0)
         level[mine] = item.level_m
         turnout[mine] = item.number
-    return BandCells(rows, cols, inside, abscissa, level, turnout)
+    return BandCells(rows, cols, inside, abscissa, level, turnout, rings)

@@ -272,6 +272,35 @@ class LandingAndTurnoutTest(unittest.TestCase):
         self.assertTrue(np.all(cells.level[mine] == 405.0))
         self.assertTrue(np.all(cells.inside[mine]))
 
+    def test_the_edge_with_its_level_for_the_ring(self) -> None:
+        """A6, A7 (T10): ``band_cells`` da el borde de la banda con su cota para el anillo de la inserción: el polígono ``(m, 3)`` de solo
+        lectura con la cota de la rasante en cada estación y la del apartadero (405 m) en sus vértices ensanchados; y su ventana deja fuera
+        del polígono el ancho del anillo (``pit_guide_insert.RING_CELLS`` celdas): ninguna celda a esa distancia del borde queda fuera."""
+        insert = import_geoblender("design.pit_guide_insert")
+        grid = grid_mod.Grid(-5.0, 30.0, 0.5, 0.5, 290, 60)
+        cells = axis_mod.band_cells(self.band, grid)
+        (edges,) = cells.rings
+        self.assertFalse(edges.flags.writeable)
+        self.assertTrue(np.array_equal(edges[:, :2], np.asarray(self.band.polygon)))
+        both = np.vstack([np.asarray(self.band.band.left)[:, :2], np.asarray(self.band.band.right)[::-1, :2]])
+        kept = np.hypot(*(both - np.roll(both, 1, axis=0)).T) > TOL_M  # sin los repetidos, como el polígono
+        stations = np.concatenate([self.band.z, self.band.z[::-1]])[kept]
+        widened = (np.concatenate([self.band.left_m, self.band.right_m[::-1]]) > hand.WIDTH_M / 2 + TOL_M)[kept]
+        self.assertGreaterEqual(int(widened.sum()), 2)
+        self.assertTrue(np.all(edges[widened, 2] == 405.0))
+        self.assertTrue(np.array_equal(edges[~widened, 2], stations[~widened]))
+        xx, yy = grid.centers()
+        polygon = np.asarray(self.band.polygon)
+        reach = insert.RING_CELLS * grid.dx
+        near = np.zeros(xx.shape, dtype=bool)
+        for (ax, ay), (bx, by) in zip(polygon, np.roll(polygon, -1, axis=0)):
+            ex, ey = bx - ax, by - ay
+            u = np.clip(((xx - ax) * ex + (yy - ay) * ey) / (ex * ex + ey * ey), 0.0, 1.0)
+            near |= np.hypot(xx - ax - u * ex, yy - ay - u * ey) <= reach
+        window = np.zeros(xx.shape, dtype=bool)
+        window[cells.rows, cells.cols] = True
+        self.assertFalse(bool(np.any(near & ~window)))
+
     def test_the_same_far_from_the_origin(self) -> None:
         """ADR-0005: a 4,4 Mm al norte, el mismo apartadero (trasladado) a ≤ 1 mm."""
         far = WallCase(origin=FAR).band(turnouts=(Turnout(15.0, 4.0, station=52.5),))

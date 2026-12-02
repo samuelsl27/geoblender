@@ -236,7 +236,11 @@ class AxisOnTheFaceTest(unittest.TestCase):
         de la celda de la banda y no en el borde del polígono); **ninguna cara** de lo que cambia pasa de α (salvo redondeo); la berma de
         410 m **entronca** con la rampa donde su rasante está a esa cota (a menos de ``g·dx·√2``) y sigue entera con su ancho (sin un círculo
         de ``B/2 − dx``, una sola pieza a menos de ``B/2 + dx`` del entronque); fuera de la ventana nada cambia; y el desmonte de más se queda
-        corto un 2,9 % frente al continuo en esas celdas (media celda por la altura de la pared: la cifra es para la sesión principal).
+        corto un 2,9 % frente al continuo en esas celdas (media celda por la altura de la pared).
+
+        **Con el anillo** (T10: el borde de las piezas con su cota, ``rings``; las celdas de fuera de la banda a ``RING_CELLS`` celdas de él,
+        con su valor exacto, partido por las cotas de berma), lo mismo, y además cada celda a menos de 0,1 m de la inserción continua
+        (medido: 0,074 m, junto a los extremos de la banda) y el desmonte de más, el continuo a ≤ 0,1 % (medido: −0,055 %).
 
         **No es aún CE-032-01 de principio a fin** (guía → asiento → curvas → rasante → banda → inserción): el eje asentado en la cara
         escalonada salta cada berma y no admite las curvas de la 017 (N-9, ``BermJumpTest``); esa comparación llega con la convergencia de la
@@ -253,13 +257,24 @@ class AxisOnTheFaceTest(unittest.TestCase):
         surface = self.pit.surface(points)
         levels = cells.band_levels(pieces, points)
         band = np.isfinite(levels)
-        found = insert.insert(surface, grid, levels, rows=slice(0, grid.nrows), cols=slice(0, grid.ncols), mode="widen",
-                              height_m=hand.HEIGHT_M, tan_face=hand.TAN_FACE, berm_m=hand.BERM_M, anchor_m=hand.FLOOR_Z_M)
         self.assertLess(float(levels[band].min()), 410.0)
         self.assertGreater(float(levels[band].max()), 410.0)
         sample = (slice(None, None, 3), slice(None, None, 3))
         expected = cells.continuous_insertion(points[sample], pieces, self.pit.surface)
-        self.assertLess(float(np.max(np.abs(found.surface[sample] - expected))), hand.TAN_FACE * math.sqrt(2.0) * dx)
+        rings = [np.column_stack([piece.ring, piece.level(piece.ring)]) for piece in pieces]
+        for ring in (False, True):
+            with self.subTest(anillo=ring):
+                found = insert.insert(surface, grid, levels, rows=slice(0, grid.nrows), cols=slice(0, grid.ncols), mode="widen",
+                                      height_m=hand.HEIGHT_M, tan_face=hand.TAN_FACE, berm_m=hand.BERM_M, anchor_m=hand.FLOOR_Z_M,
+                                      rings=rings if ring else ())
+                self.check_insertion(found, surface, points, levels, expected, sample, dx, ring=ring)
+
+    def check_insertion(self, found: object, surface: np.ndarray, points: np.ndarray, levels: np.ndarray, expected: np.ndarray,
+                        sample: tuple[slice, slice], dx: float, *, ring: bool) -> None:
+        """Las comprobaciones de :meth:`test_engine_insertion`, sin el anillo o con él."""
+        band = np.isfinite(levels)
+        worst = float(np.max(np.abs(found.surface[sample] - expected)))
+        self.assertLess(worst, 0.1 if ring else hand.TAN_FACE * math.sqrt(2.0) * dx)
         self.assertLessEqual(cells.steepest(found.surface, dx, found.surface != surface), hand.TAN_FACE * (1.0 + 1e-12))
         berm = (np.abs(found.surface - 410.0) <= 1e-9) & ~band
         joint = band & (np.abs(levels - 410.0) <= float(hand.GRADIENT) * dx * math.sqrt(2.0))
@@ -280,7 +295,10 @@ class AxisOnTheFaceTest(unittest.TestCase):
         outside[found.rows, found.cols] = False
         self.assertTrue(np.array_equal(found.surface[outside], surface[outside]))
         shortfall = float(np.sum(surface[sample] - found.surface[sample])) / float(np.sum(surface[sample] - expected)) - 1.0
-        self.assertAlmostEqual(shortfall, -0.029, delta=0.003)
+        if ring:
+            self.assertLess(abs(shortfall), 1e-3)
+        else:
+            self.assertAlmostEqual(shortfall, -0.029, delta=0.003)
 
 
 class ShiftedGuideTest(unittest.TestCase):

@@ -1,17 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""La inserción «ampliar» de la rampa por guía (spec 032, T09; HU-032-2; RF-032-09, RF-032-10; plan 032 §5.4 A6 con la N-2).
+"""La inserción de la rampa por guía (spec 032, T09 y T10; HU-032-2; RF-032-09, RF-032-10, RF-032-11; CE-032-05; plan 032 §5.4 A6 y A7).
 
-**Sobre bandas dadas**: la banda de las pruebas es la del eje asentado **a mano** (``tests/support/pit_guide_hand.py``: ``seat``
-y ``axis_pieces``) sobre una pared recta de dos bancos (10 m, 60°, berma de 5 m; fondo a 400 m, berma a 410 m, terreno a 420 m), con la
-rasante al 10 % de 405 a 413 m: cruza la cota de la berma de 410 m a 50 m de eje y el asiento salta la berma. Sus celdas son las de centro
-dentro de las piezas, con la cota de la pieza (la menor donde se solapan). Dos comparaciones con el oráculo:
+**Sobre bandas dadas**: la banda de las pruebas de «ampliar» es la del eje asentado **a mano** (``tests/support/pit_guide_hand.py``:
+``seat`` y ``axis_pieces``) sobre una pared recta de dos bancos (10 m, 60°, berma de 5 m; fondo a 400 m, berma a 410 m, terreno a 420 m),
+con la rasante al 10 % de 405 a 413 m: cruza la cota de la berma de 410 m a 50 m de eje y el asiento salta la berma. Sus celdas son las de
+centro dentro de las piezas, con la cota de la pieza (la menor donde se solapan). Comparaciones con el oráculo:
 
-- **Celda a celda, exacta** (≤ 10⁻⁹ m): la superficie del motor es ``mín(S, máx(C, D))`` con ``C`` el **mínimo de los escalones de la
-  013** (``hand.stair``) que arrancan en cada celda de la banda a su cota y ``D`` la cara de ``α`` que baja desde cada una, por fuerza
-  bruta sobre todas las celdas de la banda.
+- **Celda a celda, exacta** (≤ 10⁻⁹ m, sin el anillo): la superficie del motor es ``mín(S, máx(C, D))`` con ``C`` el **mínimo de los
+  escalones de la 013** (``hand.stair``) que arrancan en cada celda de la banda a su cota y ``D`` la cara de ``α`` que baja desde cada una,
+  por fuerza bruta sobre todas las celdas de la banda.
 - **Con la inserción continua del oráculo** dentro de un banco (``hand.inserted`` sobre la pared de un banco, el caso del rellano de
-  CE-032-03): la diferencia de cada celda no pasa de ``tan α`` por la diagonal de una celda (la cara del motor arranca en el centro de la
-  celda de la banda más próxima, no en el borde del polígono) y el desmonte de más se queda corto en lo que dice la prueba.
+  CE-032-03): sin el anillo, la cara del motor arranca en el centro de la celda de la banda más próxima y el desmonte de más se queda corto
+  1,4 a 3,3 %; **con el anillo** (el borde de las piezas con su cota, ``rings``), a ≤ 0,1 %.
+- **«Dentro»** (CE-032-05): la rampa de 400 a 408 m en la pared de un banco, sobre material que se deja: nada baja, el volumen que se deja
+  es el de a mano (``hand.ce05_volumes_m3``) a ≤ 0,1 % y la superficie es el espejo exacto de «ampliar»; nada sube del terreno de partida.
 
 La comparación de CE-032-01 sobre la corta de seis bancos está en ``tests/referencia/des/test_ref_pit_guide.py``.
 """
@@ -51,6 +53,11 @@ def make_grid(dx: float, west: float = -30.0, north: float = 50.0, width: float 
 def points_of(grid: object) -> np.ndarray:
     xx, yy = grid.centers()
     return np.stack([xx, yy], axis=-1)
+
+
+def rings_of(pieces: list) -> list[np.ndarray]:
+    """El borde de cada pieza de a mano con su cota (``(k, 3)``): el de ``BandCells.rings`` para las bandas dadas."""
+    return [np.column_stack([piece.ring, piece.level(piece.ring)]) for piece in pieces]
 
 
 def run(surface: np.ndarray, grid: object, levels: np.ndarray, **kwargs: object) -> object:
@@ -101,6 +108,20 @@ class SeedTest(unittest.TestCase):
         self.assertEqual(found[2], 420.0)
         self.assertAlmostEqual(float(found[3]), 410.0 + 5.0 * H / (H + B * TAN), delta=1e-12)
         self.assertTrue(math.isnan(found[4]))
+
+    def test_the_inside_seed_is_the_inverse_of_the_fill_stair(self) -> None:
+        """RF-032-11: en «dentro», ``bench_fill(E) = z`` en toda cota de rasante, con ``E = z_k − (z_k − z)·h/(a·tan α)`` (``z_k`` la berma
+        de encima) y ``E = z`` a la cota de una berma (o a menos de 10⁻⁹ m por encima): desde el borde de la banda la cara baja con α."""
+        z = np.linspace(395.0, 437.0, 4201)
+        seeds = insert.seed_levels(z, height_m=H, tan_face=TAN, berm_m=B, anchor_m=ANCHOR, mode="inside")
+        self.assertLess(float(np.max(np.abs(benching.bench_fill(seeds, H, TAN, B, ANCHOR) - z))), 1e-9)
+        found = insert.seed_levels(np.array([410.0, 410.0 + 1e-10, 405.0]), height_m=H, tan_face=TAN, berm_m=B, anchor_m=ANCHOR,
+                                   mode="inside")
+        self.assertEqual(found[0], 410.0)
+        self.assertAlmostEqual(float(found[1]), 410.0, delta=1e-9)
+        self.assertAlmostEqual(float(found[2]), 410.0 - 5.0 * H / (H + B * TAN), delta=1e-12)
+        with self.assertRaises(ValueError):
+            insert.seed_levels(z, height_m=H, tan_face=TAN, berm_m=B, anchor_m=ANCHOR, mode="sideways")
 
     def test_reach(self) -> None:
         """RF-032-09: el alcance es ``(S_máx − E_mín)·a/h`` y 0 si la superficie no pasa de la semilla."""
@@ -235,27 +256,135 @@ class WidenAcrossABermTest(unittest.TestCase):
 class WidenInABenchTest(unittest.TestCase):
     """Dentro de un banco, frente a la inserción continua del oráculo (``hand.inserted``): el rellano de CE-032-03 en la pared de un banco."""
 
-    def test_close_to_the_continuous_insertion(self) -> None:
-        """RF-032-09, CE-032-03: con la banda del rellano (sin el apartadero), la diferencia de cada celda con la de a mano no pasa de
-        ``tan α·√2·dx`` (la cara del motor arranca en el centro de la celda de la banda, no en el borde del polígono), en celdas de 0,5 y
-        0,25 m; el desmonte de más se queda corto, por eso mismo, del orden de media celda por la altura de la pared: medido, un 3,3 % con
-        0,5 m y un 1,4 % con 0,25 m (baja con la celda; queda para la sesión principal: CE-032-03 y 05 piden 0,1 %)."""
+    @staticmethod
+    def measured(dx: float, *, ring: bool) -> tuple[float, float]:
+        """``(mayor diferencia de cota con la de a mano, desmonte de más del motor / el de a mano − 1)`` en celdas de ``dx``."""
         case = hand.ce03_turnout()
         wall = hand.CE03_BENCH_WALL
+        grid = make_grid(dx, west=-20.0, north=40.0, width=150.0, height=60.0)
+        points = points_of(grid)
+        surface = wall.surface(points)
+        found = run(surface, grid, band_levels(case.plain, points), rings=rings_of(case.plain) if ring else ())
+        expected = hand.inserted(points, case.plain, wall.surface, mode="widen", terrain_z=wall.terrain_z)
+        return (float(np.max(np.abs(found.surface - expected))),
+                float(np.sum(surface - found.surface)) / float(np.sum(surface - expected)) - 1.0)
+
+    def test_close_to_the_continuous_insertion(self) -> None:
+        """RF-032-09, CE-032-03: **sin el anillo**, con la banda del rellano (sin el apartadero), la diferencia de cada celda con la de a mano
+        no pasa de ``tan α·√2·dx`` (la cara del motor arranca en el centro de la celda de la banda, no en el borde del polígono), en celdas de
+        0,5 y 0,25 m, y el desmonte de más se queda corto, por eso mismo, del orden de media celda por la altura de la pared: medido, un 3,3 %
+        con 0,5 m y un 1,4 % con 0,25 m."""
         shortfall = {}
         for dx in (0.5, 0.25):
-            grid = make_grid(dx, west=-20.0, north=40.0, width=150.0, height=60.0)
-            points = points_of(grid)
-            surface = wall.surface(points)
-            found = run(surface, grid, band_levels(case.plain, points))
-            expected = hand.inserted(points, case.plain, wall.surface, mode="widen", terrain_z=wall.terrain_z)
+            worst, shortfall[dx] = self.measured(dx, ring=False)
             with self.subTest(celda=dx):
-                self.assertLess(float(np.max(np.abs(found.surface - expected))), TAN * math.sqrt(2.0) * dx)
-            area = dx * dx
-            shortfall[dx] = float(np.sum(surface - found.surface)) / float(np.sum(surface - expected)) - 1.0
-            self.assertGreater(float(np.sum(surface - found.surface)) * area, 0.0)
+                self.assertLess(worst, TAN * math.sqrt(2.0) * dx)
         self.assertAlmostEqual(shortfall[0.5], -0.033, delta=0.002)
         self.assertAlmostEqual(shortfall[0.25], -0.014, delta=0.002)
+
+    def test_the_ring_brings_the_cut_to_a_tenth_of_a_percent(self) -> None:
+        """RF-032-09, CE-032-03: **con el anillo** (las celdas de fuera de la banda a ``RING_CELLS`` celdas de su borde, con su valor exacto),
+        el desmonte de más del motor es el de la inserción continua a ≤ 0,1 % en celdas de 1, 0,5 y 0,25 m (medido: −0,019, −0,012 y
+        −0,005 %) y la cota de cada celda, a menos de ``0,15·tan α·dx`` de la de a mano (medido: 0,089, 0,094 y 0,136 veces ``tan α·dx``;
+        lo que queda es la envolvente entre centros de celda y las celdas de la banda junto a sus extremos, de centro dentro)."""
+        self.assertEqual(insert.RING_CELLS, 2.0)
+        for dx in (1.0, 0.5, 0.25):
+            worst, error = self.measured(dx, ring=True)
+            with self.subTest(celda=dx):
+                self.assertLess(abs(error), 1e-3)
+                self.assertLess(worst, 0.15 * TAN * dx)
+
+
+class InsideTest(unittest.TestCase):
+    """«Dentro» (A7, CE-032-05): la rampa de 400 a 408 m al 10 % en la pared de un banco (terreno a 410 m), sin margen, del lado del hueco de
+    la curva de nivel de su rasante (``hand.ce05_pieces``), con el anillo."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.pieces, _window = hand.ce05_pieces()
+        cls.wall = hand.CE03_BENCH_WALL
+        _cut, cls.left_by_hand = hand.ce05_volumes_m3(0.1)
+        cls.cases = {}
+        for dx in (1.0, 0.5, 0.25):
+            grid = make_grid(dx, west=-30.0, north=20.0, width=150.0, height=50.0)
+            points = points_of(grid)
+            surface = cls.wall.surface(points)
+            levels = band_levels(cls.pieces, points)
+            terrain = np.full(surface.shape, cls.wall.terrain_z)
+            found = run(surface, grid, levels, mode="inside", rings=rings_of(cls.pieces), terrain=terrain)
+            cls.cases[dx] = (grid, points, surface, levels, terrain, found)
+
+    def test_nothing_is_cut(self) -> None:
+        """RF-032-11, CE-032-05: la corta con la rampa «dentro» no excava fuera de la corta sin rampa: 0 m³ (ninguna celda baja, tampoco en
+        la banda, cuyo borde de la roca está en la curva de nivel de su rasante), muy por debajo de la tolerancia de media celda."""
+        for dx, (grid, _points, surface, _levels, _terrain, found) in self.cases.items():
+            with self.subTest(celda=dx):
+                self.assertEqual(float(np.sum(np.maximum(surface - found.surface, 0.0))) * grid.cell_area, 0.0)
+                self.assertFalse(found.cut.any())
+
+    def test_the_volume_left_is_the_analytic_one(self) -> None:
+        """RF-032-11, CE-032-05: el volumen que se deja (``left_m3``: la banda y lo que la sostiene, sobre la corta sin rampa) es el de a mano,
+        2.696,1 m³ (la cara trasladada ``W`` hacia el hueco y el cono de su extremo), a ≤ 0,1 % en celdas de 1, 0,5 y 0,25 m (medido: −0,043,
+        −0,019 y −0,007 %); es la suma de ``S' − S`` en las celdas que suben, que son las de ``left``."""
+        self.assertAlmostEqual(self.left_by_hand, 2696.1, delta=0.05)
+        for dx, (grid, _points, surface, _levels, _terrain, found) in self.cases.items():
+            with self.subTest(celda=dx):
+                self.assertLess(abs(found.left_m3 / self.left_by_hand - 1.0), 1e-3)
+                rows, cols = found.rows, found.cols
+                rise = found.surface[rows, cols] - surface[rows, cols]
+                self.assertTrue(np.array_equal(found.left, rise > 0.0))
+                self.assertAlmostEqual(found.left_m3, float(np.sum(rise[found.left])) * grid.cell_area, delta=1e-6)
+
+    def test_close_to_the_continuous_insertion(self) -> None:
+        """RF-032-11: la cota de cada celda está a menos de ``0,15·tan α·dx`` de la de a mano (``hand.inserted`` «dentro»: ``máx(S, mín(T, cono
+        de α que baja desde la banda))``) y la banda, a su rasante."""
+        for dx, (_grid, points, _surface, levels, _terrain, found) in self.cases.items():
+            expected = hand.inserted(points, self.pieces, self.wall.surface, mode="inside", terrain_z=self.wall.terrain_z)
+            band = np.isfinite(levels)
+            with self.subTest(celda=dx):
+                self.assertLess(float(np.max(np.abs(found.surface - expected))), 0.15 * TAN * dx)
+                self.assertTrue(np.array_equal(found.surface[band], levels[band]))
+
+    def test_no_face_steeper_than_alpha(self) -> None:
+        """RF-032-11, RF-032-09: lo que se deja baja desde el borde de la banda con α como mucho (``bench_fill``, berma primero desde abajo)."""
+        for dx, (_grid, _points, surface, _levels, _terrain, found) in self.cases.items():
+            with self.subTest(celda=dx):
+                self.assertLessEqual(steepest(found.surface, dx, found.surface != surface), TAN * (1.0 + 1e-12))
+
+    def test_the_mirror_of_widen(self) -> None:
+        """A7: «dentro» es, bit a bit, «ampliar» con las cotas cambiadas de signo (``bench_fill(S, …, z₀) = −bench_cut(−S, …, −z₀)``) en una
+        pared de **dos** bancos con la banda que cruza la cota de su berma, mientras el terreno no la limite."""
+        grid = make_grid(0.5)
+        points = points_of(grid)
+        surface = WALL.surface(points)
+        pieces = hand.axis_pieces(np.array([[0.0, -12.0], [100.0, -8.0]]), np.array([404.0, 416.0]))
+        levels = band_levels(pieces, points)
+        rings = rings_of(pieces)
+        found = run(surface, grid, levels, mode="inside", rings=rings, terrain=np.full(surface.shape, 1e6))
+        flipped = [np.column_stack([ring[:, :2], -ring[:, 2]]) for ring in rings]
+        mirror = run(-surface, grid, -levels, rings=flipped, anchor_m=-ANCHOR)
+        self.assertTrue(np.array_equal(found.surface, -mirror.surface))
+        self.assertTrue(bool(np.all(found.surface >= surface)))
+        self.assertGreater(int(found.left.sum()), 0)
+
+    def test_never_above_the_starting_terrain(self) -> None:
+        """RF-032-11: nada sube del terreno de partida y, fuera de la huella de la corta (donde la superficie **es** el terreno), nada
+        cambia: con el terreno a 406 m sobre la corta (``T = máx(S, 406)``), lo que se deja fuera de la banda llega a 406 m como mucho y las
+        celdas con ``S = T`` salen como entraron; donde el terreno no tiene dato (junto a la banda, donde con él sube), la superficie no sube."""
+        grid, points, surface, levels, _terrain, before = self.cases[0.5]
+        terrain = np.maximum(surface, 406.0)
+        unknown = (points[..., 0] > 40.0) & (points[..., 0] < 50.0) & (points[..., 1] > -7.0) & (points[..., 1] < -6.0)
+        terrain[unknown] = np.nan
+        found = run(surface, grid, levels, mode="inside", rings=rings_of(self.pieces), terrain=terrain)
+        band = np.isfinite(levels)
+        outside = ~band & np.isfinite(terrain)
+        self.assertTrue(bool(np.all(found.surface[outside] <= terrain[outside])))
+        self.assertGreater(int(np.count_nonzero(found.surface[outside] == 406.0)), 50)
+        rim = ~band & (surface == terrain)
+        self.assertTrue(np.array_equal(found.surface[rim], surface[rim]))
+        self.assertTrue(bool(np.all(before.surface[unknown] > surface[unknown])))
+        self.assertTrue(np.array_equal(found.surface[unknown], surface[unknown]))
+        self.assertLess(found.left_m3, before.left_m3)
 
 
 class InputsTest(unittest.TestCase):
@@ -274,8 +403,9 @@ class InputsTest(unittest.TestCase):
         self.assertTrue(np.array_equal(self.surface, surface))
         self.assertTrue(np.array_equal(self.levels, levels, equal_nan=True))
         self.assertFalse(np.shares_memory(found.surface, self.surface))
-        for name in ("surface", "band", "cut", "fill"):
+        for name in ("surface", "band", "cut", "fill", "left"):
             self.assertFalse(getattr(found, name).flags.writeable)
+        self.assertEqual((found.left_m3, int(found.left.sum())), (0.0, 0))
 
     def test_no_data_stays_no_data(self) -> None:
         """RF-032-09: una celda sin dato (``NaN``) sigue sin dato, también en la banda."""
@@ -310,8 +440,8 @@ class InputsTest(unittest.TestCase):
         self.assertTrue(np.array_equal(steps[-1].result.surface, run(self.surface, self.grid, self.levels).surface))
 
     def test_rejects(self) -> None:
-        """RF-032-09: un modo desconocido, unas cotas que no casan con su ventana, celdas no cuadradas o un perfil sin sentido son errores del
-        programa."""
+        """RF-032-09, RF-032-11: un modo desconocido, unas cotas que no casan con su ventana, celdas no cuadradas, un perfil sin sentido,
+        «dentro» sin terreno (o con uno de otra forma) o un borde que no es ``(k, 3)`` finito con ``k ≥ 2`` son errores del programa."""
         whole = (slice(0, self.grid.nrows), slice(0, self.grid.ncols))
         cases = [
             ({"mode": "sideways"}, self.levels, whole),
@@ -319,6 +449,11 @@ class InputsTest(unittest.TestCase):
             ({"berm_m": -1.0}, self.levels, whole),
             ({"height_m": 0.0}, self.levels, whole),
             ({"anchor_m": math.nan}, self.levels, whole),
+            ({"mode": "inside"}, self.levels, whole),
+            ({"mode": "inside", "terrain": self.surface[:-1]}, self.levels, whole),
+            ({"rings": [np.zeros((1, 3))]}, self.levels, whole),
+            ({"rings": [np.zeros((4, 2))]}, self.levels, whole),
+            ({"rings": [np.array([[0.0, 0.0, math.nan], [1.0, 0.0, 400.0]])]}, self.levels, whole),
         ]
         for extra, levels, (rows, cols) in cases:
             options = {"mode": "widen", "height_m": H, "tan_face": TAN, "berm_m": B, "anchor_m": ANCHOR}
