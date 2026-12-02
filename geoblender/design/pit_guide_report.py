@@ -472,7 +472,7 @@ def axis_figures(axis: GuideAxis, band: GuideBand, *, deviation_m: float) -> dic
     levels = axis.levels
     steps = np.diff(np.asarray(levels.breaks_s, dtype=np.float64))
     rises = np.diff(np.asarray(levels.breaks_z, dtype=np.float64))
-    radii = [turn.radius_m for turn in axis.turns]
+    radii = [turn.radius_m for turn in axis.turns] + [turn.reverse_radius_m for turn in axis.turns if turn.bulb]
     if axis.curved.min_radius_m is not None:
         radii.append(axis.curved.min_radius_m)
     return {

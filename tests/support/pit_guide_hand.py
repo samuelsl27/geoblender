@@ -26,7 +26,10 @@ hay que integrar un volumen. Lo que construye, en el marco local de cada caso (m
 - **La revuelta en rellano** (:func:`switchback`; A4): arco de radio de eje ``Re = Ri + W/2 + Δ`` tangente a los dos tramos que llegan al
   vértice, tangente ``T = Re·tan(|δ|/2)``, longitud ``Re·|δ|`` y centro en el lado interior; la isla, el círculo de radio ``Ri`` con ese
   centro, que tiene que quedar sobre la berma de debajo (:meth:`PolygonPit.lowest_on_disc`). La de 180° entre dos tramos antiparalelos a
-  ``2·Re``: :func:`hairpin_arc` (``π·Re``).
+  ``2·Re``: :func:`hairpin_arc` (``π·Re``). **La revuelta en bombilla** (:func:`bulb`, T29), donde la tangente del arco único no cabe: el
+  arco principal de radio ``Re`` alrededor de un centro en la bisectriz interior, unido a cada tramo por una contracurva de radio ``Rc``
+  tangente al tramo y, por fuera, al círculo principal, en el marco del tramo de llegada y por simetría respecto de la bisectriz; el centro,
+  con la regla de :func:`bulb_distance`; su banda, :func:`bulb_band_area`.
 - **La banda** (A5): ``W`` en recta (``W·L``), ``Ri`` a ``Re + W/2`` en la revuelta (``|δ|/2·((Re + W/2)² − Ri²)``), el apartadero y el
   rellano final, rectángulos de su largo y su ancho (:func:`switchback_band_area`, :func:`rectangle_area`).
 - **La inserción dentro de un banco** (:class:`BandPiece`, :func:`inserted`, :func:`volume_m3`; A6 y A7 donde no hay berma por medio): sobre
@@ -488,6 +491,121 @@ def switchback_band_area(sb: Switchback) -> float:
     return abs(sb.deflection_rad) / 2 * (sb.outer_m ** 2 - sb.inner_m ** 2)
 
 
+@dataclass(frozen=True)
+class Bulb:
+    """Una revuelta en bombilla (T29): el arco principal de radio de eje ``radius_m`` alrededor del centro ``center`` de la isla, en la
+    bisectriz interior del vértice a ``distance_m`` de él (``offset_m``, la distancia del centro a cada tramo: ``distance·sen(θ/2)``, con
+    ``θ = π − |δ|`` el ángulo interior), unido a cada tramo por una **contracurva** de radio ``reverse_radius_m`` (gira al revés, del lado de
+    fuera) que gira ``reverse_rad`` (φ); el arco principal gira ``sweep_rad`` (ψ = |δ| + 2φ, sin signo). El eje deja el tramo de llegada en
+    ``entry`` (a ``tangent_m`` del vértice), entra en el arco principal en ``start``, sale de él en ``end`` y llega al tramo de salida en
+    ``exit_point``; ``reverse_centers``, los centros de las dos contracurvas."""
+
+    radius_m: float
+    inner_m: float
+    widening_m: float
+    half_width_m: float
+    reverse_radius_m: float
+    deflection_rad: float
+    distance_m: float
+    offset_m: float
+    reverse_rad: float
+    sweep_rad: float
+    tangent_m: float
+    arc_m: float
+    reverse_m: float
+    center: np.ndarray
+    entry: np.ndarray
+    start: np.ndarray
+    end: np.ndarray
+    exit_point: np.ndarray
+    reverse_centers: tuple[np.ndarray, np.ndarray]
+
+    @property
+    def outer_m(self) -> float:
+        """El radio del borde exterior de la banda en el arco principal: ``Re + W/2``."""
+        return self.radius_m + self.half_width_m
+
+    @property
+    def total_m(self) -> float:
+        """La longitud del eje de la revuelta, de ``entry`` a ``exit_point``: las dos contracurvas y el arco principal."""
+        return self.arc_m + 2 * self.reverse_m
+
+
+def _bulb_tangent(distance_m: float, half_angle: float, radius_m: float, reverse_m: float) -> float:
+    """Del vértice al punto donde el eje deja el tramo (m), con el centro a ``distance_m`` en la bisectriz (``half_angle`` = θ/2)."""
+    offset = distance_m * math.sin(half_angle)
+    return distance_m * math.cos(half_angle) + math.sqrt(max((radius_m + reverse_m) ** 2 - (offset + reverse_m) ** 2, 0.0))
+
+
+def bulb_distance(half_angle: float, radius_m: float, reverse_m: float, width_m: float) -> float:
+    """La distancia del vértice al centro de la bombilla (m) con la **regla de la T29**: la más próxima al vértice que cumple a la vez que el
+    eje **no pasa del vértice** (``distance ≥ Re``: el arco principal llega como mucho al vértice) y que **las bandas de los dos tramos no se
+    solapan** donde el eje los deja (sus ejes, a ``2·T·sen(θ/2) ≥ W`` uno del otro). ``T`` es cóncava en la distancia hasta la del arco único
+    (``Re/sen(θ/2)``, donde vale ``Re·cot(θ/2)``): la menor que cumple lo segundo, por bisección a 10⁻¹² m. ``ValueError`` si ni el arco único
+    lo cumple (``2·Re·cos(θ/2) < W``: un giro suave, que no es una revuelta)."""
+    single = radius_m / math.sin(half_angle)
+
+    def apart(distance: float) -> float:
+        return 2 * _bulb_tangent(distance, half_angle, radius_m, reverse_m) * math.sin(half_angle) - width_m
+
+    if apart(single) < 0.0:
+        raise ValueError("ni el arco único separa las bandas de los dos tramos: el giro es demasiado suave para una revuelta en bombilla")
+    low, high = 0.0, single
+    if apart(low) < 0.0:
+        while high - low > _ROOT_TOL_M:
+            mid = (low + high) / 2
+            low, high = (mid, high) if apart(mid) < 0.0 else (low, mid)
+        low = high
+    return max(radius_m, low)
+
+
+def bulb(vertex: Any, before: Any, after: Any, *, inner_m: float, width_m: float, widening_m: float, reverse_m: float,
+         distance_m: float | None = None) -> Bulb:
+    """La revuelta en bombilla en ``vertex`` entre los tramos ``before → vertex`` y ``vertex → after`` (giro ``0 < |δ| < π``), con las
+    contracurvas de radio ``reverse_m`` y el centro a ``distance_m`` del vértice en la bisectriz interior (sin ella, :func:`bulb_distance`).
+    A mano, en el marco del tramo de llegada (origen en el vértice, ``x`` en su sentido, ``y`` hacia dentro del giro): el centro en
+    ``(−d·cos(θ/2), d·sen(θ/2))``; la contracurva, tangente al tramo (su centro a ``reverse_m`` del lado de fuera) y por fuera al círculo del
+    arco principal (``|Q − C| = Re + Rc``), en ``x_Q = x_C − √((Re + Rc)² − (h + Rc)²)``; su giro, el ángulo de ``(0, 1)`` a ``C − Q``; el
+    tramo de salida, lo simétrico respecto de la bisectriz. Con ``distance = Re/sen(θ/2)`` es el arco único de :func:`switchback`."""
+    v, a, b = (np.asarray(p, dtype=np.float64) for p in (vertex, before, after))
+    u1 = (v - a) / math.hypot(*(v - a))
+    u2 = (b - v) / math.hypot(*(b - v))
+    delta = math.atan2(u1[0] * u2[1] - u1[1] * u2[0], float(u1 @ u2))
+    if not 1e-9 < abs(delta) < math.pi - 1e-9:
+        raise ValueError("una revuelta en un vértice necesita un giro entre 0 y 180°")
+    radius = axis_radius(inner_m, width_m, widening_m)
+    half_angle = (math.pi - abs(delta)) / 2
+    distance = bulb_distance(half_angle, radius, reverse_m, width_m) if distance_m is None else float(distance_m)
+    offset = distance * math.sin(half_angle)
+    x_c = -distance * math.cos(half_angle)
+    run = math.sqrt(max((radius + reverse_m) ** 2 - (offset + reverse_m) ** 2, 0.0))
+    x_q = x_c - run
+    phi = math.atan2(run, offset + reverse_m)
+    centre_l = np.array([x_c, offset])
+    q1_l = np.array([x_q, -reverse_m])
+    p1_l = q1_l + reverse_m * (centre_l - q1_l) / (radius + reverse_m)
+    bisector = np.array([-math.cos(half_angle), math.sin(half_angle)])
+
+    def mirror(p: np.ndarray) -> np.ndarray:
+        return 2 * float(p @ bisector) * bisector - p
+
+    inward = math.copysign(1.0, delta) * np.array([-u1[1], u1[0]])
+
+    def world(p: np.ndarray) -> np.ndarray:
+        return v + p[0] * u1 + p[1] * inward
+
+    entry_l = np.array([x_q, 0.0])
+    return Bulb(radius, inner_m, widening_m, width_m / 2, reverse_m, delta, distance, offset, phi, abs(delta) + 2 * phi, -x_q,
+                radius * (abs(delta) + 2 * phi), reverse_m * phi, world(centre_l), world(entry_l), world(p1_l), world(mirror(p1_l)),
+                world(mirror(entry_l)), (world(q1_l), world(mirror(q1_l))))
+
+
+def bulb_band_area(sb: Bulb) -> float:
+    """El área de la banda en la revuelta en bombilla: la corona de ``Ri`` a ``Re + W/2`` del arco principal y la de ``W`` de ancho en cada
+    contracurva (``φ·Rc·W``)."""
+    return sb.sweep_rad / 2 * (sb.outer_m ** 2 - sb.inner_m ** 2) + 2 * sb.reverse_rad * sb.reverse_radius_m * 2 * sb.half_width_m
+
+
 def rectangle_area(length_m: float, width_m: float) -> float:
     """La banda de un tramo recto, un apartadero o el rellano final."""
     return length_m * width_m
@@ -685,6 +803,13 @@ CE03_SWITCHBACK_GRADIENT = 0.05
 """CE-032-03: la revuelta entra a 410 m, en rellano (0 %) o con el 5 %."""
 CE03_WALL = StraightWall(benches=2, wide_berm_m=40.0)
 """CE-032-03: la pared con la berma ancha de 40 m a 410 m (desde la cresta del primer banco) donde se apoya la isla."""
+CE03_BULB_VERTEX = (150.0, 20.0)
+CE03_BULB_BEFORE = (0.0, 20.0)
+CE03_BULB_AFTER = (150.0 + 150.0 * math.cos(math.radians(175.0)), 20.0 + 150.0 * math.sin(math.radians(175.0)))
+CE03_BULB_REVERSE_M = CE01_RMIN_M
+"""CE-032-03 con la revuelta en bombilla (T29): un giro a la izquierda de 175° en ``(150, 20)`` entre dos tramos de 150 m (casi
+paralelos, como dos tramos de una misma cara), con las contracurvas de Rmín = 15 m: el arco único pediría ``16·tan 87,5°`` = 366,5 m de
+tangente; la bombilla, ``W/(2·sen 2,5°)`` = 91,70 m, con la isla sobre la berma ancha de 410 m de :data:`CE03_WALL`."""
 CE03_GRADE = Grade(Fraction(400), Fraction(409), GRADIENT, ((Fraction(405), Fraction(20)),))
 """CE-032-03: la rampa del rellano y el apartadero, en la pared de un banco (terreno a 410 m): de 400 a 409 m al 10 % con un rellano de
 20 m a 405 m (90 m con pendiente y 110 m de eje)."""
@@ -731,6 +856,12 @@ def ce02_guide(shift_m: float) -> tuple[tuple[float, float], ...]:
 def ce03_switchback() -> Switchback:
     """La revuelta de CE-032-03 con ``W`` = 8 m."""
     return switchback(CE03_VERTEX, CE03_BEFORE, CE03_AFTER, inner_m=CE03_INNER_M, width_m=WIDTH_M, widening_m=CE03_WIDENING_M)
+
+
+def ce03_bulb() -> Bulb:
+    """La revuelta en bombilla de CE-032-03 (T29) con ``W`` = 8 m y la regla de :func:`bulb_distance`."""
+    return bulb(CE03_BULB_VERTEX, CE03_BULB_BEFORE, CE03_BULB_AFTER, inner_m=CE03_INNER_M, width_m=WIDTH_M, widening_m=CE03_WIDENING_M,
+                reverse_m=CE03_BULB_REVERSE_M)
 
 
 @dataclass(frozen=True)

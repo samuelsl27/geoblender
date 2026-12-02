@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """El eje de una rampa por guía (spec 032; HU-032-1; plan 032 §5.3.1 y §5.4): por ahora, **el asiento en la cara** (T04; RF-032-04 con la
 DIFF-032a; A2), **las curvas horizontales** (T05; RF-032-05; A3), **la rasante** con sus rellanos y acuerdos y la comprobación del eje 3D
-de la 017 (T06; RF-032-06 a 08; A4), **la revuelta en rellano** (T07; RF-032-13 y 15; A4) y **la banda** (T08; RF-032-14; A5).
+de la 017 (T06; RF-032-06 a 08; A4), **la revuelta en rellano** (T07; RF-032-13 y 15; A4), en bombilla donde el arco único no cabe (T29), y
+**la banda** (T08; RF-032-14; A5).
 
 **El asiento** (:func:`seat`). La cara es la superficie de la corta **sin rampas por guía** (H-1), una función de los puntos en planta
 (:data:`Face`; la de la rejilla del proyecto, :func:`grid_face`, por interpolación bilineal entre centros de celda, la misma regla que la 017).
@@ -56,17 +57,23 @@ corrige**. Rechazos: ``des.pit_guide_landing_place``, ``des.pit_guide_axis_short
 su número en la capa (H-5) y :func:`check_switchback_vertices` los comprueba antes de asentar (``des.pit_guide_switchback_vertex``, N-7). El
 asiento hace de cada uno una estación y da a cada tramo entre revueltas **su** lado de la roca (una guía que se invierte la tiene a un lado y
 luego al otro); el eje con curvas se parte en ellos (A3). En cada uno, el eje es un **arco de radio de eje** ``Re = Ri + W/2 + Δ`` tangente al
-último tramo recto que llega y al primero que sale (tangente ``T = Re·tan(|δ|/2)``, longitud ``Re·|δ|``, centro del lado del giro), con la
-pendiente ``g_r`` de la revuelta en la rasante (0 %: rellano a la cota donde empieza); :func:`guide_axis` lo mete en el eje entero entre los
-tramos recortados en su tangente, con estaciones cada ``w`` m. **La isla**, el círculo de radio ``Ri`` del mismo centro, tiene que caer sobre la
+último tramo recto que llega y al primero que sale (tangente ``T = Re·tan(|δ|/2)``, longitud ``Re·|δ|``, centro del lado del giro) si esa
+tangente cabe en los tramos rectos; si no (una revuelta de casi 180° entre dos tramos de una misma cara pide cientos de metros), **una
+bombilla** (T29; decisión técnica de la sesión principal, revisable, que no cambia ningún RF): el arco principal de radio de eje ``Re``
+alrededor de un centro en la bisectriz interior del vértice, unido a cada tramo por una **contracurva** de radio Rmín del perfil de pista
+(la de la 017) tangente al tramo y, por fuera, al círculo principal; el centro, el más próximo al vértice tal que el arco principal no pasa
+del vértice y las bandas de los dos tramos no se solapan donde el eje los deja (:func:`_bulb`). La pendiente ``g_r`` de la revuelta va en
+el arco principal (0 %: rellano a la cota donde empieza); las contracurvas llevan la del tramo. :func:`guide_axis` mete la revuelta entera
+en el eje entre los tramos recortados en su tangente, con estaciones cada ``w`` m. **La isla**, el círculo de radio ``Ri`` del mismo centro, tiene que caer sobre la
 **berma de debajo** (la más alta que no pasa de la cota de entrada): la cara a esa cota en todo el círculo, medida por rayos desde el centro
 con la tolerancia que se dé (media celda en la rejilla). Rechazos, con cuál, por qué, lo necesario, lo disponible y el lugar:
-``des.pit_guide_switchback_radius`` (``Re`` < Rmín: no baja de Rmín, D-5), ``_angle`` (sin giro o de 180°), ``_tangent`` (la tangente no
-cabe en el tramo recto), ``_island``, ``_outside`` (la banda de la revuelta, de ``Ri`` a ``Re + W/2``, fuera del límite) y ``_place`` (la
+``des.pit_guide_switchback_radius`` (``Re`` < Rmín: no baja de Rmín, D-5), ``_angle`` (sin giro o de 180°), ``_tangent`` (ni la tangente
+del arco único ni la de la bombilla caben en el tramo recto: se dice la menor), ``_island``, ``_outside`` (la banda del arco principal, de
+``Ri`` a ``Re + W/2``, fuera del límite) y ``_place`` (la
 revuelta empieza dentro del rellano anterior o pasaría de la tope).
 
-**La banda** (:func:`band_of`, :func:`band_cells`; A5, RF-032-14). Semiancho ``W/2`` a cada lado del eje; en una revuelta, ``W/2 + Δ`` por
-dentro (del lado del giro: de ``Ri`` a ``Re + W/2``); en un **apartadero**, su ancho más del lado de la roca de su tramo (``Seat.rocks``), a lo
+**La banda** (:func:`band_of`, :func:`band_cells`; A5, RF-032-14). Semiancho ``W/2`` a cada lado del eje; en el arco principal de una
+revuelta, ``W/2 + Δ`` por dentro (del lado del giro: de ``Ri`` a ``Re + W/2``; las contracurvas, ``W/2``); en un **apartadero**, su ancho más del lado de la roca de su tramo (``Seat.rocks``), a lo
 largo de su longitud y horizontal a su cota (la dada, desde donde la rasante la alcanza por primera vez, o la de la rasante en su abscisa); en
 el **rellano final**, el ancho pedido (lo que pasa de ``W``, del lado de la roca). Las estaciones de la banda son las del eje más los extremos
 de esos tramos y las intercaladas en los arcos (:data:`ARC_STEP_DEG`), con una estación **repetida** donde el ancho cambia de golpe (el de
@@ -514,10 +521,14 @@ class SwitchbackTurn:
     """Una revuelta en rellano (A4; RF-032-13): el ``vertex`` de la guía (su número en la capa), el radio interior ``Ri`` (``inner_m``),
     el sobreancho ``Δ`` (``widening_m``), el semiancho de la banda ``W/2`` (``half_width_m``) y el **radio de eje** ``Re = Ri + W/2 + Δ``
     (``radius_m``), todos en m; la pendiente en la revuelta ``g_r`` (``gradient_pct``, %; 0 = rellano); el giro ``δ`` (``deflection_rad``,
-    con signo: + a la izquierda, antihorario), la tangente ``T = Re·tan(|δ|/2)`` y el arco ``Re·|δ|`` (m); el vértice del eje asentado
-    (``corner``), el centro de la isla (``center``) y los puntos de tangencia de entrada (``start``) y de salida (``end``), absolutos float64 de
-    solo lectura; la abscisa del comienzo del arco en el eje entero (``start_m``, m) y, en el eje con su rasante (:func:`guide_axis`), la cota
-    de la rasante al entrar y al salir (``level_in_m`` y ``level_out_m``, m; la poligonal, sin acuerdos)."""
+    con signo: + a la izquierda, antihorario), la tangente ``tangent_m`` (del vértice a donde el eje deja cada tramo, m) y el arco principal
+    ``arc_m`` (``Re·|ψ|``, m); el vértice del eje asentado (``corner``), el centro de la isla (``center``) y los puntos de tangencia del arco
+    principal de entrada (``start``) y de salida (``end``), absolutos float64 de solo lectura; la abscisa del comienzo del arco principal en el
+    eje entero (``start_m``, m). **La bombilla** (T29): el radio de las contracurvas ``Rc`` (``reverse_radius_m``, Rmín del perfil) y su
+    giro ``φ`` (``reverse_rad``, sin signo; 0 en el arco único, que no tiene), y los puntos donde el eje deja el tramo de llegada
+    (``entry_point``) y llega al de salida (``exit_point``; en el arco único, ``start`` y ``end``). En el eje con su rasante
+    (:func:`guide_axis`), la cota de la rasante al entrar en el arco principal y al salir de él (``level_in_m`` y ``level_out_m``, m; la
+    poligonal, sin acuerdos)."""
 
     vertex: int
     inner_m: float
@@ -533,13 +544,60 @@ class SwitchbackTurn:
     start: np.ndarray
     end: np.ndarray
     start_m: float
+    reverse_radius_m: float
+    reverse_rad: float
+    entry_point: np.ndarray
+    exit_point: np.ndarray
     level_in_m: float = math.nan
     level_out_m: float = math.nan
 
     @property
+    def bulb(self) -> bool:
+        """Si es una bombilla (con contracurvas) y no el arco único tangente a los dos tramos."""
+        return self.reverse_rad > 0.0
+
+    @property
     def end_m(self) -> float:
-        """La abscisa del final del arco en el eje entero (m)."""
+        """La abscisa del final del arco principal en el eje entero (m)."""
         return self.start_m + self.arc_m
+
+    @property
+    def reverse_m(self) -> float:
+        """La longitud de eje de cada contracurva (m; ``Rc·φ``, 0 en el arco único)."""
+        return self.reverse_radius_m * self.reverse_rad if self.bulb else 0.0
+
+    @property
+    def entry_m(self) -> float:
+        """La abscisa donde el eje deja el tramo de llegada (m): el comienzo de la primera contracurva (o del arco único)."""
+        return self.start_m - self.reverse_m
+
+    @property
+    def exit_m(self) -> float:
+        """La abscisa donde el eje llega al tramo de salida (m): el final de la segunda contracurva (o del arco único)."""
+        return self.end_m + self.reverse_m
+
+    @property
+    def total_m(self) -> float:
+        """La longitud de eje de la revuelta entera (m): las dos contracurvas y el arco principal."""
+        return self.arc_m + 2.0 * self.reverse_m
+
+    @property
+    def sweep_rad(self) -> float:
+        """El giro del arco principal (rad, con el signo del giro): ``ψ = |δ| + 2φ``; en el arco único, ``δ``."""
+        return math.copysign(abs(self.deflection_rad) + 2.0 * self.reverse_rad, self.deflection_rad)
+
+    @property
+    def reverse_centers(self) -> tuple[np.ndarray, np.ndarray]:
+        """Los centros de las dos contracurvas (absolutos; del lado de fuera de cada tramo, a ``Rc`` de donde el eje lo deja); en el arco
+        único, el centro de la isla."""
+        if not self.bulb:
+            return self.center, self.center
+        sign = math.copysign(1.0, self.deflection_rad)
+        found = []
+        for point, heading in ((self.entry_point, self.corner - self.entry_point), (self.exit_point, self.exit_point - self.corner)):
+            unit = np.asarray(heading, dtype=np.float64) / math.hypot(*heading)
+            found.append(_frozen(point - sign * self.reverse_radius_m * np.array([-unit[1], unit[0]])))
+        return found[0], found[1]
 
     @property
     def outer_m(self) -> float:
@@ -552,18 +610,42 @@ class SwitchbackTurn:
         return math.degrees(abs(self.deflection_rad))
 
     def at(self, t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """El punto (absoluto, ``(n, 2)``) y el azimut (rad, desde el norte en sentido horario) del arco a ``t`` m de su comienzo."""
-        along = np.asarray(t, dtype=np.float64)
+        """El punto (absoluto, ``(n, 2)``) y el azimut (rad, desde el norte en sentido horario) del arco principal a ``t`` m de su comienzo."""
         sign = math.copysign(1.0, self.deflection_rad)
-        turn = sign * along / self.radius_m
-        local = np.asarray(self.start, dtype=np.float64) - self.corner
-        centre = np.asarray(self.center, dtype=np.float64) - self.corner
-        rel = local - centre
-        cos, sin = np.cos(turn), np.sin(turn)
-        points = np.column_stack([centre[0] + rel[0] * cos - rel[1] * sin, centre[1] + rel[0] * sin + rel[1] * cos]) + self.corner
-        heading = self.start - self.corner
-        tangent = -np.asarray(heading, dtype=np.float64) / max(math.hypot(*heading), _FIT_TOL_M)
-        return points, math.atan2(tangent[0], tangent[1]) - turn
+        return _on_arc(self.corner, self.start, self.center, sign, self.radius_m, t)
+
+    def path(self, t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """El punto (absoluto, ``(n, 2)``) y el azimut (rad) de la revuelta entera a ``t`` m de donde el eje deja el tramo de llegada: la
+        primera contracurva, el arco principal y la segunda (en el arco único, el arco)."""
+        along = np.asarray(t, dtype=np.float64).reshape(-1)
+        if not self.bulb:
+            return self.at(along)
+        sign = math.copysign(1.0, self.deflection_rad)
+        first, last = self.reverse_centers
+        points, azimuth = np.empty((len(along), 2)), np.empty(len(along))
+        pieces = ((along <= self.reverse_m, self.entry_point, first, -sign, self.reverse_radius_m, 0.0),
+                  ((along > self.reverse_m) & (along <= self.reverse_m + self.arc_m), self.start, self.center, sign, self.radius_m,
+                   self.reverse_m),
+                  (along > self.reverse_m + self.arc_m, self.end, last, -sign, self.reverse_radius_m, self.reverse_m + self.arc_m))
+        for mine, origin, centre, turn, radius, shift in pieces:
+            if np.any(mine):
+                points[mine], azimuth[mine] = _on_arc(self.corner, origin, centre, turn, radius, along[mine] - shift)
+        return points, azimuth
+
+
+def _on_arc(frame: np.ndarray, origin: np.ndarray, centre: np.ndarray, sign: float, radius: float, t: np.ndarray
+            ) -> tuple[np.ndarray, np.ndarray]:
+    """El punto (absoluto) y el azimut (rad, desde el norte en sentido horario) a ``t`` m de ``origin`` por el círculo de centro ``centre`` y
+    radio ``radius``, girando a la izquierda (``sign`` = +1, antihorario) o a la derecha (−1); en el marco local de ``frame`` (ADR-0005)."""
+    along = np.asarray(t, dtype=np.float64)
+    turn = sign * along / radius
+    corner = np.asarray(frame, dtype=np.float64)
+    rel = np.asarray(origin, dtype=np.float64) - np.asarray(centre, dtype=np.float64)
+    local = np.asarray(centre, dtype=np.float64) - corner
+    cos, sin = np.cos(turn), np.sin(turn)
+    points = np.column_stack([local[0] + rel[0] * cos - rel[1] * sin, local[1] + rel[0] * sin + rel[1] * cos]) + corner
+    tangent = sign * np.array([-rel[1], rel[0]])
+    return points, math.atan2(float(tangent[0]), float(tangent[1])) - turn
 
 
 def _straights(run: Axis) -> tuple[float, float]:
@@ -579,11 +661,13 @@ def switchback_turns(guide: Guide, curved: CurvedAxis, profile: RoadProfile, swi
     """Las revueltas en rellano del eje con curvas ``curved`` de ``guide`` (A4; RF-032-13; el método, en el módulo), una por vértice de
     ``switchbacks`` (``pit_ramp_def.Switchbacks``: los vértices, ``Ri``, ``Δ`` y ``g_r``) en el orden de los cortes del eje: en cada una, el
     arco de radio ``Re = Ri + W/2 + Δ`` (``half_width_m`` = ``W/2``) tangente al último tramo recto del eje que llega al vértice y al primero
-    que sale, con el centro del lado del giro (la isla). Rechazos (RF-032-15; UI-09; nada se registra ni se cambia), con el vértice, las
-    medidas necesaria y disponible y el lugar: ``des.pit_guide_switchback_radius`` (``Re`` < Rmín del perfil de pista ``profile``; el radio no
-    baja de Rmín, D-5), ``des.pit_guide_switchback_angle`` (un vértice sin giro o de 180°) y ``des.pit_guide_switchback_tangent`` (la tangente
-    no cabe en el tramo recto del eje junto al vértice: hasta la curva de la 017 o la revuelta más próximas). ``ValueError`` si los vértices no
-    son los cortes del eje o un valor está fuera de su dominio (errores del programa)."""
+    que sale, con el centro del lado del giro (la isla), **si su tangente cabe** (las revueltas que cabían así no cambian); si no, la
+    **bombilla** (T29; :func:`_bulb`, con las contracurvas de Rmín del perfil de pista ``profile``) si pide menos tangente: de una en una, la
+    del tramo que no cabe con el arco único más largo, hasta que caben todas. Rechazos (RF-032-15; UI-09; nada se registra ni se cambia), con
+    el vértice, las medidas necesaria y disponible y el lugar: ``des.pit_guide_switchback_radius`` (``Re`` < Rmín; el radio no baja de Rmín,
+    D-5), ``des.pit_guide_switchback_angle`` (un vértice sin giro o de 180°) y ``des.pit_guide_switchback_tangent`` (ni con la bombilla cabe
+    la tangente en el tramo recto del eje junto al vértice, hasta la curva de la 017 o la revuelta más próximas: la necesaria es la menor de
+    las dos). ``ValueError`` si los vértices no son los cortes del eje o un valor está fuera de su dominio (errores del programa)."""
     vertices = tuple(getattr(switchbacks, "vertices"))
     if len(vertices) != len(curved.switchbacks):
         raise ValueError(f"las revueltas {vertices} no son los {len(curved.switchbacks)} cortes del eje con curvas")
@@ -612,34 +696,106 @@ def switchback_turns(guide: Guide, curved: CurvedAxis, profile: RoadProfile, swi
             raise DesignError("des.pit_guide_switchback_angle", value=number, vertex=number, angle=round(math.degrees(abs(delta)), 3),
                               **_place(corner), **common)
         shapes.append((delta, u1, u2, radius * math.tan(abs(delta) / 2.0)))
-    head = [0.0] + [shape[3] for shape in shapes]
-    tail = [shape[3] for shape in shapes] + [0.0]
-    for r, run in enumerate(runs):
-        first, last = _straights(run)
-        if not run.curves and head[r] + tail[r] > run.length_m + _FIT_TOL_M:
-            k = r if tail[r] > 0.0 else r - 1
-            needed, available = head[r] + tail[r], run.length_m
-        elif tail[r] > last + _FIT_TOL_M:
-            k, needed, available = r, tail[r], last
-        elif head[r] > first + _FIT_TOL_M:
-            k, needed, available = r - 1, head[r], first
-        else:
-            continue
-        raise DesignError("des.pit_guide_switchback_tangent", value=vertices[k], vertex=vertices[k], needed=round(needed, 3),
-                          available=round(available, 3), radius=round(radius, 3), angle=round(math.degrees(abs(shapes[k][0])), 3),
-                          **_place(corners[k]), **common)
+    reverse = float(profile.min_radius_m)
+    bulbs = [_bulb(delta, radius, reverse, half) for delta, _u1, _u2, _single in shapes]
+    bulb_tangent = [math.inf if item is None else item[2] for item in bulbs]
+    chosen = [False] * len(shapes)
+
+    def tangents() -> list[float]:
+        return [bulb_tangent[k] if chosen[k] else shape[3] for k, shape in enumerate(shapes)]
+
+    def short_run() -> tuple[int, tuple[int, ...], float, float] | None:
+        """La primera revuelta cuya tangente no cabe en un tramo recto del eje, las revueltas de ese tramo que lo piden, lo necesario y lo
+        disponible; ``None`` si caben todas."""
+        found = tangents()
+        head, tail = [0.0, *found], [*found, 0.0]
+        for r, run in enumerate(runs):
+            first, last = _straights(run)
+            if not run.curves and head[r] + tail[r] > run.length_m + _FIT_TOL_M:
+                return (r if tail[r] > 0.0 else r - 1), (r - 1, r), head[r] + tail[r], run.length_m
+            if tail[r] > last + _FIT_TOL_M:
+                return r, (r,), tail[r], last
+            if head[r] > first + _FIT_TOL_M:
+                return r - 1, (r - 1,), head[r], first
+        return None
+
+    # El arco único donde cabe (las revueltas que ya cabían no cambian); donde no, la bombilla, si pide menos tangente: de una en una, la
+    # del tramo que no cabe con el arco único más largo, hasta que caben todas o ninguna bombilla más lo arregla.
+    while (short := short_run()) is not None:
+        k, touching, needed, available = short
+        helps = [j for j in touching if 0 <= j < len(shapes) and not chosen[j] and bulb_tangent[j] < shapes[j][3] - _FIT_TOL_M]
+        if not helps:
+            raise DesignError("des.pit_guide_switchback_tangent", value=vertices[k], vertex=vertices[k], needed=round(needed, 3),
+                              available=round(available, 3), radius=round(radius, 3), angle=round(math.degrees(abs(shapes[k][0])), 3),
+                              **_place(corners[k]), **common)
+        chosen[max(helps, key=lambda j: shapes[j][3])] = True
+    found = tangents()
+    head, tail = [0.0, *found], [*found, 0.0]
     turns: list[SwitchbackTurn] = []
     at = 0.0
-    for k, (delta, u1, u2, tangent) in enumerate(shapes):
+    for k, (delta, u1, u2, single) in enumerate(shapes):
         at += runs[k].length_m - head[k] - tail[k]
         corner = corners[k]
-        start = -tangent * u1
-        center = start + math.copysign(radius, delta) * np.array([-u1[1], u1[0]])
-        arc = radius * abs(delta)
-        turns.append(SwitchbackTurn(int(vertices[k]), inner, widening, half, radius, gradient, delta, tangent, arc, _frozen(corner),
-                                    _frozen(center + corner), _frozen(start + corner), _frozen(tangent * u2 + corner), at))
-        at += arc
+        sign = math.copysign(1.0, delta)
+        if chosen[k]:
+            distance, phi, tangent = bulbs[k] or (0.0, 0.0, single)  # elegida, nunca None
+            bisector = (u2 - u1) / math.hypot(*(u2 - u1))
+            center = distance * bisector
+            entry, leave = -tangent * u1, tangent * u2
+            joints = []
+            for point, unit in ((entry, u1), (leave, u2)):
+                q = point - sign * reverse * np.array([-unit[1], unit[0]])
+                joints.append(q + reverse * (center - q) / math.hypot(*(center - q)))
+            start, end = joints
+            arc = radius * (abs(delta) + 2.0 * phi)
+        else:
+            phi, tangent = 0.0, single
+            start, end = -tangent * u1, tangent * u2
+            center = start + sign * radius * np.array([-u1[1], u1[0]])
+            entry, leave = start, end
+            arc = radius * abs(delta)
+        turn = SwitchbackTurn(int(vertices[k]), inner, widening, half, radius, gradient, delta, tangent, arc, _frozen(corner),
+                              _frozen(center + corner), _frozen(start + corner), _frozen(end + corner), 0.0, reverse if chosen[k] else 0.0,
+                              phi, _frozen(entry + corner), _frozen(leave + corner))
+        turns.append(replace(turn, start_m=at + turn.reverse_m))
+        at += turn.total_m
     return tuple(turns)
+
+
+def _bulb(delta: float, radius: float, reverse: float, half: float) -> tuple[float, float, float] | None:
+    """La revuelta en bombilla de un giro ``delta`` (rad) con el radio de eje ``radius``, las contracurvas de radio ``reverse`` y el
+    semiancho ``half`` (m): ``(d, φ, T)``, la distancia del vértice al centro de la isla por la bisectriz interior, el giro de cada
+    contracurva y la tangente (del vértice a donde el eje deja cada tramo); ``None`` si no hay bombilla (el arco único es ya la que pide la
+    regla, o un giro tan suave que ni él separa las bandas de los dos tramos). Con ``θ = π − |δ|`` y ``h = d·sen(θ/2)``:
+    ``T(d) = d·cos(θ/2) + √((Re + Rc)² − (h + Rc)²)``, ``cos φ = (h + Rc)/(Re + Rc)``. **La regla de ``d``** (decisión técnica de la T29):
+    la más próxima al vértice tal que el arco principal **no pasa del vértice** (``d ≥ Re``) y **las bandas de los dos tramos no se
+    solapan** donde el eje los deja (sus ejes, a ``2·T·sen(θ/2) ≥ W``): ``T`` es cóncava en ``d`` hasta el arco único (``Re/sen(θ/2)``),
+    así que basta la menor raíz de ``T(d) = W/(2·sen(θ/2))``, que es la de una cuadrática."""
+    s, c = math.cos(abs(delta) / 2.0), math.sin(abs(delta) / 2.0)  # sen(θ/2) y cos(θ/2)
+    single = radius / s
+    reach = radius + reverse
+
+    def tangent(d: float) -> float:
+        return d * c + math.sqrt(max(reach * reach - (d * s + reverse) ** 2, 0.0))
+
+    apart = half / s  # la tangente con la que los ejes de los dos tramos quedan a W
+    if tangent(single) < apart - _FIT_TOL_M:
+        return None
+    if tangent(0.0) >= apart:
+        least = 0.0
+    else:  # d² + 2·(s·Rc − K·c)·d + (Rc² + K² − (Re + Rc)²) = 0, con K = W/(2·sen(θ/2))
+        b = s * reverse - apart * c
+        disc = max(b * b - (reverse * reverse + apart * apart - reach * reach), 0.0)
+        roots = [d for d in (-b - math.sqrt(disc), -b + math.sqrt(disc))
+                 if -_FIT_TOL_M <= d <= single + _FIT_TOL_M and abs(tangent(d) - apart) <= 1e-6 * max(apart, 1.0)]
+        if not roots:
+            return None
+        least = max(min(roots), 0.0)
+    distance = max(radius, least)
+    if distance >= single - _FIT_TOL_M:
+        return None
+    phi = math.acos(min((distance * s + reverse) / reach, 1.0))
+    return distance, phi, tangent(distance)
 
 
 # --- La rasante: pendiente, rellanos y acuerdos (A4; T06) ----------------------------------------------------------------
@@ -902,7 +1058,7 @@ class GuideAxis:
 def _whole(curved: CurvedAxis, turns: Sequence[SwitchbackTurn]
            ) -> tuple[Axis, np.ndarray, np.ndarray, Callable[[np.ndarray], tuple[np.ndarray, np.ndarray]]]:
     """El eje entero por estaciones: ``(eje, estaciones, puntos, punto y azimut en otras abscisas)``. Con un tramo, el suyo; con revueltas, cada tramo sin las tangentes de sus
-    revueltas y el arco de cada una entre ellos, con estaciones cada ``w`` m del eje entero y la última en su extremo (las de la 017), en una
+    revueltas y cada revuelta entera entre ellos (en una bombilla, sus contracurvas y su arco principal; ``SwitchbackTurn.path``), con estaciones cada ``w`` m del eje entero y la última en su extremo (las de la 017), en una
     vista del primer tramo con las estaciones, los puntos y el azimut de todo y sin curvas: la que leen las comprobaciones de la 017 (solo
     estaciones y puntos; las curvas ya cumplen Rmín, A3, y las revueltas, A4). ``ValueError`` si las revueltas no son los cortes del eje."""
     runs = curved.runs
@@ -921,8 +1077,8 @@ def _whole(curved: CurvedAxis, turns: Sequence[SwitchbackTurn]
         pieces.append((at, size, run, head[k]))
         at += size
         if k < len(turns):
-            pieces.append((at, turns[k].arc_m, turns[k], 0.0))
-            at += turns[k].arc_m
+            pieces.append((at, turns[k].total_m, turns[k], 0.0))
+            at += turns[k].total_m
     starts = np.array([piece[0] for piece in pieces])
 
     def sample(abscissa: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -933,7 +1089,7 @@ def _whole(curved: CurvedAxis, turns: Sequence[SwitchbackTurn]
             mine = which == i
             if np.any(mine):
                 local = np.clip(x[mine] - begin, 0.0, size) + shift
-                points[mine], azimuth[mine] = item.sample(local) if isinstance(item, Axis) else item.at(local)
+                points[mine], azimuth[mine] = item.sample(local) if isinstance(item, Axis) else item.path(local)
         points[x <= 0.0], points[x >= at] = runs[0].points[0], runs[-1].points[-1]
         return points, np.angle(np.exp(1j * azimuth))  # el azimut, en (−π, π]
 
@@ -1017,6 +1173,7 @@ def check_switchbacks(axis: GuideAxis, face: Face, *, berm_levels_m: Sequence[fl
     de las bermas de la corta, con el fondo) que no pasa de la cota de entrada de la revuelta—: la cara llega a esa cota en todo el círculo,
     medido por :data:`ISLAND_RAYS` rayos desde el centro; y, con ``limit`` (la función que dice si cada punto absoluto ``(…, 2)`` está dentro
     del corte admitido de la 012), **la banda de la revuelta** (de ``Ri`` a ``Re + W/2`` del centro, entre sus dos tangencias) queda dentro.
+    En una bombilla (T29), la banda que se mira es la de su arco principal (los ``ψ`` de su giro); las contracurvas son banda de tramo.
     ``tolerance_m`` es lo que una medida puede quedarse corta (m; media celda en una cara de la rejilla, plan A4). Rechazos (UI-09; nada se
     registra ni se cambia): ``des.pit_guide_switchback_island`` (con el radio necesario, ``Ri``, el disponible, la berma y el centro) y
     ``des.pit_guide_switchback_outside`` (con el radio exterior de la banda, el que queda dentro y el punto por donde sale). ``ValueError``
@@ -1048,7 +1205,7 @@ def check_switchbacks(axis: GuideAxis, face: Face, *, berm_levels_m: Sequence[fl
             return np.asarray(limit(points + origin), dtype=bool)
 
         first = np.asarray(turn.start, dtype=np.float64) - origin
-        sweep = np.linspace(0.0, turn.deflection_rad, max(2, math.ceil(abs(turn.deflection_rad) / (2.0 * math.pi) * ISLAND_RAYS) + 1))
+        sweep = np.linspace(0.0, turn.sweep_rad, max(2, math.ceil(abs(turn.sweep_rad) / (2.0 * math.pi) * ISLAND_RAYS) + 1))
         reach, point = _first_failure(inside, np.zeros(2), math.atan2(float(first[1]), float(first[0])) + sweep, turn.inner_m, turn.outer_m)
         if reach + tolerance < turn.outer_m - _FIT_TOL_M:
             raise DesignError("des.pit_guide_switchback_outside", value=turn.vertex, vertex=turn.vertex, needed=round(turn.outer_m, 3),
@@ -1206,7 +1363,8 @@ def band_of(axis: GuideAxis, *, half_width_m: float, rocks: Sequence[str], turno
     """La banda del eje ``axis`` (A5; RF-032-13, 14 y 06; el método, en el módulo) con el semiancho ``half_width_m`` (``W/2``, m), el lado
     de la roca de cada tramo entre revueltas (``rocks``, ``Seat.rocks``), los apartaderos ``turnouts`` (``pit_ramp_def.Turnout``: largo, ancho
     y cota **o** abscisa) y el rellano final ``final_landing`` (``pit_ramp_def.FinalLanding``: largo y ancho; el de la rasante del eje).
-    Semiancho ``W/2`` a cada lado; en cada revuelta, ``W/2 + Δ`` por dentro (del lado del giro: la banda va de ``Ri`` a ``Re + W/2``); en un
+    Semiancho ``W/2`` a cada lado; en el arco principal de cada revuelta, ``W/2 + Δ`` por dentro (del lado del giro: la banda va de ``Ri`` a
+    ``Re + W/2``; las contracurvas de una bombilla, ``W/2``); en un
     apartadero, su ancho más del lado de la roca a lo largo de su longitud, horizontal a su cota (la dada, desde donde la rasante la alcanza,
     o la de la rasante en su abscisa); en el rellano final, el ancho pedido (lo que pasa de ``W``, del lado de la roca; si no pasa, ``W``).
     Rechazo (RF-032-15; UI-09; nada se registra): ``des.pit_guide_turnout_place`` si un apartadero no cabe entero en un tramo del eje entre
@@ -1227,7 +1385,7 @@ def band_of(axis: GuideAxis, *, half_width_m: float, rocks: Sequence[str], turno
         raise ValueError(f"el rellano final de la banda ({getattr(final_landing, 'length_m')} m) no es el de la rasante ({final.length_m} m)")
     sample = _whole(axis.curved, turns)[3]
     length = axis.length_m
-    bounds = [0.0, *(item for turn in turns for item in (turn.start_m, turn.end_m)), length]
+    bounds = [0.0, *(item for turn in turns for item in (turn.entry_m, turn.exit_m)), length]
     runs = [(bounds[2 * k], bounds[2 * k + 1]) for k in range(len(turns) + 1)]
     side_of = {side: k for k, side in enumerate(BAND_SIDES)}
     features = [(turn.start_m, turn.end_m, 0 if turn.deflection_rad > 0.0 else 1, turn.widening_m) for turn in turns]
@@ -1312,8 +1470,8 @@ def _hollow_sides(axis: GuideAxis, rocks: Sequence[str], stations: np.ndarray, p
         centre = (points[:-1] + points[1:]) / 2.0
         outward = np.stack([(left[:-1] + left[1:]) / 2.0 - centre, (right[:-1] + right[1:]) / 2.0 - centre], axis=1)
         for j, turn in enumerate(turns):
-            arriving = _hollow_normal(sample, turn.start_m, rocks[j])
-            towards = arriving + _hollow_normal(sample, turn.end_m, rocks[j + 1])
+            arriving = _hollow_normal(sample, turn.entry_m, rocks[j])
+            towards = arriving + _hollow_normal(sample, turn.exit_m, rocks[j + 1])
             if math.hypot(*towards) <= 1e-9:  # dos tramos con el hueco en sentidos opuestos: el de llegada
                 towards = arriving
             mine = real & (middle > turn.start_m) & (middle < turn.end_m)

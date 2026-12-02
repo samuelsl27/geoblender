@@ -212,6 +212,194 @@ class SwitchbackArcTest(unittest.TestCase):
         self.assertLess(abs(found.arc_m - hand.hairpin_arc(10.0, 8.0, 2.0)), 0.3)
 
 
+class BulbCase:
+    """Una revuelta en bombilla (T29) sobre un asiento sintético (la guía misma): por defecto la de CE-032-03 a 175° (dos tramos de 150 m
+    casi paralelos, como dos de una misma cara; ``mirror``, simétrica: a la derecha; ``origin``, trasladada); ``points``, otros tres puntos.
+    La rasante al 10 % entra en el arco principal a 410 m (la cota de arranque se elige para ello con la bombilla de a mano)."""
+
+    def __init__(self, *, mirror: bool = False, origin: np.ndarray | None = None, points: object = None, top: float = 414.0) -> None:
+        base = np.array(points if points is not None else (hand.CE03_BULB_BEFORE, hand.CE03_BULB_VERTEX, hand.CE03_BULB_AFTER))
+        if mirror:
+            base[:, 1] *= -1.0
+        self.hand = hand.bulb(base[1], base[0], base[2], inner_m=hand.CE03_INNER_M, width_m=hand.WIDTH_M, widening_m=hand.CE03_WIDENING_M,
+                              reverse_m=hand.CE01_RMIN_M)
+        self.origin = np.zeros(2) if origin is None else np.asarray(origin, dtype=np.float64)
+        self.points = base + self.origin
+        self.leg_m = float(np.hypot(*(base[1] - base[0])))
+        self.arc_start_m = self.leg_m - self.hand.tangent_m + self.hand.reverse_m
+        self.start = 410.0 - 0.1 * self.arc_start_m
+        self.guide = guide_of(self.points, self.start, top)
+        self.curved = axis_mod.fit_curves(self.guide, flat_seat(self.points), profile(), margin_m=hand.MARGIN_M, layer=LAYER,
+                                          switchbacks=(2,))
+
+    def turns(self, gradient: float = 0.0) -> tuple:
+        return axis_mod.switchback_turns(self.guide, self.curved, profile(), ce03(gradient=gradient), half_width_m=hand.WIDTH_M / 2)
+
+    def axis(self, gradient: float = 0.0) -> object:
+        return axis_mod.guide_axis(self.guide, self.curved, profile(), gradient_pct=10.0, turns=self.turns(gradient))
+
+
+class BulbTest(unittest.TestCase):
+    """RF-032-13 (T29): donde la tangente del arco único no cabe, la revuelta es una **bombilla**: el arco principal de radio ``Re``
+    alrededor de un centro en la bisectriz interior del vértice, unido a cada tramo por una contracurva de radio Rmín, frente a la de a mano
+    (``hand.bulb``)."""
+
+    def test_a_175_degree_switchback_forms_as_a_bulb(self) -> None:
+        """RF-032-13, CE-032-03: la revuelta de 175° entre dos tramos de 150 m (el arco único pediría 366,5 m de tangente: antes de la T29,
+        rechazada) se forma: ``Re`` = 16 m ≥ Rmín = 15 m, contracurvas de Rmín, la tangente (91,70 m), los giros, los arcos, el centro de la
+        isla y los cuatro puntos de tangencia, a ≤ 1 mm (a 10⁻⁹ m) de los de a mano; a la izquierda, a la derecha y a 4,4 Mm al norte (a
+        10⁻⁶ m: allí las direcciones de los tramos llevan el redondeo de las coordenadas, ~10⁻⁹ m, y la tangente de un giro de 175° lo
+        multiplica por ~1/sen²(2,5°))."""
+        for name, case, tol in (("izquierda", BulbCase(), TOL_M), ("derecha", BulbCase(mirror=True), TOL_M),
+                                ("lejos", BulbCase(origin=FAR), 1e-6)):
+            with self.subTest(caso=name):
+                (turn,) = case.turns()
+                sb = case.hand
+                self.assertEqual((turn.radius_m, turn.reverse_radius_m), (16.0, hand.CE01_RMIN_M))
+                self.assertGreaterEqual(turn.radius_m, profile().min_radius_m)
+                self.assertTrue(turn.bulb)
+                for field, expected in (("deflection_rad", sb.deflection_rad), ("reverse_rad", sb.reverse_rad), ("tangent_m", sb.tangent_m),
+                                        ("arc_m", sb.arc_m), ("reverse_m", sb.reverse_m), ("total_m", sb.total_m)):
+                    self.assertAlmostEqual(getattr(turn, field), expected, delta=tol, msg=field)
+                self.assertAlmostEqual(turn.sweep_rad, math.copysign(sb.sweep_rad, sb.deflection_rad), delta=tol)
+                self.assertAlmostEqual(turn.tangent_m, 91.702, delta=MM)
+                for found, expected in ((turn.center, sb.center), (turn.entry_point, sb.entry), (turn.start, sb.start), (turn.end, sb.end),
+                                        (turn.exit_point, sb.exit_point), (turn.reverse_centers[0], sb.reverse_centers[0]),
+                                        (turn.reverse_centers[1], sb.reverse_centers[1])):
+                    self.assertLess(float(np.hypot(*(np.asarray(found) - case.origin - expected))), tol)
+                self.assertAlmostEqual(turn.entry_m, case.leg_m - sb.tangent_m, delta=tol)
+                self.assertAlmostEqual(turn.start_m, case.arc_start_m, delta=tol)
+                self.assertAlmostEqual(turn.exit_m, turn.entry_m + sb.total_m, delta=tol)
+
+    def test_the_axis_runs_through_the_bulb(self) -> None:
+        """RF-032-13: el eje entero es el tramo de llegada hasta donde lo deja, la contracurva, el arco principal, la otra contracurva y el
+        tramo de salida: ``2·(150 − T) + 2·Rc·φ + Re·ψ`` m, con estaciones cada 5 m (las de la 017); las de cada contracurva, a ``Rc`` de su
+        centro, y las del arco principal, a ``Re`` del de la isla; el eje no da saltos ni pasa del vértice."""
+        case = BulbCase()
+        found = case.axis()
+        (turn,) = found.turns
+        sb = case.hand
+        self.assertAlmostEqual(found.length_m, 2 * (case.leg_m - sb.tangent_m) + sb.total_m, delta=TOL_M)
+        self.assertTrue(np.array_equal(found.stations, road_axis.stations_for(found.length_m, hand.STATION_M)))
+        s, points = found.stations, np.asarray(found.points)
+        for lo, hi, centre, radius in ((turn.entry_m, turn.start_m, sb.reverse_centers[0], hand.CE01_RMIN_M),
+                                       (turn.start_m, turn.end_m, sb.center, 16.0), (turn.end_m, turn.exit_m, sb.reverse_centers[1], hand.CE01_RMIN_M)):
+            mine = (s >= lo) & (s <= hi)
+            self.assertGreaterEqual(int(mine.sum()), 2)
+            self.assertLess(float(np.max(np.abs(np.hypot(*(points[mine] - centre).T) - radius))), TOL_M)
+        before = s < turn.entry_m
+        self.assertLess(float(np.max(np.abs(points[before, 1] - 20.0))), TOL_M)
+        self.assertLess(float(np.max(np.hypot(*np.diff(points, axis=0).T))), hand.STATION_M + TOL_M)
+        self.assertGreater(float(np.min(points[:, 0])), -TOL_M)
+        self.assertLess(float(np.max(points[:, 0])), hand.CE03_BULB_VERTEX[0])
+        self.assertLess(float(np.hypot(*(points[-1] - case.points[-1]))), TOL_M)
+
+    def test_levels_with_the_gradient_of_the_stretch_in_the_reverse_curves(self) -> None:
+        """RF-032-13: la pendiente de la revuelta ``g_r`` va en el arco principal (entra a 410 m y sale a 410 m en rellano y a
+        ``410 + 0,05·Re·ψ`` al 5 %); las contracurvas llevan la del tramo (10 %): la cota de cada estación iguala la de a mano a 10⁻⁹ m."""
+        case = BulbCase()
+        sb = case.hand
+        for gradient in (0.0, 5.0):
+            with self.subTest(pendiente=gradient):
+                found = case.axis(gradient)
+                (turn,) = found.turns
+                self.assertAlmostEqual(turn.level_in_m, 410.0, delta=TOL_M)
+                self.assertAlmostEqual(turn.level_out_m, 410.0 + gradient / 100.0 * sb.arc_m, delta=TOL_M)
+                start, arc = Fraction(case.arc_start_m), Fraction(sb.arc_m)
+                expected = [float(SwitchbackArcTest.hand_level(value, start, arc, Fraction(case.start), gradient)) for value in found.stations]
+                self.assertLess(float(np.max(np.abs(found.z - np.array(expected)))), TOL_M)
+                self.assertEqual(float(found.z[-1]), 414.0)
+
+    def test_the_island_lies_on_the_berm_below(self) -> None:
+        """RF-032-13, CE-032-03: la isla de la bombilla (centro a 22,9 m, radio 10 m) cae entera sobre la berma ancha de 410 m; y la banda
+        del arco principal (de Ri a ``Re + W/2``, por los ψ = 284,5° de su giro) queda dentro de un límite en ``y = 45`` m y sale de uno en
+        ``y = 40`` m."""
+        case = BulbCase()
+        found = case.axis()
+        self.assertEqual(hand.CE03_WALL.lowest_on_disc(case.hand.center, hand.CE03_INNER_M), 410.0)
+        self.assertIsNone(axis_mod.check_switchbacks(found, hand.CE03_WALL.surface, berm_levels_m=BERMS, tolerance_m=0.0))
+        top = float(case.hand.center[1]) + case.hand.outer_m
+        self.assertIsNone(axis_mod.check_switchbacks(found, hand.CE03_WALL.surface, berm_levels_m=BERMS, tolerance_m=0.0,
+                                                     limit=lambda points: np.asarray(points)[..., 1] < top + 0.1))
+        with self.assertRaises(messages.DesignError) as caught:
+            axis_mod.check_switchbacks(found, hand.CE03_WALL.surface, berm_levels_m=BERMS, tolerance_m=0.0,
+                                       limit=lambda points: np.asarray(points)[..., 1] < top - 2.0)
+        self.assertEqual(caught.exception.code, "des.pit_guide_switchback_outside")
+
+    def test_the_switchbacks_that_fitted_do_not_change(self) -> None:
+        """T29: la revuelta de 150° de CE-032-03 con tramos de 100 m, cuyo arco único cabe, sigue siendo ese arco (sin contracurvas: el eje
+        deja el tramo donde empieza el arco)."""
+        (turn,) = Case().turns()
+        self.assertFalse(turn.bulb)
+        self.assertEqual((turn.reverse_rad, turn.reverse_m, turn.total_m), (0.0, 0.0, turn.arc_m))
+        self.assertAlmostEqual(turn.sweep_rad, turn.deflection_rad, delta=TOL_M)
+        self.assertLess(float(np.hypot(*(np.asarray(turn.entry_point) - turn.start))), TOL_M)
+        self.assertLess(float(np.hypot(*(np.asarray(turn.exit_point) - turn.end))), TOL_M)
+        self.assertEqual((turn.entry_m, turn.exit_m), (turn.start_m, turn.end_m))
+
+    def test_a_150_degree_switchback_with_short_stretches(self) -> None:
+        """RF-032-13 (T29): la de 150° con tramos de 50 m (el arco único pediría 59,713 m) es una bombilla con el centro a ``Re`` del
+        vértice (el arco principal pasa por él) y 39,840 m de tangente, igual a la de a mano."""
+        before, vertex, after = (np.array(p) for p in (hand.CE03_BEFORE, hand.CE03_VERTEX, hand.CE03_AFTER))
+        points = (vertex + 0.5 * (before - vertex), vertex, vertex + 0.5 * (after - vertex))
+        case = BulbCase(points=points, top=412.0)
+        (turn,) = case.turns()
+        self.assertTrue(turn.bulb)
+        self.assertEqual(case.hand.distance_m, 16.0)
+        self.assertAlmostEqual(turn.tangent_m, case.hand.tangent_m, delta=TOL_M)
+        self.assertAlmostEqual(turn.tangent_m, 39.840, delta=MM)
+        self.assertAlmostEqual(float(np.hypot(*(np.asarray(turn.center) - vertex))), 16.0, delta=TOL_M)
+        self.assertLess(float(np.hypot(*(np.asarray(turn.center) - case.hand.center))), TOL_M)
+
+    def test_parallel_stretches_at_twice_the_axis_radius(self) -> None:
+        """RF-032-13 (T29): dos tramos paralelos a ``2·Re`` = 32 m unidos por una guía en U con dos revueltas de 90° (los vértices a 32 m):
+        los dos arcos únicos caben justos y forman el semicírculo de ``π·Re``, sin contracurvas."""
+        points = ((0.0, 0.0), (100.0, 0.0), (100.0, 32.0), (0.0, 32.0))
+        guide = guide_of(points, 400.0, 412.0)
+        curved = axis_mod.fit_curves(guide, flat_seat(points), profile(), margin_m=hand.MARGIN_M, layer=LAYER, switchbacks=(2, 3))
+        turns = axis_mod.switchback_turns(guide, curved, profile(), Switchbacks((2, 3), hand.CE03_INNER_M, hand.CE03_WIDENING_M, 0.0),
+                                          half_width_m=hand.WIDTH_M / 2)
+        self.assertEqual([turn.bulb for turn in turns], [False, False])
+        self.assertAlmostEqual(math.fsum(turn.arc_m for turn in turns), 16.0 * math.pi, delta=TOL_M)
+        self.assertAlmostEqual(turns[1].start_m, turns[0].end_m, delta=TOL_M)
+        for turn in turns:
+            self.assertLess(float(np.hypot(*(np.asarray(turn.center) - (84.0, 16.0)))), TOL_M)
+
+
+class SeatedBulbTest(unittest.TestCase):
+    """RF-032-04 y 13 (T29), de la guía a la rasante: una guía que sube por una cara plana a 60° y vuelve por la misma cara. Asentados, los
+    dos tramos van casi paralelos a las curvas de nivel (a 3,3° con g = 10 %) y la revuelta es de 173,4°: el arco único pediría
+    ``16·tan 86,7°`` ≈ 277 m de tangente (antes de la T29, rechazada) y la bombilla, ``W/(2·sen 3,3°)`` ≈ 69,3 m."""
+
+    FACE = hand.PlaneFace(origin=(0.0, -10.0), rock=(0.0, 1.0))
+    POINTS = ((0.0, 0.0), (160.0, 9.0), (0.0, 18.0))
+
+    def test_the_switchback_between_two_stretches_of_one_face(self) -> None:
+        """RF-032-13: el eje asentado se forma con la bombilla: ``Re`` = 16 m ≥ Rmín, la tangente, el arco principal, las contracurvas y el
+        centro iguales a los de a mano sobre los dos tramos asentados (``hand.bulb``) a 10⁻⁹ m; los ejes de los dos tramos, a ``W`` donde
+        el eje los deja; la rasante (10 % también en la revuelta) llega a la tope."""
+        guide = guide_of(self.POINTS, 400.0, 425.0)
+        seated = axis_mod.seat(guide, self.FACE.surface, gradient_pct=10.0, deviation_m=10.0, margin_m=hand.MARGIN_M,
+                               half_width_m=hand.WIDTH_M / 2, mode="widen", station_m=hand.STATION_M, switchbacks=(2,))
+        self.assertEqual(seated.rocks, ("left", "right"))
+        curved = axis_mod.fit_curves(guide, seated, profile(), margin_m=hand.MARGIN_M, layer=LAYER, switchbacks=(2,))
+        (turn,) = axis_mod.switchback_turns(guide, curved, profile(), ce03(gradient=10.0), half_width_m=hand.WIDTH_M / 2)
+        self.assertTrue(turn.bulb)
+        self.assertAlmostEqual(turn.deflection_deg, 173.38, delta=0.01)
+        self.assertGreater(16.0 * math.tan(abs(turn.deflection_rad) / 2), 270.0)
+        self.assertGreaterEqual(turn.radius_m, profile().min_radius_m)
+        first, second = curved.runs
+        sb = hand.bulb(turn.corner, first.vertices[-2], second.vertices[1], inner_m=hand.CE03_INNER_M, width_m=hand.WIDTH_M,
+                       widening_m=hand.CE03_WIDENING_M, reverse_m=hand.CE01_RMIN_M)
+        for field in ("tangent_m", "arc_m", "reverse_m", "reverse_rad"):
+            self.assertAlmostEqual(getattr(turn, field), getattr(sb, field), delta=TOL_M, msg=field)
+        self.assertLess(float(np.hypot(*(np.asarray(turn.center) - sb.center))), TOL_M)
+        self.assertAlmostEqual(float(np.hypot(*(np.asarray(turn.entry_point) - turn.exit_point))), hand.WIDTH_M, delta=TOL_M)
+        found = axis_mod.guide_axis(guide, curved, profile(), gradient_pct=10.0, turns=(turn,))
+        self.assertEqual(float(found.z[-1]), 425.0)
+        self.assertLess(float(np.max(np.hypot(*np.diff(found.points, axis=0).T))), hand.STATION_M + TOL_M)
+
+
 class SwitchbackRejectionTest(unittest.TestCase):
     """RF-032-15: la revuelta que no cabe se rechaza con cuál, por qué, la medida necesaria y la disponible y el lugar; nada se cambia."""
 
@@ -234,15 +422,19 @@ class SwitchbackRejectionTest(unittest.TestCase):
         self.assertEqual((values["x"], values["y"]), hand.CE03_VERTEX)
 
     def test_tangent_longer_than_the_stretch(self) -> None:
-        """RF-032-15: con tramos de 50 m, la tangente de 59,713 m no cabe: rechazo con la tangente (la necesaria) y el tramo recto (la
-        disponible) y el lugar."""
-        case = Case(legs=50.0, top=411.0)
+        """RF-032-15 (T29): con tramos de 30 m, ni la tangente del arco único (59,713 m) ni la de la bombilla (39,840 m, la menor: la que se
+        pide) caben: rechazo con la de la bombilla (la necesaria) y el tramo recto (la disponible) y el lugar. Con tramos de 50 m, la
+        bombilla cabe (``BulbTest``)."""
+        case = Case(legs=30.0, top=411.0)
         with self.assertRaises(messages.DesignError) as caught:
             case.turns()
         values = self.assert_rejected(caught, "des.pit_guide_switchback_tangent")
         self.assertEqual(values["vertex"], 2)
-        self.assertAlmostEqual(values["needed"], 59.713, delta=MM)
-        self.assertAlmostEqual(values["available"], 50.0, delta=MM)
+        expected = hand.bulb(hand.CE03_VERTEX, hand.CE03_BEFORE, hand.CE03_AFTER, inner_m=hand.CE03_INNER_M, width_m=hand.WIDTH_M,
+                             widening_m=hand.CE03_WIDENING_M, reverse_m=hand.CE01_RMIN_M).tangent_m
+        self.assertAlmostEqual(values["needed"], expected, delta=MM)
+        self.assertAlmostEqual(values["needed"], 39.840, delta=MM)
+        self.assertAlmostEqual(values["available"], 30.0, delta=MM)
         self.assertEqual((values["x"], values["y"]), hand.CE03_VERTEX)
 
     def test_a_vertex_without_turn(self) -> None:

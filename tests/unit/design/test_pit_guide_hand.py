@@ -193,6 +193,89 @@ class SwitchbackTest(unittest.TestCase):
                 hand.switchback((0.0, 0.0), (-50.0, 0.0), after, inner_m=10.0, width_m=8.0, widening_m=2.0)
 
 
+class BulbTest(unittest.TestCase):
+    """T29: la revuelta en bombilla del oráculo (``bulb``, ``bulb_distance``, ``bulb_band_area``)."""
+
+    @staticmethod
+    def round_case(sign: float = 1.0) -> object:
+        """``Re`` = 16 m, ``Rc`` = 14 m y el centro a 16 m del vértice con ``sen(θ/2) = 1/4``: ``h`` = 4 m, ``h + Rc`` = 18 y ``Re + Rc``
+        = 30 (el triángulo 3-4-5: el tramo que recorre la contracurva a lo largo del tramo, 24 m)."""
+        deflection = math.pi - 2 * math.asin(0.25)
+        after = (100 * math.cos(deflection), sign * 100 * math.sin(deflection))
+        return hand.bulb((0.0, 0.0), (-100.0, 0.0), after, inner_m=10.0, width_m=8.0, widening_m=2.0, reverse_m=14.0, distance_m=16.0)
+
+    def test_round_numbers(self) -> None:
+        """RF-032-13: el centro en ``(−4√15, 4)``, la tangente ``4√15 + 24``, la contracurva gira ``acos(3/5)``, el arco principal
+        ``|δ| + 2·acos(3/5)``, el eje deja el tramo en ``(−4√15 − 24, 0)`` y entra en el arco principal en ``(−4√15 − 12,8; −5,6)``; a la
+        derecha, lo simétrico."""
+        sb = self.round_case()
+        root = 4 * math.sqrt(15.0)
+        self.assertEqual((sb.radius_m, sb.reverse_radius_m), (16.0, 14.0))
+        self.assertAlmostEqual(sb.offset_m, 4.0, delta=TOL_M)
+        self.assertAlmostEqual(sb.tangent_m, root + 24.0, delta=TOL_M)
+        self.assertAlmostEqual(sb.reverse_rad, math.acos(0.6), delta=1e-12)
+        self.assertAlmostEqual(sb.sweep_rad, abs(sb.deflection_rad) + 2 * math.acos(0.6), delta=1e-12)
+        self.assertAlmostEqual(sb.arc_m, 16 * sb.sweep_rad, delta=TOL_M)
+        self.assertAlmostEqual(sb.reverse_m, 14 * math.acos(0.6), delta=TOL_M)
+        for found, expected in ((sb.center, (-root, 4.0)), (sb.entry, (-root - 24.0, 0.0)), (sb.start, (-root - 12.8, -5.6)),
+                                (sb.reverse_centers[0], (-root - 24.0, -14.0))):
+            self.assertLess(float(np.max(np.abs(np.asarray(found) - expected))), TOL_M)
+        right = self.round_case(-1.0)
+        for found, expected in ((right.center, (-root, -4.0)), (right.start, (-root - 12.8, 5.6))):
+            self.assertLess(float(np.max(np.abs(np.asarray(found) - expected))), TOL_M)
+
+    def test_tangencies(self) -> None:
+        """RF-032-13: cada contracurva es tangente a su tramo (su centro a ``Rc`` del punto donde el eje lo deja, en la normal) y, por fuera,
+        al círculo principal (``|Q − C| = Re + Rc``, el punto de contacto en los dos círculos); el arco principal lleva de ``start`` a ``end``
+        girando ``ψ``; el tramo de salida, a la tangente del vértice."""
+        for sb in (self.round_case(), self.round_case(-1.0), hand.ce03_bulb()):
+            c = np.asarray(sb.center)
+            sign = math.copysign(1.0, sb.deflection_rad)
+            for q, point in zip(sb.reverse_centers, (sb.start, sb.end)):
+                self.assertAlmostEqual(float(np.hypot(*(q - c))), sb.radius_m + sb.reverse_radius_m, delta=TOL_M)
+                self.assertAlmostEqual(float(np.hypot(*(point - q))), sb.reverse_radius_m, delta=TOL_M)
+                self.assertAlmostEqual(float(np.hypot(*(point - c))), sb.radius_m, delta=TOL_M)
+            rel = np.asarray(sb.start) - c
+            turn = sign * sb.sweep_rad
+            turned = c + [rel[0] * math.cos(turn) - rel[1] * math.sin(turn), rel[0] * math.sin(turn) + rel[1] * math.cos(turn)]
+            self.assertLess(float(np.hypot(*(turned - sb.end))), TOL_M)
+            q1 = np.asarray(sb.reverse_centers[0]) - sb.entry
+            self.assertAlmostEqual(float(np.hypot(*q1)), sb.reverse_radius_m, delta=TOL_M)
+
+    def test_the_single_arc_is_its_limit(self) -> None:
+        """RF-032-13: con el centro a ``Re/sen(θ/2)`` del vértice, la bombilla es el arco único de CE-032-03 (sin contracurvas)."""
+        single = hand.ce03_switchback()
+        half = (math.pi - abs(single.deflection_rad)) / 2
+        sb = hand.bulb(hand.CE03_VERTEX, hand.CE03_BEFORE, hand.CE03_AFTER, inner_m=10.0, width_m=8.0, widening_m=2.0, reverse_m=15.0,
+                       distance_m=16.0 / math.sin(half))
+        self.assertAlmostEqual(sb.reverse_rad, 0.0, delta=1e-7)
+        for name in ("tangent_m", "arc_m"):
+            self.assertAlmostEqual(getattr(sb, name), getattr(single, name), delta=1e-6)
+        for found, expected in ((sb.center, single.center), (sb.start, single.start), (sb.end, single.end), (sb.entry, single.start)):
+            self.assertLess(float(np.hypot(*(np.asarray(found) - expected))), 1e-6)
+
+    def test_the_rule_of_the_centre(self) -> None:
+        """T29: a 150° (CE-032-03) el centro va a ``Re`` del vértice (el arco principal pasa por él; las bandas de los tramos ya quedan a
+        20,6 m); a 175° (la bombilla de CE-032-03), más lejos, donde los ejes de los dos tramos quedan a ``W`` = 8 m al dejarlos: la tangente,
+        ``W/(2·sen 2,5°)`` = 91,70 m; un giro suave (20°), sin bombilla."""
+        sb = hand.bulb(hand.CE03_VERTEX, hand.CE03_BEFORE, hand.CE03_AFTER, inner_m=10.0, width_m=8.0, widening_m=2.0, reverse_m=15.0)
+        self.assertEqual(sb.distance_m, 16.0)
+        self.assertGreater(float(np.hypot(*(np.asarray(sb.entry) - sb.exit_point))), 20.6)
+        tight = hand.ce03_bulb()
+        self.assertGreater(tight.distance_m, 16.0)
+        self.assertAlmostEqual(float(np.hypot(*(np.asarray(tight.entry) - tight.exit_point))), 8.0, delta=1e-9)
+        self.assertAlmostEqual(tight.tangent_m, 4.0 / math.sin(math.radians(2.5)), delta=1e-9)
+        self.assertAlmostEqual(tight.tangent_m, 91.702, delta=1e-3)
+        with self.assertRaises(ValueError):
+            hand.bulb_distance(math.radians(80.0), 16.0, 15.0, 8.0)
+
+    def test_band_area(self) -> None:
+        """RF-032-13: la corona del arco principal y ``W`` de ancho en las contracurvas."""
+        sb = self.round_case()
+        expected = sb.sweep_rad / 2 * (20.0 ** 2 - 10.0 ** 2) + 2 * math.acos(0.6) * 14.0 * 8.0
+        self.assertAlmostEqual(hand.bulb_band_area(sb), expected, delta=TOL_M)
+
+
 class BandAndChecksTest(unittest.TestCase):
     def test_band_areas(self) -> None:
         """RF-032-14: el apartadero y el rellano final, rectángulos (15 × 4 = 60 m²; 25 × 12,5 = 312,5 m²)."""

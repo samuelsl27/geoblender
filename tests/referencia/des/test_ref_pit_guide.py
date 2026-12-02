@@ -13,6 +13,7 @@ estas cifras (si su tarea no completa el CE, lo pasa a la pieza que aún falte; 
 | CE-032-01, entronques y caras | ``design.pit_guide_insert.insert_steps`` | T09 (hecha: compara sobre una banda dada; de principio a fin, con la convergencia de la DIFF-032c) |
 | CE-032-02 | ``design.pit_guide_axis.seat`` | T04 (hecha: compara) |
 | CE-032-03, revuelta, rellano y apartadero | ``design.pit_guide_axis.band_of`` | T08 (hecha: compara) |
+| CE-032-03, la revuelta en bombilla | ``design.pit_guide_axis.switchback_turns`` | T29 (hecha: compara) |
 | CE-032-03, desmonte del apartadero | ``design.pit_guide_report.figures`` | T13 (hecha: compara de principio a fin) |
 | CE-032-04 | ``design.pit_guide_report.check`` | T12 (hecha: compara; el terraplén de las cifras, T13) |
 | CE-032-01 y 03, las cifras | ``design.pit_guide_report.figures`` | T13 (hecha: compara; CE-032-01 sobre la banda dada) |
@@ -93,6 +94,30 @@ def engine_switchback_axis(gradient_pct: float) -> object:
     line[-1] = points[-1]
     seat = axis.Seat(sigma, line, np.zeros_like(line), line, line, line, np.zeros(len(sigma)), sigma.copy(), np.full(len(sigma), 410.0), 1,
                      "right", "widen", ("right", "left"))
+    profile = engine_profile()
+    curved = axis.fit_curves(guide, seat, profile, margin_m=hand.MARGIN_M, layer="ce_032_03", switchbacks=(2,))
+    turns = axis.switchback_turns(guide, curved, profile, pit_ramp_def.Switchbacks((2,), hand.CE03_INNER_M, hand.CE03_WIDENING_M,
+                                                                                   gradient_pct), half_width_m=hand.WIDTH_M / 2)
+    return axis.guide_axis(guide, curved, profile, gradient_pct=float(hand.GRADIENT) * 100.0, turns=turns)
+
+
+def engine_bulb_axis(gradient_pct: float) -> object:
+    """El eje del motor con la revuelta en bombilla de CE-032-03 (T29: giro de 175° a la izquierda en ``(150, 20)``, tramos de 150 m,
+    Ri = 10 m, Δ = 2 m, W = 8 m, contracurvas de Rmín = 15 m) con la pendiente ``gradient_pct`` en el arco principal: la rasante al 10 % entra
+    en él a 410 m. El asiento es la guía misma (sin cara: la revuelta no depende de él)."""
+    axis = import_geoblender("design.pit_guide_axis")
+    road_axis = import_geoblender("design.road_axis")
+    pit_ramp_def = import_geoblender("design.pit_ramp_def")
+    sb = hand.ce03_bulb()
+    points = np.array([hand.CE03_BULB_BEFORE, hand.CE03_BULB_VERTEX, hand.CE03_BULB_AFTER])
+    guide = engine_guide(points, hand.CE03_SWITCHBACK_Z_M - float(hand.GRADIENT) * (150.0 - sb.tangent_m + sb.reverse_m), 414.0)
+    cum = np.array([0.0, 150.0, 300.0])
+    sigma = np.union1d(np.asarray(road_axis.stations_for(300.0, hand.STATION_M)), [150.0])
+    leg = np.clip(np.searchsorted(cum, sigma, side="right") - 1, 0, 1)
+    line = points[leg] + ((sigma - cum[leg]) / 150.0)[:, None] * (points[leg + 1] - points[leg])
+    line[-1] = points[-1]
+    seat = axis.Seat(sigma, line, np.zeros_like(line), line, line, line, np.zeros(len(sigma)), sigma.copy(), np.full(len(sigma), 410.0), 1,
+                     "left", "widen", ("left", "right"))
     profile = engine_profile()
     curved = axis.fit_curves(guide, seat, profile, margin_m=hand.MARGIN_M, layer="ce_032_03", switchbacks=(2,))
     turns = axis.switchback_turns(guide, curved, profile, pit_ramp_def.Switchbacks((2,), hand.CE03_INNER_M, hand.CE03_WIDENING_M,
@@ -451,6 +476,57 @@ class SwitchbackLandingTurnoutTest(unittest.TestCase):
         self.assertEqual(hand.CE03_SWITCHBACK_Z_M + 0.0 * sb.arc_m, 410.0)
         self.assertAlmostEqual(hand.CE03_SWITCHBACK_Z_M + hand.CE03_SWITCHBACK_GRADIENT * sb.arc_m, 412.0944, delta=1e-4)
         self.assertAlmostEqual(hand.switchback_band_area(sb), 125 * math.pi, delta=TOL_M)
+        half = (math.pi - abs(sb.deflection_rad)) / 2
+        limit = hand.bulb(hand.CE03_VERTEX, hand.CE03_BEFORE, hand.CE03_AFTER, inner_m=hand.CE03_INNER_M, width_m=hand.WIDTH_M,
+                          widening_m=hand.CE03_WIDENING_M, reverse_m=hand.CE03_BULB_REVERSE_M, distance_m=sb.radius_m / math.sin(half))
+        self.assertLess(abs(limit.reverse_rad), 1e-7)
+        self.assertAlmostEqual(limit.tangent_m, sb.tangent_m, delta=1e-6)
+        self.assertAlmostEqual(limit.total_m, sb.arc_m, delta=1e-6)
+        self.assertLess(largest(np.array([limit.center]), np.array([sb.center])), 1e-6)
+
+    def test_bulb_by_hand(self) -> None:
+        """RF-032-13, CE-032-03 (T29): la revuelta de 175° entre tramos de 150 m no cabe con el arco único (tangente ``16·tan 87,5°`` =
+        366,46 m) y sí en bombilla: ``Re`` = 16 m, contracurvas de 15 m, la tangente ``W/(2·sen 2,5°)`` = 91,702 m (los ejes de los dos
+        tramos, a ``W`` = 8 m donde el eje los deja), el centro a más de ``Re`` del vértice y la isla entera sobre la berma ancha de 410 m."""
+        sb = hand.ce03_bulb()
+        self.assertAlmostEqual(16.0 * math.tan(math.radians(87.5)), 366.46, delta=0.01)
+        self.assertEqual((sb.radius_m, sb.reverse_radius_m), (16.0, 15.0))
+        self.assertAlmostEqual(sb.tangent_m, 4.0 / math.sin(math.radians(2.5)), delta=1e-9)
+        self.assertAlmostEqual(sb.tangent_m, 91.702, delta=1e-3)
+        self.assertAlmostEqual(float(np.hypot(*(np.asarray(sb.entry) - sb.exit_point))), hand.WIDTH_M, delta=1e-9)
+        self.assertGreater(sb.distance_m, sb.radius_m)
+        self.assertEqual(hand.CE03_WALL.lowest_on_disc(sb.center, hand.CE03_INNER_M), 410.0)
+
+    def test_engine_bulb(self) -> None:
+        """RF-032-13, RF-032-15, CE-032-03 (T29): el motor forma la bombilla de 175° con ``Re`` ≥ Rmín, la isla sobre la berma de 410 m, y
+        sus cifras —radios, tangente, giros, arcos, centro, longitud del eje y cotas de entrada y de salida del arco principal (en rellano y al
+        5 %)— a ≤ 1 mm de las de a mano; su banda a ≤ 0,1 %; y en las cifras del eje, una revuelta y el radio mínimo, el de las contracurvas."""
+        axis_mod = import_geoblender("design.pit_guide_axis")
+        report = import_geoblender("design.pit_guide_report")
+        sb = hand.ce03_bulb()
+        straight = 150.0 - sb.tangent_m
+        for gradient in (0.0, 5.0):
+            with self.subTest(pendiente=gradient):
+                axis = engine_bulb_axis(gradient)
+                (turn,) = axis.turns
+                self.assertTrue(turn.bulb)
+                self.assertGreaterEqual(turn.radius_m, engine_profile().min_radius_m)
+                for name in ("radius_m", "reverse_radius_m", "reverse_rad", "tangent_m", "arc_m", "reverse_m", "total_m"):
+                    self.assertAlmostEqual(getattr(turn, name), getattr(sb, name), delta=MM, msg=name)
+                for found, expected in ((turn.center, sb.center), (turn.entry_point, sb.entry), (turn.exit_point, sb.exit_point)):
+                    self.assertLess(largest(np.array([found]), np.array([expected])), MM)
+                self.assertAlmostEqual(turn.level_in_m, hand.CE03_SWITCHBACK_Z_M, delta=MM)
+                self.assertAlmostEqual(turn.level_out_m, hand.CE03_SWITCHBACK_Z_M + gradient / 100.0 * sb.arc_m, delta=MM)
+                self.assertAlmostEqual(axis.length_m, 2 * straight + sb.total_m, delta=MM)
+                self.assertIsNone(axis_mod.check_switchbacks(axis, hand.CE03_WALL.surface, berm_levels_m=(400.0, 410.0, 420.0),
+                                                             tolerance_m=0.0))
+                band = engine_band_of(axis, ("left", "right"))
+                expected = hand.WIDTH_M * 2 * straight + hand.bulb_band_area(sb)
+                self.assertLess(abs(band.area_m2 / expected - 1.0), 1e-3)
+                values = report.axis_figures(axis, band, deviation_m=0.0)
+                self.assertEqual(values["des.pit_guide_switchbacks"], 1)
+                self.assertAlmostEqual(values["des.pit_guide_radius_min_m"], sb.reverse_radius_m, delta=MM)
+                self.assertAlmostEqual(values["des.pit_guide_axis_m"], 2 * straight + sb.total_m, delta=MM)
 
     def test_island_on_the_berm_below(self) -> None:
         """RF-032-13, RF-032-15, CE-032-03: la isla (centro a 28 m, radio 10 m) cae entera sobre la berma ancha de 410 m; con el vértice 14 m

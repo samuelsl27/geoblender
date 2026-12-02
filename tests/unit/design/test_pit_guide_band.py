@@ -208,6 +208,53 @@ class SwitchbackBandTest(unittest.TestCase):
         self.assertTrue(np.all(np.isnan(cells.level[~cells.inside])))
 
 
+class BulbBandTest(unittest.TestCase):
+    """RF-032-13, A5 (T29): la banda de la revuelta en bombilla de CE-032-03 (175°): de ``Ri`` a ``Re + W/2`` en el arco principal y ``W``
+    en las contracurvas, frente a la de a mano (``hand.ce03_bulb``, ``bulb_band_area``)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        points = np.array([hand.CE03_BULB_BEFORE, hand.CE03_BULB_VERTEX, hand.CE03_BULB_AFTER])
+        cls.hand = hand.ce03_bulb()
+        cls.straight = 150.0 - cls.hand.tangent_m
+        guide = guide_of(points, 410.0 - 0.1 * (cls.straight + cls.hand.reverse_m), 414.0)
+        curved = axis_mod.fit_curves(guide, flat_seat(points), profile(), margin_m=hand.MARGIN_M, layer=LAYER, switchbacks=(2,))
+        turns = axis_mod.switchback_turns(guide, curved, profile(), Switchbacks((2,), hand.CE03_INNER_M, hand.CE03_WIDENING_M, 0.0),
+                                          half_width_m=HALF)
+        cls.axis = axis_mod.guide_axis(guide, curved, profile(), gradient_pct=10.0, turns=turns)
+        cls.band = axis_mod.band_of(cls.axis, half_width_m=HALF, rocks=("left", "right"))
+
+    def test_area_equals_the_hand_one(self) -> None:
+        """RF-032-13: el área de la banda es la de los dos tramos rectos, ``W·2·(150 − T)``, más la de la bombilla (la corona de ``Ri`` a
+        ``Re + W/2`` del arco principal y ``W`` en las contracurvas): igual al oráculo a ≤ 0,1 %; la longitud del eje, igual."""
+        expected = hand.WIDTH_M * 2 * self.straight + hand.bulb_band_area(self.hand)
+        self.assertLess(abs(self.band.area_m2 / expected - 1.0), PER_MIL)
+        self.assertAlmostEqual(self.band.length_m, 2 * self.straight + self.hand.total_m, delta=TOL_M)
+
+    def test_edges_of_the_main_arc_and_of_the_reverse_curves(self) -> None:
+        """RF-032-13: en el arco principal, el borde de dentro (a la izquierda) a ``Ri`` = 10 m del centro de la isla y el de fuera a
+        ``Re + W/2`` = 20 m; en cada contracurva, sin sobreancho, a ``Rc ± W/2`` de su centro; a ≤ 1 mm."""
+        (turn,) = self.axis.turns
+        s, band = self.band.stations, self.band
+        left, right = band.band.left[:, :2], band.band.right[:, :2]
+        main = (s > turn.start_m + TOL_M) & (s < turn.end_m - TOL_M)
+        self.assertLess(float(np.max(np.abs(np.hypot(*(left[main] - self.hand.center).T) - hand.CE03_INNER_M))), MM)
+        self.assertLess(float(np.max(np.abs(np.hypot(*(right[main] - self.hand.center).T) - self.hand.outer_m))), MM)
+        for (lo, hi), centre in zip(((turn.entry_m, turn.start_m), (turn.end_m, turn.exit_m)), self.hand.reverse_centers):
+            mine = (s > lo + TOL_M) & (s < hi - TOL_M)
+            self.assertGreater(int(mine.sum()), 10)
+            self.assertTrue(np.allclose(band.left_m[mine], HALF, atol=TOL_M) and np.allclose(band.right_m[mine], HALF, atol=TOL_M))
+            self.assertLess(float(np.max(np.abs(np.hypot(*(left[mine] - centre).T) - (hand.CE01_RMIN_M + HALF)))), MM)
+            self.assertLess(float(np.max(np.abs(np.hypot(*(right[mine] - centre).T) - (hand.CE01_RMIN_M - HALF)))), MM)
+
+    def test_the_cells_cover_the_band_once(self) -> None:
+        """A5: las celdas de centro dentro del polígono suman su área a ≤ 1 % (los dos tramos, separados ``W`` donde el eje los deja, no se
+        solapan: un polígono que se cruzara perdería celdas)."""
+        grid = grid_mod.Grid(-10.0, 60.0, 0.5, 0.5, 340, 130)
+        cells = axis_mod.band_cells(self.band, grid)
+        self.assertLess(abs(cells.count * grid.cell_area / self.band.area_m2 - 1.0), 0.01)
+
+
 class LandingAndTurnoutTest(unittest.TestCase):
     """RF-032-06, RF-032-14, A5, CE-032-03: el rellano de 20 m a 405 m y el apartadero de 15 × 4 m del lado de la roca."""
 
