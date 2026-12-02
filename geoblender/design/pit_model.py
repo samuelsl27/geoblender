@@ -37,7 +37,7 @@ from ..core.provenance.figures import FigureSpec
 from ..gis.grid import Grid
 from ..gis.messages import format_value
 from .model import BenchProfile, _name_or_none, _real_or_none, _text
-from .params import PIT_RANGES, PitParam, ValueRange, entity_params_of
+from .params import PIT_RAMP_TYPES, PIT_RANGES, PitParam, ValueRange, entity_params_of
 from .pit_ramp_def import PitRampDef
 from .pit_rose import RoseRange
 from .preview import Notice
@@ -671,14 +671,18 @@ class Polyline:
 class RampPath:
     """El eje y la banda de una rampa (RF-018-16, RF-018-17; ``des_prl_``): el ``code`` de su definición, el ``bench`` en que
     empieza (el de arriba) y su ``axis`` ``(k, 3)`` con la Z (por estaciones, absolutas, de solo lectura), con el semiancho de la banda
-    en cada estación (``half_width_m``, m, ``(k,)``)."""
+    en cada estación (``half_width_m``, m, ``(k,)``). ``ramp_type`` es el tipo de su definición (``spiral``, ``zigzag`` o ``guide``,
+    :data:`~design.params.PIT_RAMP_TYPES`; spec 032, plan §5.1) o ``None`` si no lo dice (las de la 018)."""
 
     code: str
     bench: int
     axis: np.ndarray
     half_width_m: np.ndarray
+    ramp_type: str | None = None
 
     def __post_init__(self) -> None:
+        if self.ramp_type is not None and self.ramp_type not in PIT_RAMP_TYPES:
+            raise ValueError(f"el tipo de una rampa es uno de {', '.join(PIT_RAMP_TYPES)}, no {self.ramp_type!r}")
         object.__setattr__(self, "code", _label(self.code, "el código de una rampa"))
         object.__setattr__(self, "bench", _int(self.bench, "el banco de una rampa"))
         axis = _lines3(self.axis, "el eje de una rampa", 2)

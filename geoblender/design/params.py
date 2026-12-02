@@ -128,6 +128,7 @@ valor.
 
 from __future__ import annotations
 
+import json
 import math
 import numbers
 import re
@@ -174,13 +175,23 @@ __all__ = [
     "PIT_RANGES",
     "PIT_SECTOR_FAMILIES",
     "PITRAMP_FAMILIES",
+    "PITRAMP_FORMS",
+    "PITRAMP_GUIDE_ONLY",
+    "PITRAMP_GUIDE_REQUIRED",
     "PITRAMP_RANGES",
+    "PITRAMP_STRUCTURED",
+    "PIT_GUIDE_FLOOR",
+    "PIT_GUIDE_MODES",
+    "PIT_RAMP_GUIDE",
+    "PIT_RAMP_TYPES",
     "PitRampParam",
     "PitSectorParam",
     "ROSE_FAMILIES",
     "ROSE_RANGES",
     "RoseParam",
     "check_pitramp_value",
+    "pitramp_json",
+    "pitramp_structure",
     "check_rose_value",
     "pit_sector_key",
     "pitramp_key",
@@ -1406,7 +1417,9 @@ class RoseParam(StrEnum):
 class PitRampParam(StrEnum):
     """Los valores de una definición de rampa (``des.pitramp.{q}.<valor>``; RF-018-15): el tipo, el sentido, el punto de inicio, la
     pendiente de diseño (``gradient``: la otra palabra inglesa es de la ley, glosario §14), el perfil de pista, la transición y, del zig-zag, el radio
-    de giro y la plataforma mínima."""
+    de giro y la plataforma mínima. **De la rampa por guía** (spec 032, RF-032-01; DIFF-018q; plan 032 §5.2): la guía, las cotas de arranque y
+    tope, el desvío máximo, el margen, el modo, los rellanos, los apartaderos, las revueltas, el caballón y el acuerdo vertical
+    (:data:`PITRAMP_GUIDE_ONLY`)."""
 
     TYPE = "type"
     SENSE = "sense"
@@ -1416,6 +1429,37 @@ class PitRampParam(StrEnum):
     TRANSITION = "transition_m"
     TURN_RADIUS = "turn_radius_m"
     MIN_PLATFORM = "min_platform_m"
+    GUIDE = "guide"
+    LEVELS = "levels"
+    DEVIATION = "deviation_m"
+    MARGIN = "margin_m"
+    MODE = "mode"
+    LANDINGS = "landings"
+    TURNOUTS = "turnouts"
+    SWITCHBACKS = "switchbacks"
+    HUMP = "hump_m"
+    KV = "kv_m"
+
+
+PIT_RAMP_TYPES: tuple[str, ...] = ("spiral", "zigzag", "guide")
+"""Los tipos de una definición de rampa (RF-018-15 con el DIFF-018q): la espiral y el zig-zag de la 018 y la rampa **por guía** de la 032."""
+PIT_RAMP_GUIDE = "guide"
+"""El tipo de la rampa por guía (spec 032)."""
+PIT_GUIDE_MODES: tuple[str, ...] = ("widen", "inside")
+"""El modo de una rampa por guía frente a la corta (RF-032-01, D-3): «ampliar» (los bancos de encima retroceden) o «dentro» (sobre material
+que se deja)."""
+PITRAMP_GUIDE_ONLY: tuple[PitRampParam, ...] = (
+    PitRampParam.GUIDE, PitRampParam.LEVELS, PitRampParam.DEVIATION, PitRampParam.MARGIN, PitRampParam.MODE, PitRampParam.LANDINGS,
+    PitRampParam.TURNOUTS, PitRampParam.SWITCHBACKS, PitRampParam.HUMP, PitRampParam.KV)
+"""Los valores que solo tiene la rampa por guía (spec 032), en su orden: la espiral y el zig-zag no los piden ni los leen."""
+PITRAMP_GUIDE_REQUIRED: tuple[PitRampParam, ...] = (
+    PitRampParam.GUIDE, PitRampParam.LEVELS, PitRampParam.DEVIATION, PitRampParam.MARGIN, PitRampParam.MODE, PitRampParam.HUMP)
+"""Los de :data:`PITRAMP_GUIDE_ONLY` que la rampa por guía **pide** (RF-032-01, H-2, D-7); los rellanos, los apartaderos, las revueltas y
+Kv son opcionales: sin ellos, no hay (D-6)."""
+PITRAMP_STRUCTURED: tuple[PitRampParam, ...] = (
+    PitRampParam.GUIDE, PitRampParam.LEVELS, PitRampParam.LANDINGS, PitRampParam.TURNOUTS, PitRampParam.SWITCHBACKS)
+"""Los valores de lista de la rampa por guía: un **texto JSON canónico** (el tipo ``json`` de ``core.params`` es una lista de números de
+longitud fija), comprobado por :func:`check_pitramp_value`."""
 
 
 class RoadParam(StrEnum):
@@ -2045,10 +2089,15 @@ PITRAMP_RANGES: Mapping[str, ValueRange] = MappingProxyType({
     PitRampParam.TRANSITION.value: ValueRange(0.0, 1000.0, "m"),
     PitRampParam.TURN_RADIUS.value: ValueRange(0.0, 10000.0, "m", min_exclusive=True),
     PitRampParam.MIN_PLATFORM.value: ValueRange(0.0, 10000.0, "m", min_exclusive=True),
+    PitRampParam.DEVIATION.value: ValueRange(0.0, 10000.0, "m", min_exclusive=True),
+    PitRampParam.MARGIN.value: ValueRange(0.0, 10000.0, "m"),
+    PitRampParam.HUMP.value: ValueRange(0.0, 10000.0, "m"),
+    PitRampParam.KV.value: ValueRange(0.0, 1000000.0, "m", min_exclusive=True),
 })
 """Los rangos de la roseta (azimut de 0 a 360°; la cara en (0; 90)°; la berma ≥ 0: RF-018-07) y de la rampa (``0 < g``; ``g ≤ pd`` del perfil
-de pista lo comprueba T04, que lee el perfil; la transición ≥ 0; el radio de giro y la plataforma > 0: RF-018-15), por último segmento de
-la clave (solo lectura). Los máximos son límites de validez, no cifras mineras."""
+de pista lo comprueba T04, que lee el perfil; la transición ≥ 0; el radio de giro y la plataforma > 0: RF-018-15; de la rampa por guía, el
+desvío máximo y Kv > 0, el margen y la distancia del caballón ≥ 0: RF-032-01, D-4, D-6, D-7, H-2), por último segmento de la clave (solo
+lectura). Los máximos son límites de validez, no cifras mineras."""
 
 _018_ROSE = ("Spec 018, RF-018-07, D-5 y D-6: sin valor por defecto; lo declara una persona al crear la roseta, con su fuente y su decisor "
              "(ADOPTADO con fuente; los de las pruebas, CE-018-02) (Samuel, IMGA, 22/11/2026)")
@@ -2056,11 +2105,15 @@ _018_RAMP = ("Spec 018, RF-018-15: sin valor por defecto; lo declara una persona
              "(Samuel, IMGA, 22/11/2026)")
 _018_D19 = ("Spec 018, D-19: HIPÓTESIS sin valor por defecto; el radio de giro y la plataforma de retorno del zig-zag los declara una persona "
             "con su origen (Samuel, IMGA, 22/11/2026)")
+_032_GUIDE = ("Spec 032, RF-032-01 (DIFF-018q): sin valor por defecto; lo declara una persona al crear la rampa por guía, con su fuente y su "
+              "decisor (Samuel, IMGA, 02/12/2026)")
+_032_D4 = ("Spec 032, D-4: HIPÓTESIS sin valor por defecto; el desvío máximo del eje respecto de la guía, en metros, lo declara una persona "
+           "con su origen (Samuel, IMGA, 02/12/2026)")
 _ROSE_SPECS: tuple[tuple[RoseParam, str], ...] = (
     (RoseParam.FROM_DEG, "Start azimuth of a range of the rose"), (RoseParam.TO_DEG, "End azimuth of a range of the rose"),
     (RoseParam.FACE_DEG, "Face angle of a range of the rose"), (RoseParam.BERM, "Berm of a range of the rose"))
 _PITRAMP_SPECS: tuple[tuple[PitRampParam, str, tuple[str, ...], str, str, str], ...] = (
-    (PitRampParam.TYPE, "text", ("spiral", "zigzag"), _018_RAMP, "ADOPTADO", "Type of the ramp"),
+    (PitRampParam.TYPE, "text", PIT_RAMP_TYPES, _018_RAMP, "ADOPTADO", "Type of the ramp"),
     (PitRampParam.SENSE, "text", ("cw", "ccw"), _018_RAMP, "ADOPTADO", "Sense of the ramp"),
     (PitRampParam.START, "text", (), _018_RAMP, "ADOPTADO", "Start point of the ramp"),
     (PitRampParam.GRADIENT, "float", (), _018_RAMP, "ADOPTADO", "Design gradient of the ramp"),
@@ -2068,7 +2121,20 @@ _PITRAMP_SPECS: tuple[tuple[PitRampParam, str, tuple[str, ...], str, str, str], 
     (PitRampParam.TRANSITION, "float", (), _018_RAMP, "ADOPTADO", "Length of the transition of the ramp"),
     (PitRampParam.TURN_RADIUS, "float", (), _018_D19, "HIPÓTESIS", "Turning radius of the zigzag ramp"),
     (PitRampParam.MIN_PLATFORM, "float", (), _018_D19, "HIPÓTESIS", "Minimum length of the return platform"),
+    (PitRampParam.GUIDE, "text", (), _032_GUIDE, "ADOPTADO", "Guide of the ramp in plan"),
+    (PitRampParam.LEVELS, "text", (), _032_GUIDE, "ADOPTADO", "Start and top levels of the ramp"),
+    (PitRampParam.DEVIATION, "float", (), _032_D4, "HIPÓTESIS", "Maximum deviation of the axis from the guide"),
+    (PitRampParam.MARGIN, "float", (), _032_GUIDE, "ADOPTADO", "Margin of the edge of the ramp towards the rock"),
+    (PitRampParam.MODE, "text", PIT_GUIDE_MODES, _032_GUIDE, "ADOPTADO", "Mode of the ramp against the pit"),
+    (PitRampParam.LANDINGS, "text", (), _032_GUIDE, "ADOPTADO", "Landings of the ramp"),
+    (PitRampParam.TURNOUTS, "text", (), _032_GUIDE, "ADOPTADO", "Turnouts of the ramp"),
+    (PitRampParam.SWITCHBACKS, "text", (), _032_GUIDE, "ADOPTADO", "Switchbacks of the ramp"),
+    (PitRampParam.HUMP, "float", (), _032_GUIDE, "ADOPTADO", "Distance of the hump that is lowered beside the ramp"),
+    (PitRampParam.KV, "float", (), _032_GUIDE, "ADOPTADO", "Parameter of the vertical curves of the ramp"),
 )
+_PITRAMP_RFS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {param.value: ("RF-032-01",) for param in PITRAMP_GUIDE_ONLY} | {PitRampParam.TYPE.value: ("RF-018-15", "RF-032-02")})
+"""Los requisitos de cada valor de la rampa que no son solo RF-018-15: los de la rampa por guía (RF-032-01) y el tipo (DIFF-018q)."""
 
 
 def _code_family(prefix: str, variables: str, param: str, value_type: str, choices: tuple[str, ...], rfs: tuple[str, ...],
@@ -2092,11 +2158,11 @@ ROSE_FAMILIES: tuple[ParamFamily, ...] = tuple(
 ``{i}`` el del rango, ``r1``…), de versión y sin valor por defecto (RF-018-07). **La forma exacta de los rangos la fija T04** (plan 018
 §5.2.2): esta es la que registra T03 para poder guardarlos."""
 PITRAMP_FAMILIES: tuple[ParamFamily, ...] = tuple(
-    _code_family("pitramp", "{q}", param.value, value_type, choices, ("RF-018-15",), source, label, kind,
+    _code_family("pitramp", "{q}", param.value, value_type, choices, _PITRAMP_RFS.get(param.value, ("RF-018-15",)), source, label, kind,
                  PITRAMP_RANGES.get(param.value))
     for param, value_type, choices, source, kind, label in _PITRAMP_SPECS)
-"""Las ocho familias de una definición de rampa (``des.pitramp.{q}.<valor>``: ``{q}`` el código inmutable de ``des_pit_ramp``), de
-versión y sin valor por defecto (RF-018-15, D-19)."""
+"""Las dieciocho familias de una definición de rampa (``des.pitramp.{q}.<valor>``: ``{q}`` el código inmutable de ``des_pit_ramp``), de
+versión y sin valor por defecto (RF-018-15, D-19; las diez de la rampa por guía, RF-032-01)."""
 _PITRAMP_TEMPLATES: Mapping[str, ParamDef] = MappingProxyType({f.pattern.rsplit(".", 1)[1]: f.template for f in PITRAMP_FAMILIES})
 _ROSE_TEMPLATES: Mapping[str, ParamDef] = MappingProxyType({f.pattern.rsplit(".", 1)[1]: f.template for f in ROSE_FAMILIES})
 
@@ -2166,8 +2232,195 @@ def check_pitramp_value(ramp: str, code: str, param: PitRampParam | str, value: 
     un texto de su lista (sin los espacios de los extremos). ``required`` falso (el radio y la plataforma, que solo pide el zig-zag)
     deja pasar un valor ausente (``None``). :class:`~design.messages.DesignError` ``des.pit_ramp_value_missing`` o
     ``des.pit_ramp_value_range`` nombrando la rampa, la clave y el valor (RF-018-04, RF-018-15); :class:`TypeError` si no es del
-    tipo. ``g ≤ pd`` del perfil de pista es de T04."""
+    tipo. ``g ≤ pd`` del perfil de pista es de T04.
+
+    **Los de lista de la rampa por guía** (:data:`PITRAMP_STRUCTURED`; spec 032, RF-032-01) se dan como texto JSON o como la estructura
+    (``dict`` o ``list``) y salen en su **texto JSON canónico** (:func:`pitramp_json`); uno que no tiene su forma es
+    ``des.pit_ramp_value_form`` con la rampa, la clave, el valor, el motivo y la forma (UI-09). Las formas, en :data:`PITRAMP_FORMS`."""
     param = PitRampParam(param)
     key = pitramp_key(code, param)
+    if param in PITRAMP_STRUCTURED:
+        return _check_structured(ramp, key, param, value, required)
     return _check_code_value("Rampa", ramp, key, _PITRAMP_TEMPLATES[param.value], PITRAMP_RANGES.get(param.value), value,
                              "des.pit_ramp_value_missing", "des.pit_ramp_value_range", required)
+
+
+# --- Los valores de lista de la rampa por guía (spec 032, T02; RF-032-01; plan 032 §5.2) --------------------------------------------------
+
+PITRAMP_FORMS: Mapping[str, str] = MappingProxyType({
+    PitRampParam.GUIDE.value: '{"layer": capa, "feature": fid o nombre}',
+    PitRampParam.LEVELS.value: '{"start": cota o "floor", "top": cota} (m)',
+    PitRampParam.LANDINGS.value: ('{"intermediate": [{"level": cota o "station": abscisa, "length": L}, …], '
+                                  '"final": {"length": L, "width": A}} (m)'),
+    PitRampParam.TURNOUTS.value: '[{"level": cota o "station": abscisa, "length": L, "width": A}, …] (m)',
+    PitRampParam.SWITCHBACKS.value: ('{"vertices": [vértice de la guía, desde 2, …], "inner_radius": Ri, "widening": Δ, '
+                                     '"gradient_pct": g} (m, m, %)'),
+})
+"""La forma de cada valor de lista de la rampa por guía, como la dice el rechazo (por último segmento de la clave): la guía es una
+capa de líneas del proyecto y su elemento (por su ``fid`` o su nombre, como la 017); las cotas, la de arranque (``floor``: el fondo) y la
+tope; los rellanos intermedios (a una cota **o** a una abscisa del eje) y el final; los apartaderos; las revueltas (vértices de la guía,
+numerados desde 1, radio interior, sobreancho y pendiente en la revuelta)."""
+PIT_GUIDE_FLOOR = "floor"
+"""La cota de arranque «el fondo» de una rampa por guía (``levels.start``): la resuelve la geometría (T03)."""
+
+
+class _Form(Exception):
+    """Un valor de lista sin su forma, con el motivo (en español)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def pitramp_json(value: object) -> str:
+    """El texto JSON canónico de un valor de lista ya comprobado: compacto, en el orden de sus claves, UTF-8 y sin NaN."""
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+
+
+def _shown(value: object) -> str:
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=repr)
+
+
+def _no_constant(name: str) -> float:
+    raise _Form(f"«{name}» no es un número finito")
+
+
+def _loaded(value: object) -> object:
+    if isinstance(value, str):
+        try:
+            return json.loads(value, parse_constant=_no_constant)
+        except ValueError:
+            raise _Form("no es un texto JSON") from None
+    if isinstance(value, Mapping | list | tuple):
+        return value
+    raise TypeError(f"un valor de lista de una rampa es un texto JSON, un dict o una lista, no {value!r}")
+
+
+def _object(value: object, what: str, required: Sequence[str], optional: Sequence[str] = ()) -> Mapping[str, object]:
+    if not isinstance(value, Mapping):
+        raise _Form(f"{what} no es un objeto {{…}}")
+    unknown = [str(name) for name in value if name not in (*required, *optional)]
+    if unknown:
+        raise _Form(f"{what} tiene una clave que no es suya: «{unknown[0]}»")
+    missing = [name for name in required if name not in value]
+    if missing:
+        raise _Form(f"a {what} le falta «{missing[0]}»")
+    return value
+
+
+def _items(value: object, what: str) -> list[object]:
+    if not isinstance(value, list | tuple):
+        raise _Form(f"{what} no es una lista […]")
+    return list(value)
+
+
+def _number(value: object, what: str, *, above: float | None = None, at_least: float | None = None, below: float | None = None) -> float:
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        raise _Form(f"{what} = {_shown(value)} no es un número")
+    found = float(value)
+    if not math.isfinite(found):
+        raise _Form(f"{what} no es un número finito")
+    if above is not None and not found > above:
+        raise _Form(f"{what} = {found:g} no es mayor que {above:g}")
+    if at_least is not None and not found >= at_least:
+        raise _Form(f"{what} = {found:g} es menor que {at_least:g}")
+    if below is not None and not found < below:
+        raise _Form(f"{what} = {found:g} no es menor que {below:g}")
+    return found
+
+
+def _at(item: Mapping[str, object], what: str) -> dict[str, float]:
+    """La cota (``level``) **o** la abscisa (``station``, ≥ 0) de un rellano o un apartadero."""
+    given = [name for name in ("level", "station") if name in item]
+    if len(given) != 1:
+        raise _Form(f"{what} se sitúa a una cota («level») o a una abscisa («station»), una de las dos")
+    if given[0] == "level":
+        return {"level": _number(item["level"], f"la cota de {what}")}
+    return {"station": _number(item["station"], f"la abscisa de {what}", at_least=0.0)}
+
+
+def _guide_form(value: object) -> object:
+    found = _object(value, "la guía", ("layer", "feature"))
+    layer, feature = found["layer"], found["feature"]
+    if not isinstance(layer, str) or not layer.strip():
+        raise _Form("la capa de la guía («layer») no es un nombre")
+    if isinstance(feature, bool) or not isinstance(feature, str | int):
+        raise _Form(f"el elemento de la guía («feature») = {_shown(feature)} no es un fid ni un nombre")
+    feature = str(feature).strip()
+    if not feature:
+        raise _Form("el elemento de la guía («feature») está en blanco")
+    return {"layer": layer.strip(), "feature": feature}
+
+
+def _levels_form(value: object) -> object:
+    found = _object(value, "las cotas", ("start", "top"))
+    start = found["start"]
+    start = PIT_GUIDE_FLOOR if start == PIT_GUIDE_FLOOR else _number(start, f"la cota de arranque («start», o «{PIT_GUIDE_FLOOR}»)")
+    return {"start": start, "top": _number(found["top"], "la cota tope («top»)")}
+
+
+def _landings_form(value: object) -> object:
+    found = _object(value, "los rellanos", (), ("intermediate", "final"))
+    intermediate = []
+    for number, item in enumerate(_items(found.get("intermediate", []), "«intermediate»"), start=1):
+        what = f"el rellano {number}"
+        item = _object(item, what, ("length",), ("level", "station"))
+        intermediate.append({**_at(item, what), "length": _number(item["length"], f"la longitud de {what}", above=0.0)})
+    final = found.get("final")
+    if final is not None:
+        final = _object(final, "el rellano final", ("length", "width"))
+        final = {"length": _number(final["length"], "el largo del rellano final", above=0.0),
+                 "width": _number(final["width"], "el ancho del rellano final", above=0.0)}
+    return {"intermediate": intermediate, "final": final}
+
+
+def _turnouts_form(value: object) -> object:
+    turnouts = []
+    for number, item in enumerate(_items(value, "los apartaderos"), start=1):
+        what = f"el apartadero {number}"
+        item = _object(item, what, ("length", "width"), ("level", "station"))
+        turnouts.append({**_at(item, what), "length": _number(item["length"], f"el largo de {what}", above=0.0),
+                         "width": _number(item["width"], f"el ancho de {what}", above=0.0)})
+    return turnouts
+
+
+def _switchbacks_form(value: object) -> object:
+    found = _object(value, "las revueltas", ("vertices", "inner_radius", "widening", "gradient_pct"))
+    vertices = _items(found["vertices"], "«vertices»")
+    if not vertices:
+        raise _Form("«vertices» no dice ningún vértice de la guía")
+    for vertex in vertices:
+        if isinstance(vertex, bool) or not isinstance(vertex, int) or vertex < 2:
+            raise _Form(f"el vértice {_shown(vertex)} no es un número de vértice de la guía desde 2 (el 1 es el arranque)")
+    if len(set(vertices)) != len(vertices):
+        raise _Form("«vertices» repite un vértice")
+    return {"vertices": sorted(int(vertex) for vertex in vertices),  # type: ignore[call-overload]
+            "inner_radius": _number(found["inner_radius"], "el radio interior («inner_radius»)", above=0.0),
+            "widening": _number(found["widening"], "el sobreancho («widening»)", at_least=0.0),
+            "gradient_pct": _number(found["gradient_pct"], "la pendiente en la revuelta («gradient_pct»)", at_least=0.0, below=100.0)}
+
+
+_STRUCTURED_FORMS = MappingProxyType({
+    PitRampParam.GUIDE: _guide_form, PitRampParam.LEVELS: _levels_form, PitRampParam.LANDINGS: _landings_form,
+    PitRampParam.TURNOUTS: _turnouts_form, PitRampParam.SWITCHBACKS: _switchbacks_form})
+
+
+def pitramp_structure(param: PitRampParam | str, value: str) -> object:
+    """La estructura de un valor de lista **ya comprobado** (su texto canónico): ``dict`` o ``list`` de JSON. :class:`ValueError` si no
+    tiene su forma (un error del programa: se comprobó al escribirlo)."""
+    try:
+        return _STRUCTURED_FORMS[PitRampParam(param)](_loaded(value))
+    except _Form as error:
+        raise ValueError(f"{param}: {error.reason}") from None
+
+
+def _check_structured(ramp: str, key: str, param: PitRampParam, value: object, required: bool) -> str | None:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        if required:
+            raise DesignError("des.pit_ramp_value_missing", obj=f"Rampa «{ramp}»", field=key, value=None, profile=ramp)
+        return None
+    try:
+        return pitramp_json(_STRUCTURED_FORMS[param](_loaded(value)))
+    except _Form as error:
+        raise DesignError("des.pit_ramp_value_form", obj=f"Rampa «{ramp}»", field=key, value=_shown(value), profile=ramp,
+                          reason=error.reason, form=PITRAMP_FORMS[param.value]) from None

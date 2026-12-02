@@ -3863,6 +3863,19 @@ CATALOG: tuple[Message, ...] = (
         "Ramp «{profile}»: «{field}» = {value} is outside its range {range}; nothing is calculated with this ramp.",
         "Rampa «{profile}»: «{field}» = {value} está fuera de su rango {range}; no se calcula nada con esta rampa.",
     ),
+    # La rampa por guía (spec 032, T02; RF-032-01, RF-032-03; UI-09): un valor de lista sin su forma y las cotas al revés. -----------------
+    Message(
+        "des.pit_ramp_value_form",
+        "Ramp «{profile}»: «{field}» = {value} is not valid: {reason}; it is written {form}; nothing is calculated with this ramp.",
+        "Rampa «{profile}»: «{field}» = {value} no vale: {reason}; se escribe {form}; no se calcula nada con esta rampa.",
+    ),
+    Message(
+        "des.pit_guide_levels_order",
+        "Ramp «{profile}»: in «{field}» the top level {value} m is not above the start level {start} m; the ramp goes up from the start "
+        "to the top: raise the top or lower the start; nothing is calculated with this ramp.",
+        "Rampa «{profile}»: en «{field}» la cota tope {value} m no está por encima de la de arranque {start} m; la rampa sube de la de "
+        "arranque a la tope: suba la tope o baje la de arranque; no se calcula nada con esta rampa.",
+    ),
     Message(
         "des.pit_rose_gap",
         "Slope rose «{profile}»: there is a gap between {from_deg}° and {to_deg}°; the ranges must cover 0° to 360° without gaps.",

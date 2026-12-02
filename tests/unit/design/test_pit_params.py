@@ -154,9 +154,11 @@ class RampDefinitionTest(unittest.TestCase):
     """RF-018-15: la definición de rampa, una familia por código (``des.pitramp.{q}.<valor>``), sin valor por defecto."""
 
     def test_the_families_and_the_keys(self) -> None:
+        """RF-018-15 con el DIFF-018q (spec 032, T02): los ocho de la 018 y, detrás, los diez de la rampa por guía (``test_pit_guide_def``)."""
         self.assertEqual([item.value for item in params.PitRampParam], [
-            "type", "sense", "start", "gradient_pct", "road_profile", "transition_m", "turn_radius_m", "min_platform_m"])
-        self.assertEqual(len(params.PITRAMP_FAMILIES), 8)
+            "type", "sense", "start", "gradient_pct", "road_profile", "transition_m", "turn_radius_m", "min_platform_m",
+            "guide", "levels", "deviation_m", "margin_m", "mode", "landings", "turnouts", "switchbacks", "hump_m", "kv_m"])
+        self.assertEqual(len(params.PITRAMP_FAMILIES), 18)
         for family in params.PITRAMP_FAMILIES:
             self.assertTrue(family.pattern.startswith("des.pitramp.{q}."))
             self.assertIsNone(family.template.default)
@@ -164,10 +166,10 @@ class RampDefinitionTest(unittest.TestCase):
         self.assertEqual(found["turn_radius_m"].kind, "HIPÓTESIS")
         self.assertEqual(found["min_platform_m"].kind, "HIPÓTESIS")
         self.assertEqual(found["gradient_pct"].kind, "ADOPTADO")
-        self.assertEqual(found["type"].choices, ("spiral", "zigzag"))
+        self.assertEqual(found["type"].choices, ("spiral", "zigzag", "guide"))
         self.assertEqual(found["sense"].choices, ("cw", "ccw"))
         self.assertEqual(params.pitramp_key("rampa_1", "gradient_pct"), "des.pitramp.rampa_1.gradient_pct")
-        for bad in (("Rampa", "type"), ("rampa_1", "mode")):
+        for bad in (("Rampa", "type"), ("rampa_1", "modo")):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 params.pitramp_key(*bad)
 
@@ -197,7 +199,7 @@ class PitRegistrationTest(unittest.TestCase):
         groups = (params.PIT_FAMILIES, params.PIT_SECTOR_FAMILIES, params.ROSE_FAMILIES, params.PITRAMP_FAMILIES)
         found = [family.pattern for group in groups for family in group]
         self.assertEqual(len(found), len(set(found)))
-        self.assertEqual((len(found), [len(group) for group in groups]), (38, [23, 3, 4, 8]))
+        self.assertEqual((len(found), [len(group) for group in groups]), (48, [23, 3, 4, 18]))
         for group in groups:
             for family in group:
                 self.assertEqual(family.module, "des")

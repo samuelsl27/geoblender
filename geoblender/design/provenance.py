@@ -241,6 +241,7 @@ from .params import (
     CROWN_RING,
     EDGE_MAX_STEP,
     EDGE_MIN_SHARE,
+    PITRAMP_GUIDE_ONLY,
     PLATFORM_PREFIX,
     TOLERANCE_FACE,
     UNSPLIT_MIN_AREA,
@@ -4608,7 +4609,7 @@ def pit_params(code: str, *, valued: Iterable[str] = (), profiles: Iterable[str]
     dependencias declaradas si las tiene, los valores por sector que tienen valor (``sectors``: sus claves completas, de ``pit_sector_key``),
     los cinco de cada perfil de banco ``profiles`` (``des.bench.{p}.*``) y los del proyecto que lee toda entidad que mide un borde
     (:data:`PLATFORM_COMMON_PARAMS`). T21b: los cuatro valores de cada rango de cada roseta que usa (``roses``: ``(código, número de rangos)``;
-    ``des.rose.{r}.r{i}.*``), los de cada definición de rampa (``ramps``: ``(código, zig-zag)``; ``des.pitramp.{q}.*``: los seis comunes y, solo en el zig-zag, el radio y la plataforma, que una espiral no tiene) y los del perfil de pista de cada rampa
+    ``des.rose.{r}.r{i}.*``), los de cada definición de rampa (``ramps``: ``(código, zig-zag)``; ``des.pitramp.{q}.*``: los seis comunes y, solo en el zig-zag, el radio y la plataforma, que una espiral no tiene; los de la rampa por guía, spec 032, aún no: T14) y los del perfil de pista de cada rampa
     (``road_profiles``, sin su clase normativa). No lee su nombre ni su motivo ni lo que decide; no declara nada. ``ValueError`` si ``code`` no es el
     de una corta o ``valued`` nombra algo que no es opcional."""
     _typed_code(code, "pit", "una corta")
@@ -4621,7 +4622,7 @@ def pit_params(code: str, *, valued: Iterable[str] = (), profiles: Iterable[str]
         read.add(PitParam.SUPPORTS)
     coded = [rose_key(rose, f"r{number}", item) for rose, count in dict(roses).items() for number in range(1, count + 1) for item in RoseParam]
     coded += [pitramp_key(ramp, item) for ramp, zigzag in dict(ramps).items() for item in PitRampParam
-              if zigzag or item not in (PitRampParam.TURN_RADIUS, PitRampParam.MIN_PLATFORM)]
+              if (zigzag or item not in (PitRampParam.TURN_RADIUS, PitRampParam.MIN_PLATFORM)) and item not in PITRAMP_GUIDE_ONLY]
     coded += [road_profile_key(profile, item) for profile in dict.fromkeys(road_profiles) for item in _ROAD_PROFILE_READ]
     return _unique([*(entity_key(code, item) for item in PitParam if item in read), *_codes(sectors, "los valores por sector"),
                     *profile_params(profiles), *coded, *PLATFORM_COMMON_PARAMS])

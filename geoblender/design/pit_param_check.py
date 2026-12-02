@@ -46,7 +46,7 @@ from .params import (
     rose_key,
     segment_code,
 )
-from .pit_ramp_def import check_ramp_gradient
+from .pit_ramp_def import check_guide_levels, check_ramp_gradient
 from .pit_rose import check_rose
 
 __all__ = [
@@ -111,12 +111,16 @@ def check_rose_edit(name: str, code: str, index: str, param: RoseParam | str, va
 def check_ramp_edit(name: str, code: str, param: PitRampParam | str, value: object, current: Mapping[str, object],
                     road_profile: Callable[[str], tuple[str, float | None]]) -> None:
     """El valor ``value`` de ``param`` de la definición de rampa ``name`` (de código ``code``) con ``current`` (sus valores por nombre, los que tiene): el valor en su rango
-    (``des.pit_ramp_value_range``) y, si cambia la pendiente de diseño o el perfil de pista, ``g ≤ pd`` del perfil de pista que quedaría (``des.pit_ramp_gradient_over``).
+    (``des.pit_ramp_value_range``) y, si cambia la pendiente de diseño o el perfil de pista, ``g ≤ pd`` del perfil de pista que quedaría (``des.pit_ramp_gradient_over``); si cambian las cotas, los rellanos o los apartaderos de una rampa por guía, sus cotas
+    (:func:`~design.pit_ramp_def.check_guide_levels`; spec 032, RF-032-03).
     ``road_profile`` da el nombre y la pendiente máxima de un perfil de pista por su código (``None`` si no la tiene). Sin valor (``None``) no hace nada. RF-018-04, RF-018-15."""
     if value is None:
         return
     param = PitRampParam(param)
     checked = check_pitramp_value(name, code, param, value)
+    if param in (PitRampParam.LEVELS, PitRampParam.LANDINGS, PitRampParam.TURNOUTS):  # las cotas de la rampa por guía (spec 032, T02)
+        check_guide_levels(name, code, {**current, param.value: checked})
+        return
     if param not in (PitRampParam.GRADIENT, PitRampParam.ROAD_PROFILE):
         return
     merged = {**current, param.value: checked}

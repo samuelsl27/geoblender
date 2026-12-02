@@ -92,6 +92,7 @@ from .messages import DesignError
 from .model import BenchParam, BenchProfile
 from .params import (
     PERIMETER_SEGMENT,
+    PITRAMP_GUIDE_ONLY,
     VERIFY_MIN_THICKNESS,
     PitParam,
     PitRampParam,
@@ -743,8 +744,9 @@ def _ramps(reader: PitReader, request: PitRequest, code: str, grid: Grid
     starts: list[RampStart] = []
     layers: dict[str, FeatureLayer] = {}
     for wanted in dict.fromkeys(request.ramps):
-        resolved = reader.values([pitramp_key(wanted, param) for param in PitRampParam])
-        values = {param.value: resolved[pitramp_key(wanted, param)] for param in PitRampParam}
+        read = [param for param in PitRampParam if param not in PITRAMP_GUIDE_ONLY]  # los de la rampa por guía los lee la T14 (spec 032)
+        resolved = reader.values([pitramp_key(wanted, param) for param in read])
+        values = {param.value: resolved[pitramp_key(wanted, param)] for param in read}
         road = values.get(PitRampParam.ROAD_PROFILE.value)
         profile = reader.road_profile(request, names[wanted], road) if isinstance(road, str) and road else None
         ramp = pit_ramp_def.check_ramp(names[wanted], wanted, values, max_gradient_pct=1.0 if profile is None else profile.max_gradient_pct,

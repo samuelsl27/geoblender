@@ -51,7 +51,7 @@ from tests.support.trees import temp_folder
 
 ENTRY = "013"
 ENTRY_TITLE = ("Envelopes and benching", "Envolventes y escalonado")
-COUNTS = {"parámetros": 9, "familias": 203, "operaciones": 29, "grupos": 0, "cifras": 133}
+COUNTS = {"parámetros": 9, "familias": 213, "operaciones": 29, "grupos": 0, "cifras": 133}
 """Lo de ``des`` en ``core``: 2 + 7 definiciones (013 y 014), 6 + 21 + 69 + 49 familias (013, 015, 016 y 017; la 20.ª de la 015,
 ``discarded``, es de la T25 y la 21.ª, ``stockpile``, de la T21 de la 016; las 69 de la 016 son las de sus cuatro tipos: 25 + 13 + 14 + 17;
 las 49 de la 017, las de la pista, la accesibilidad y el perfil de pista: 26 + 8 + 15), 3 + 5 + 3 + 5 + 4 tipos de
@@ -59,7 +59,8 @@ operación (013, 014, 015, 016 y 017; la 016, con el de la detección del proyec
 proyecto) y 15 + 15 + 14 + 22 + 32 cifras (T04 de la 015; T03 de la 016; T03 de la 017: 23 de la pista y 9 de la accesibilidad).
 La 018 (T03): 183 familias = 153 menos las 8 de la corta de la T02 más 23 + 3 + 4 + 8 (la corta, sus valores por sector, la roseta y la rampa); 26 tipos con los tres de la corta, la edición de rosetas y la de rampas; 21 cifras de la corta.
 La 031 (T02 y T03): 203 familias = 183 más las 19 de un destino del estéril (``des.dump.{e}.*``: los 8 de la T02 y 11 de la T03) y la del apoyo por periodo (``des.dump.{e}.support.{p}``); 28 tipos con ``des.dump`` y ``des.dump_stage``; 14 cifras (10 del destino y 4 de su estado por periodo).
-La 031 (T50): 29 tipos con ``des.dump_layer`` (las capas de los destinos para QGIS: se repite y no se reproduce); sin familias ni cifras nuevas."""
+La 031 (T50): 29 tipos con ``des.dump_layer`` (las capas de los destinos para QGIS: se repite y no se reproduce); sin familias ni cifras nuevas.
+La 032 (T02): 213 familias = 203 más las 10 de la rampa por guía en ``des.pitramp.{q}.*`` (DIFF-018q); sin tipos ni cifras nuevos."""
 OURS = ("des.", "des_")  # las claves de la 013 en los registros de core
 VERSION_TYPES = ("des.envelope", "des.stepped_design")
 PROFILES_TYPE = "des.edit_bench_profiles"

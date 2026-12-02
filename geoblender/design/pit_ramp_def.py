@@ -10,6 +10,14 @@ glosario §14 reserva a la ley: errata a corregir en la documentación), el perf
 de la sección y las reglas, RF-017-07), la transición lineal de la cara ``transition_m`` (m, ≥ 0) y, **solo en el zig-zag**, el radio de
 giro ``turn_radius_m`` y la plataforma mínima de retorno ``min_platform_m`` (m, > 0; HIPÓTESIS, D-19). Sin valor por defecto.
 
+**La rampa por guía** (spec 032, T02; RF-032-01; DIFF-018q; plan 032 §5.2) es el tercer tipo, ``guide``: no tiene sentido, inicio ni
+transición (los da la guía); pide la guía (``guide``: la capa de líneas y su elemento), las cotas de arranque y tope (``levels``), el desvío
+máximo ``deviation_m``, el margen ``margin_m``, el modo ``mode`` («ampliar» o «dentro») y la distancia del caballón ``hump_m``, y admite
+rellanos (``landings``), apartaderos (``turnouts``), revueltas (``switchbacks``) y el acuerdo vertical ``kv_m``. Los de lista se guardan en
+texto JSON canónico (:data:`~design.params.PITRAMP_FORMS`) y :func:`guide_values` los da leídos (:class:`GuideRampValues`).
+:func:`check_guide_levels` cruza las cotas: la tope por encima de la de arranque (``des.pit_guide_levels_order``) y cada rellano y apartadero
+situado por su cota entre las dos (``des.pit_ramp_value_form``); lo que necesita la geometría (la guía en la corta, el fondo) es de T03.
+
 **La pendiente** cumple ``0 < g ≤ pd`` con *pd* la pendiente máxima de diseño del perfil de pista elegido (:func:`check_ramp_gradient`;
 nada se relaja). Que la pendiente **media** pase de *pm* se confirma al calcular (``des.pit_ramp_mean_over``, T de la rampa), no aquí.
 Los **derivados** (:func:`required_length_m`, :func:`derived`) no son parámetros: la longitud de eje que pide subir un banco, ``h / g``,
@@ -38,7 +46,19 @@ from ..core.params import ParameterStore
 from ..core.provenance.contract import OperationDef
 from ..core.provenance.operations import OperationProject, begin_operation
 from .messages import DesignError
-from .params import PitRampParam, RoadProfileParam, check_pitramp_value, pitramp_key, road_profile_key
+from .params import (
+    PIT_GUIDE_FLOOR,
+    PIT_RAMP_GUIDE,
+    PITRAMP_FORMS,
+    PITRAMP_GUIDE_ONLY,
+    PITRAMP_GUIDE_REQUIRED,
+    PitRampParam,
+    RoadProfileParam,
+    check_pitramp_value,
+    pitramp_key,
+    pitramp_structure,
+    road_profile_key,
+)
 from .pit_rose import (
     Declaration,
     StoredEntry,
@@ -61,15 +81,24 @@ __all__ = [
     "RAMPS_ROLE",
     "TABLE",
     "EditedRamps",
+    "FinalLanding",
+    "GuideLevels",
+    "GuideRampValues",
+    "GuideRef",
+    "Landing",
     "PitRampDef",
     "RampDerived",
     "RampEdit",
+    "Switchbacks",
+    "Turnout",
+    "check_guide_levels",
     "check_ramp",
     "check_ramp_gradient",
     "create_table",
     "dataset_spec",
     "derived",
     "edit_pit_ramps",
+    "guide_values",
     "ramp_code",
     "ramp_names",
     "read_ramps",
@@ -90,6 +119,8 @@ CODE_PREFIX = "ramp"
 _IDENTIFIER = "Definiciones de rampa"
 _ZIGZAG = ("turn_radius_m", "min_platform_m")
 """Los dos valores que solo pide el zig-zag."""
+_SPIRAL_AND_ZIGZAG = ("sense", "start", "transition_m")
+"""Los que piden la espiral y el zig-zag y no la rampa por guía (su sentido, su inicio y su transición los da la guía)."""
 _TEXT = (PitRampParam.TYPE, PitRampParam.SENSE, PitRampParam.START, PitRampParam.ROAD_PROFILE)
 
 
@@ -100,18 +131,31 @@ _TEXT = (PitRampParam.TYPE, PitRampParam.SENSE, PitRampParam.START, PitRampParam
 class PitRampDef:
     """Una definición de rampa ya comprobada (RF-018-15): ``code`` inmutable, ``name`` libre y único, ``type``, ``sense``, ``start``,
     ``gradient_pct`` (%), ``road_profile`` (código del perfil de pista), ``transition_m`` (m) y, del zig-zag (``None`` en la
-    espiral si no se dan), ``turn_radius_m`` y ``min_platform_m`` (m)."""
+    espiral si no se dan), ``turn_radius_m`` y ``min_platform_m`` (m). De la rampa por guía (RF-032-01; ``None`` si no los tiene: la
+    espiral y el zig-zag no los piden, y la rampa por guía no tiene ``sense``, ``start`` ni ``transition_m`` si no se dan): ``guide`` y
+    ``levels`` (texto JSON canónico), ``deviation_m``, ``margin_m`` (m), ``mode``, ``landings``, ``turnouts`` y ``switchbacks`` (texto JSON
+    canónico), ``hump_m`` y ``kv_m`` (m); leídos, con :func:`guide_values`."""
 
     code: str
     name: str
     type: str
-    sense: str
-    start: str
+    sense: str | None
+    start: str | None
     gradient_pct: float
     road_profile: str
-    transition_m: float
+    transition_m: float | None
     turn_radius_m: float | None = None
     min_platform_m: float | None = None
+    guide: str | None = None
+    levels: str | None = None
+    deviation_m: float | None = None
+    margin_m: float | None = None
+    mode: str | None = None
+    landings: str | None = None
+    turnouts: str | None = None
+    switchbacks: str | None = None
+    hump_m: float | None = None
+    kv_m: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,7 +164,7 @@ class RampDerived:
     ``transition_m`` (m) y, si se da el perfil de pista, su ``section_m`` (m; si no, ``None``)."""
 
     length_per_bench_m: float
-    transition_m: float
+    transition_m: float | None
     section_m: float | None
 
 
@@ -143,7 +187,12 @@ def check_ramp(name: str, code: str, values: Mapping[str, object], *, max_gradie
     y el valor; ``0 < g ≤ 100``, transición ≥ 0, radio y plataforma > 0, el radio y la plataforma **obligatorios solo en el zig-zag**)
     y después ``g ≤ pd`` (:func:`check_ramp_gradient`, con ``max_gradient_pct`` el *pd* del perfil de pista ``road_profile_name``).
     :class:`ValueError` si ``values`` trae un nombre que no es de una rampa o ``max_gradient_pct`` no vale, :class:`TypeError` si un
-    valor no es del tipo (errores del programa; RF-018-15)."""
+    valor no es del tipo (errores del programa; RF-018-15).
+
+    **La rampa por guía** (``type`` ``guide``; RF-032-01, DIFF-018q) no pide el sentido, el inicio ni la transición, y pide la guía, las
+    cotas, el desvío, el margen, el modo y el caballón (:data:`~design.params.PITRAMP_GUIDE_REQUIRED`); los rellanos, los apartaderos, las
+    revueltas y Kv, si se dan (``des.pit_ramp_value_form`` si no tienen su forma). Después, sus cotas (:func:`check_guide_levels`). La
+    espiral y el zig-zag no piden los de la guía; si se dan, se comprueban igual."""
     unknown = [key for key in values if key not in {param.value for param in PitRampParam}]
     if unknown:
         raise ValueError(f"{', '.join(unknown)} no son valores de una definición de rampa")
@@ -153,12 +202,165 @@ def check_ramp(name: str, code: str, values: Mapping[str, object], *, max_gradie
     for param in PitRampParam:
         if param is PitRampParam.TYPE:
             continue
-        required = param.value not in _ZIGZAG or kind == "zigzag"
-        found[param.value] = check_pitramp_value(name, code, param, values.get(param.value), required=required)
+        found[param.value] = check_pitramp_value(name, code, param, values.get(param.value), required=_required(param, str(kind)))
     _real(max_gradient_pct, "la pendiente máxima de diseño")
     check_ramp_gradient(name, code, found["gradient_pct"], max_gradient_pct, road_profile_name)
-    return PitRampDef(code, name, found["type"], found["sense"], found["start"], found["gradient_pct"], found["road_profile"],
-                      found["transition_m"], found["turn_radius_m"], found["min_platform_m"])
+    check_guide_levels(name, code, found)
+    return PitRampDef(code, name, **{param.value: found[param.value] for param in PitRampParam})
+
+
+def _required(param: PitRampParam, kind: str) -> bool:
+    """Si la rampa de tipo ``kind`` pide ``param`` (RF-018-15, RF-032-01)."""
+    if param in PITRAMP_GUIDE_ONLY:
+        return kind == PIT_RAMP_GUIDE and param in PITRAMP_GUIDE_REQUIRED
+    if param.value in _ZIGZAG:
+        return kind == "zigzag"
+    if param.value in _SPIRAL_AND_ZIGZAG:
+        return kind != PIT_RAMP_GUIDE
+    return True
+
+
+def check_guide_levels(name: str, code: str, values: Mapping[str, object]) -> None:
+    """Las cotas de la rampa por guía ``name`` (de código ``code``) con ``values`` (por último segmento de la clave, **ya comprobados**: los
+    de lista en su texto canónico; los que faltan, ``None`` o ausentes), sin geometría (RF-032-03, RF-032-06, RF-032-14): con una cota de
+    arranque dada (no el fondo), la tope por encima (``des.pit_guide_levels_order`` con las dos); cada rellano intermedio situado por su
+    cota, entre la de arranque y la tope sin llegar a ellas, y cada apartadero, entre las dos (``des.pit_ramp_value_form`` en ``landings`` o
+    ``turnouts``, con las cotas). Sin cotas no hace nada; con el fondo, solo mira la tope (la de abajo la mira T03, con la corta)."""
+    levels = values.get(PitRampParam.LEVELS.value)
+    if not isinstance(levels, str) or not levels:
+        return
+    found: Any = pitramp_structure(PitRampParam.LEVELS, levels)
+    start, top = found["start"], float(found["top"])
+    given = start != PIT_GUIDE_FLOOR
+    if given and top <= float(start):
+        raise DesignError("des.pit_guide_levels_order", obj=f"Rampa «{name}»", field=pitramp_key(code, PitRampParam.LEVELS), value=top,
+                          profile=name, start=float(start))
+    span = f"{float(start):g} y {top:g} m" if given else f"el fondo y {top:g} m"
+
+    def inside(level: float, strict: bool) -> bool:
+        if strict:
+            return level < top and (not given or level > float(start))
+        return level <= top and (not given or level >= float(start))
+
+    for param, what, strict in ((PitRampParam.LANDINGS, "el rellano", True), (PitRampParam.TURNOUTS, "el apartadero", False)):
+        text = values.get(param.value)
+        if not isinstance(text, str) or not text:
+            continue
+        stored: Any = pitramp_structure(param, text)
+        items = stored["intermediate"] if param is PitRampParam.LANDINGS else stored
+        for number, item in enumerate(items, start=1):
+            level = item.get("level")
+            if level is not None and not inside(float(level), strict):
+                raise DesignError("des.pit_ramp_value_form", obj=f"Rampa «{name}»", field=pitramp_key(code, param), value=text,
+                                  profile=name, form=PITRAMP_FORMS[param.value],
+                                  reason=f"{what} {number}, a la cota {float(level):g} m, no queda entre la de arranque y la tope ({span})")
+
+
+# --- Los valores de la rampa por guía, leídos ------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class GuideRef:
+    """La guía de una rampa (RF-032-01, D-9): la capa de líneas del proyecto (``layer``) y su elemento (``feature``: su ``fid`` o su
+    nombre, como en la 017)."""
+
+    layer: str
+    feature: str
+
+
+@dataclass(frozen=True, slots=True)
+class GuideLevels:
+    """La cota de arranque (``start``, m; ``None`` = el fondo de la corta, que resuelve la geometría) y la tope (``top``, m)."""
+
+    start: float | None
+    top: float
+
+    @property
+    def from_floor(self) -> bool:
+        """Si la rampa arranca del fondo."""
+        return self.start is None
+
+
+@dataclass(frozen=True, slots=True)
+class Landing:
+    """Un rellano intermedio (RF-032-06): su longitud de eje (``length_m``) y su lugar, a una cota (``level``, m) **o** a una abscisa del
+    eje (``station``, m)."""
+
+    length_m: float
+    level: float | None = None
+    station: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FinalLanding:
+    """El rellano final, a la cota tope (RF-032-06): su largo y su ancho (m)."""
+
+    length_m: float
+    width_m: float
+
+
+@dataclass(frozen=True, slots=True)
+class Turnout:
+    """Un apartadero (RF-032-14): su largo y su ancho (m) y su lugar, a una cota (``level``) **o** a una abscisa (``station``), m."""
+
+    length_m: float
+    width_m: float
+    level: float | None = None
+    station: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Switchbacks:
+    """Las revueltas en rellano (RF-032-13, D-5, H-5): los ``vertices`` de la guía donde vuelve (numerados desde 1, en orden), el radio
+    interior ``inner_radius_m``, el sobreancho ``widening_m`` (m) y la pendiente en la revuelta ``gradient_pct`` (%; 0 = rellano)."""
+
+    vertices: tuple[int, ...]
+    inner_radius_m: float
+    widening_m: float
+    gradient_pct: float
+
+
+@dataclass(frozen=True, slots=True)
+class GuideRampValues:
+    """Los valores de una rampa por guía, leídos (RF-032-01): la guía, las cotas, el desvío máximo, el margen (m), el modo (``widen`` o
+    ``inside``), la distancia del caballón (m), Kv (m; ``None`` sin acuerdos), los rellanos intermedios, el rellano final (``None`` si no
+    tiene), los apartaderos y las revueltas (``None`` si no tiene)."""
+
+    guide: GuideRef
+    levels: GuideLevels
+    deviation_m: float
+    margin_m: float
+    mode: str
+    hump_m: float
+    kv_m: float | None
+    landings: tuple[Landing, ...]
+    final_landing: FinalLanding | None
+    turnouts: tuple[Turnout, ...]
+    switchbacks: Switchbacks | None
+
+
+def guide_values(ramp: PitRampDef) -> GuideRampValues:
+    """Los valores de la rampa por guía ``ramp`` (ya comprobada con :func:`check_ramp`), leídos de sus textos canónicos.
+    :class:`ValueError` si ``ramp`` no es una rampa por guía (un error del programa)."""
+    if ramp.type != PIT_RAMP_GUIDE or ramp.guide is None or ramp.levels is None:
+        raise ValueError(f"la rampa {ramp.code!r} es de tipo {ramp.type!r}, no una rampa por guía completa")
+    ref: Any = pitramp_structure(PitRampParam.GUIDE, ramp.guide)
+    levels: Any = pitramp_structure(PitRampParam.LEVELS, ramp.levels)
+    landings: Any = ({"intermediate": [], "final": None} if ramp.landings is None
+                     else pitramp_structure(PitRampParam.LANDINGS, ramp.landings))
+    turnouts: Any = [] if ramp.turnouts is None else pitramp_structure(PitRampParam.TURNOUTS, ramp.turnouts)
+    turns: Any = None if ramp.switchbacks is None else pitramp_structure(PitRampParam.SWITCHBACKS, ramp.switchbacks)
+    final = landings["final"]
+    return GuideRampValues(
+        guide=GuideRef(ref["layer"], ref["feature"]),
+        levels=GuideLevels(None if levels["start"] == PIT_GUIDE_FLOOR else float(levels["start"]), float(levels["top"])),
+        deviation_m=float(ramp.deviation_m), margin_m=float(ramp.margin_m), mode=str(ramp.mode),  # type: ignore[arg-type]
+        hump_m=float(ramp.hump_m), kv_m=ramp.kv_m,  # type: ignore[arg-type]
+        landings=tuple(Landing(item["length"], level=item.get("level"), station=item.get("station")) for item in landings["intermediate"]),
+        final_landing=None if final is None else FinalLanding(final["length"], final["width"]),
+        turnouts=tuple(Turnout(item["length"], item["width"], level=item.get("level"), station=item.get("station")) for item in turnouts),
+        switchbacks=None if turns is None else Switchbacks(tuple(turns["vertices"]), turns["inner_radius"], turns["widening"],
+                                                           turns["gradient_pct"]))
 
 
 def _real(value: object, what: str) -> float:
@@ -353,6 +555,7 @@ def _plan(conn: sqlite3.Connection, store: ParameterStore, stored: Sequence[Stor
             if "gradient_pct" in merged and merged.get("road_profile"):  # con los valores efectivos del ámbito (RF-018-15)
                 limit, road_name = _max_gradient(conn, store, name, str(merged["road_profile"]), version)
                 check_ramp_gradient(name, edit.code, float(merged["gradient_pct"]), limit, road_name)
+            check_guide_levels(name, edit.code, merged)  # las cotas de la rampa por guía (RF-032-03, 06 y 14)
             completed.append((edit.code, MappingProxyType(checked)))
     coded_check_names(names.items(), "des.pit_ramp_name_repeated", "definiciones de rampa")
     return _Plan(tuple(created), tuple(renamed), tuple(completed))

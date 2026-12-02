@@ -11873,6 +11873,36 @@ es = "Radio de giro de la rampa en zig-zag"
 ["Minimum length of the return platform"]
 es = "Longitud mínima de la plataforma de retorno"
 
+["Guide of the ramp in plan"]
+es = "Guía en planta de la rampa"
+
+["Start and top levels of the ramp"]
+es = "Cotas de arranque y tope de la rampa"
+
+["Maximum deviation of the axis from the guide"]
+es = "Desvío máximo del eje respecto de la guía"
+
+["Margin of the edge of the ramp towards the rock"]
+es = "Margen del borde de la rampa hacia la roca"
+
+["Mode of the ramp against the pit"]
+es = "Modo de la rampa frente a la corta"
+
+["Landings of the ramp"]
+es = "Rellanos de la rampa"
+
+["Turnouts of the ramp"]
+es = "Apartaderos de la rampa"
+
+["Switchbacks of the ramp"]
+es = "Revueltas de la rampa"
+
+["Distance of the hump that is lowered beside the ramp"]
+es = "Distancia del caballón que se rebaja junto a la rampa"
+
+["Parameter of the vertical curves of the ramp"]
+es = "Parámetro de los acuerdos verticales de la rampa"
+
 ["Expand a bench"]
 es = "Expandir banco"
 
