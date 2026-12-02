@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """El eje de una rampa por guía (spec 032; HU-032-1; plan 032 §5.3.1 y §5.4): por ahora, **el asiento en la cara** (T04; RF-032-04 con la
-DIFF-032a; A2). Las curvas (A3), la rasante con rellanos, revueltas y acuerdos (A4) y la banda (A5) vienen en las T05 a T08.
+DIFF-032a; A2) y **las curvas horizontales** (T05; RF-032-05; A3). La rasante con rellanos, revueltas y acuerdos (A4) y la banda (A5) vienen
+en las T06 a T08.
 
 **El asiento** (:func:`seat`). La cara es la superficie de la corta **sin rampas por guía** (H-1), una función de los puntos en planta
 (:data:`Face`; la de la rejilla del proyecto, :func:`grid_face`, por interpolación bilineal entre centros de celda, la misma regla que la 017).
@@ -28,15 +29,29 @@ distancia de búsqueda): la rampa no tiene un parámetro de lado.
 búsqueda (el desvío máximo más el desplazamiento del eje más :data:`REACH_EXTRA_M`; ``des.pit_guide_no_contour``), el asiento que se aparta de
 la guía más que el desvío máximo (``des.pit_guide_deviation``, con la estación donde más y el desvío que haría falta, CE-032-02) y el que no
 converge (``des.pit_guide_seat_diverges``). Todo en float64, en el **marco local del primer vértice** de la guía (ADR-0005); la guía no se
-modifica. Python puro (nivel 8): numpy y lo de ``design``.
+modifica.
+
+**Las curvas** (:func:`fit_curves`; A3). El eje asentado (la poligonal de sus estaciones) se simplifica a ``margin_m/2`` (Douglas–Peucker
+de la 017: así el eje no se aparta del asentado más de la mitad del margen que el asiento dejó entre el borde de la banda y la curva de
+nivel) y cada vértice se sustituye por un arco con las reglas de la 017, **llamándolas** (``road_axis.axis_of`` con R, Rmín y ``w`` del
+perfil de pista; RF-017-13 y 14): el radio baja al que cabe si las tangentes no caben (aviso ``des.road_radius_reduced``) y, si el que cabe
+es menor que Rmín, rechazo con el mensaje de la 017 (``des.road_radius_below_min``, con la capa de la guía, la rampa, el perfil, el vértice
+del eje asentado —su estación más uno—, los tramos, el radio que cabría y el lugar): **no baja de Rmín**. ``road_axis.plan_of_line`` da, en
+cada estación del eje con curvas, la abscisa del eje asentado que le corresponde y su cota. Un **vértice de revuelta** no se redondea aquí
+(A4, T07): el eje se parte en la estación más cercana al vértice de la guía y cada tramo se forma aparte. **Al cruzar una berma** el eje
+asentado la salta en un tramo de ``w`` m (N-4): la simplificación a ``margin_m/2`` no borra ese salto, y si en él no cabe Rmín, se rechaza
+como cualquier otro vértice.
+
+Python puro (nivel 8): numpy y lo de ``design``.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from types import MappingProxyType
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -44,8 +59,12 @@ from ..gis.grid import Grid
 from .messages import DesignError
 from .params import PIT_GUIDE_MODES, PitRampParam, pitramp_key
 from .pit_guide import Guide
-from .road_axis import stations_for
+from .preview import Notice
+from .road_axis import Axis, LinePlan, RadiusBelowMinimum, axis_of, plan_of_line, stations_for
 from .road_section import sample_terrain
+
+if TYPE_CHECKING:
+    from .road_profiles import RoadProfile
 
 __all__ = [
     "CONVERGED_M",
@@ -53,8 +72,10 @@ __all__ = [
     "MAX_ITERATIONS",
     "REACH_EXTRA_M",
     "SCAN_M",
+    "CurvedAxis",
     "Face",
     "Seat",
+    "fit_curves",
     "grid_face",
     "seat",
 ]
@@ -259,3 +280,101 @@ def seat(guide: Guide, face: Face, *, gradient_pct: float, deviation_m: float, m
 
 def _place(point: np.ndarray) -> dict[str, float]:
     return {"x": round(float(point[0]), 2), "y": round(float(point[1]), 2)}
+
+
+# --- Las curvas horizontales (A3; T05) -----------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class CurvedAxis:
+    """El eje de la rampa con sus curvas horizontales (A3; RF-032-05): un tramo por cada trozo del eje asentado entre dos vértices de
+    revuelta (uno solo sin revueltas), cada uno un eje de la 017 (``runs``, :class:`~design.road_axis.Axis`: rectas y arcos, sus estaciones
+    cada ``w`` m, sus curvas y sus desviaciones) con la línea asentada en sus estaciones (``lines``, :class:`~design.road_axis.LinePlan`: la
+    abscisa del eje asentado que corresponde a cada estación y su cota); ``first``, la estación del asiento donde empieza cada tramo;
+    ``switchbacks``, la estación del asiento de cada vértice de revuelta (sin redondear: el final de un tramo y el comienzo del siguiente);
+    ``simplify_m``, la tolerancia de la simplificación (``margin_m/2``); ``notices``, los avisos de la 017 (``des.road_radius_reduced``) con
+    el vértice del eje asentado."""
+
+    runs: tuple[Axis, ...]
+    lines: tuple[LinePlan, ...]
+    first: tuple[int, ...]
+    switchbacks: tuple[int, ...]
+    simplify_m: float
+    notices: tuple[Notice, ...]
+
+    @property
+    def length_m(self) -> float:
+        """La longitud del eje con curvas (m): la suma de sus tramos."""
+        return math.fsum(run.length_m for run in self.runs)
+
+    @property
+    def starts_m(self) -> tuple[float, ...]:
+        """La abscisa (m) donde empieza cada tramo en el eje entero."""
+        found, at = [], 0.0
+        for run in self.runs:
+            found.append(at)
+            at += run.length_m
+        return tuple(found)
+
+    @property
+    def curve_count(self) -> int:
+        """El número de curvas (sin las revueltas, que son de la T07)."""
+        return sum(run.curve_count for run in self.runs)
+
+    @property
+    def min_radius_m(self) -> float | None:
+        """El radio mínimo real de las curvas (m); ``None`` sin curvas."""
+        return min((run.min_radius_m for run in self.runs if run.min_radius_m is not None), default=None)
+
+    @property
+    def deviation_m(self) -> float:
+        """La desviación máxima (m) del eje con curvas frente al asentado (la de la 017: simplificación más arcos; una cota)."""
+        return max(run.deviation_m for run in self.runs)
+
+
+def _switchback_stations(guide: Guide, seated: Seat, switchbacks: Sequence[int]) -> tuple[int, ...]:
+    """La estación del asiento de cada vértice de revuelta (``switchbacks``, sus números en la capa): la de abscisa de la guía más cercana
+    al vértice. ``ValueError`` (error del programa: la T07 rechaza antes con su campo) si un número no es un vértice interior de la guía o dos
+    caen en la misma estación o en un extremo."""
+    cum = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(np.asarray(guide.points, dtype=np.float64), axis=0).T))])
+    sigma = np.asarray(seated.sigma, dtype=np.float64)
+    found: list[int] = []
+    for number in switchbacks:
+        if number not in guide.numbers[1:-1]:
+            raise ValueError(f"la revuelta en el vértice {number!r} no es un vértice interior de la guía {guide.numbers}")
+        k = int(np.argmin(np.abs(sigma - cum[guide.numbers.index(number)])))
+        if not 0 < k < len(sigma) - 1 or (found and k <= found[-1]):
+            raise ValueError(f"la revuelta en el vértice {number} cae en la estación {k} del asiento: en un extremo o en la de otra revuelta")
+        found.append(k)
+    return tuple(found)
+
+
+def fit_curves(guide: Guide, seated: Seat, profile: RoadProfile, *, margin_m: float, layer: str, switchbacks: Sequence[int] = ()) -> CurvedAxis:
+    """Las curvas horizontales del eje asentado ``seated`` de ``guide`` (A3; RF-032-05; el método, en el módulo) con el radio R, el mínimo
+    Rmín y el paso ``w`` del perfil de pista ``profile``: simplificado a ``margin_m/2`` y con las reglas de la 017 (``road_axis.axis_of``),
+    partido en los vértices de revuelta ``switchbacks`` (sus números en la capa; no se redondean). ``layer``, el nombre de la capa de la guía
+    (para el rechazo). Si en algún vértice solo cabe un radio menor que Rmín, ``DesignError`` ``des.road_radius_below_min`` (el de la 017) con
+    el de menor radio de todo el eje; nada se modifica. ``ValueError`` si un valor está fuera de su dominio (un error del programa)."""
+    tolerance = _positive(margin_m, "el margen", zero=True) / 2.0
+    count = len(seated.sigma)
+    breaks = _switchback_stations(guide, seated, switchbacks)
+    bounds = (0, *breaks, count - 1)
+    axis = np.asarray(seated.axis, dtype=np.float64)
+    levels = np.asarray(seated.z, dtype=np.float64)
+    runs: list[Axis] = []
+    lines: list[LinePlan] = []
+    notices: list[Notice] = []
+    offenders: list = []
+    for a, b in zip(bounds[:-1], bounds[1:]):
+        points = axis[a:b + 1]
+        try:
+            run = axis_of(points, profile.curve_radius_m, profile.min_radius_m, profile.station_step_m, simplify_m=tolerance)
+        except RadiusBelowMinimum as error:
+            offenders.extend(replace(curve, vertex=curve.vertex + a) for curve in error.offenders)
+            continue
+        runs.append(run)
+        lines.append(plan_of_line(run, np.column_stack([points, levels[a:b + 1]])))
+        notices.extend(Notice(item.code, {**item.values, "vertex": int(item.values["vertex"]) + a}) for item in run.notices(guide.ramp))
+    if offenders:
+        raise RadiusBelowMinimum(offenders, profile.min_radius_m).error(layer=layer, entity=guide.ramp, profile=profile) from None
+    return CurvedAxis(tuple(runs), tuple(lines), bounds[:-1], breaks, tolerance, tuple(notices))
