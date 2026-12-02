@@ -3876,6 +3876,79 @@ CATALOG: tuple[Message, ...] = (
         "Rampa «{profile}»: en «{field}» la cota tope {value} m no está por encima de la de arranque {start} m; la rampa sube de la de "
         "arranque a la tope: suba la tope o baje la de arranque; no se calcula nada con esta rampa.",
     ),
+    # La guía de la rampa (spec 032, T03; RF-032-03, §7 y §8; plan 032 A1; UI-09): la capa, la línea, su forma, la corta y las cotas. --------
+    Message(
+        "des.pit_guide_crs",
+        "Ramp «{profile}»: «{field}»: the guide layer «{layer}» is in {value}, not in the project CRS {project}; bring it to the "
+        "project CRS; nothing is calculated with this ramp.",
+        "Rampa «{profile}»: «{field}»: la capa de la guía «{layer}» está en {value}, no en el CRS del proyecto {project}; llévela al "
+        "CRS del proyecto; no se calcula nada con esta rampa.",
+    ),
+    Message(
+        "des.pit_guide_not_lines",
+        "Ramp «{profile}»: «{field}» = «{value}»: the layer «{layer}» is not a layer of lines and the guide is a line in plan; choose "
+        "a layer of lines of the project; nothing is calculated with this ramp.",
+        "Rampa «{profile}»: «{field}» = «{value}»: la capa «{layer}» no es una capa de líneas y la guía es una línea en planta; elija "
+        "una capa de líneas del proyecto; no se calcula nada con esta rampa.",
+    ),
+    Message(
+        "des.pit_guide_feature_unknown",
+        "Ramp «{profile}»: «{field}» = «{value}»: the layer «{layer}» has no line with that name or that fid; choose the name or the "
+        "fid of one of its lines; nothing is calculated with this ramp.",
+        "Rampa «{profile}»: «{field}» = «{value}»: la capa «{layer}» no tiene ninguna línea con ese nombre ni con ese fid; elija el "
+        "nombre o el fid de una de sus líneas; no se calcula nada con esta rampa.",
+    ),
+    Message(
+        "des.pit_guide_feature_ambiguous",
+        "Ramp «{profile}»: «{field}» = «{value}»: the layer «{layer}» has several lines with that name (fid {fids}); choose the one "
+        "you mean by its fid; nothing is calculated with this ramp.",
+        "Rampa «{profile}»: «{field}» = «{value}»: la capa «{layer}» tiene varias líneas con ese nombre (fid {fids}); elija la que "
+        "quiere por su fid; no se calcula nada con esta rampa.",
+    ),
+    Message(
+        "des.pit_guide_multipart",
+        "Ramp «{profile}»: «{field}» = «{value}»: the guide of the layer «{layer}» has {parts} parts from x = {x} m, y = {y} m and a "
+        "ramp follows a single line; split it into one line per ramp; nothing is calculated with this ramp.",
+        "Rampa «{profile}»: «{field}» = «{value}»: la guía de la capa «{layer}» tiene {parts} partes desde x = {x} m, y = {y} m y una "
+        "rampa sigue una sola línea; sepárela en una línea por rampa; no se calcula nada con esta rampa.",
+    ),
+    Message(
+        "des.pit_guide_too_short",
+        "Ramp «{profile}»: «{field}» = «{value}»: the guide of the layer «{layer}» has {vertices} distinct vertices (more than "
+        "{tolerance} m apart) at x = {x} m, y = {y} m and a guide needs at least two; draw it with two or more; nothing is calculated "
+        "with this ramp.",
+        "Rampa «{profile}»: «{field}» = «{value}»: la guía de la capa «{layer}» tiene {vertices} vértices distintos (a más de "
+        "{tolerance} m) en x = {x} m, y = {y} m y una guía necesita al menos dos; dibújela con dos o más; no se calcula nada con esta "
+        "rampa.",
+        count="vertices",
+        one_msgid="Ramp «{profile}»: «{field}» = «{value}»: the guide of the layer «{layer}» has {vertices} distinct vertex (more than "
+                  "{tolerance} m apart) at x = {x} m, y = {y} m and a guide needs at least two; draw it with two or more; nothing is "
+                  "calculated with this ramp.",
+        one_es="Rampa «{profile}»: «{field}» = «{value}»: la guía de la capa «{layer}» tiene {vertices} vértice distinto (a más de "
+               "{tolerance} m) en x = {x} m, y = {y} m y una guía necesita al menos dos; dibújela con dos o más; no se calcula nada con "
+               "esta rampa.",
+    ),
+    Message(
+        "des.pit_guide_self_intersects",
+        "Ramp «{profile}»: «{field}» = «{value}»: the guide of the layer «{layer}» crosses itself at x = {x} m, y = {y} m; draw it "
+        "without crossings; nothing is calculated with this ramp.",
+        "Rampa «{profile}»: «{field}» = «{value}»: la guía de la capa «{layer}» se corta a sí misma en x = {x} m, y = {y} m; dibújela "
+        "sin cruces; no se calcula nada con esta rampa.",
+    ),
+    Message(
+        "des.pit_guide_outside",
+        "Ramp «{profile}»: «{field}» = «{value}»: the guide of the layer «{layer}» leaves the pit at x = {x} m, y = {y} m, between "
+        "its vertices {first} and {second}; draw it inside the pit, over its face; nothing is calculated with this ramp.",
+        "Rampa «{profile}»: «{field}» = «{value}»: la guía de la capa «{layer}» sale de la corta en x = {x} m, y = {y} m, entre sus "
+        "vértices {first} y {second}; dibújela dentro de la corta, sobre su cara; no se calcula nada con esta rampa.",
+    ),
+    Message(
+        "des.pit_guide_top_above_crest",
+        "Ramp «{profile}»: in «{field}» the top level {value} m is above the highest crest of the pit, {crest} m, and the ramp would "
+        "not reach the surface through the pit: lower the top to {crest} m or less; nothing is calculated with this ramp.",
+        "Rampa «{profile}»: en «{field}» la cota tope {value} m está por encima de la cresta más alta de la corta, {crest} m, y la rampa "
+        "no llegaría a la superficie por la corta: baje la tope a {crest} m o menos; no se calcula nada con esta rampa.",
+    ),
     Message(
         "des.pit_rose_gap",
         "Slope rose «{profile}»: there is a gap between {from_deg}° and {to_deg}°; the ranges must cover 0° to 360° without gaps.",
