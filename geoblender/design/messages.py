@@ -4087,6 +4087,16 @@ CATALOG: tuple[Message, ...] = (
         "revuelta; no se calcula nada con esta rampa.",
     ),
     Message(
+        "des.pit_guide_turnout_place",
+        "Ramp «{profile}»: in «{field}» the turnout {turnout} would go from {station} m to {end} m of the axis ({length} m long; "
+        "x = {x} m, y = {y} m), and there a turnout only fits from {low} m to {high} m (the stretch of the axis between its ends and the "
+        "switchbacks: a turnout does not go in a switchback); move it, shorten it or change its level; nothing is calculated with this "
+        "ramp.",
+        "Rampa «{profile}»: en «{field}» el apartadero {turnout} iría de {station} m a {end} m del eje ({length} m de largo; x = {x} m, "
+        "y = {y} m), y allí un apartadero solo cabe de {low} m a {high} m (el tramo del eje entre sus extremos y las revueltas: un "
+        "apartadero no va en una revuelta); muévalo, acórtelo o cambie su cota; no se calcula nada con esta rampa.",
+    ),
+    Message(
         "des.pit_rose_gap",
         "Slope rose «{profile}»: there is a gap between {from_deg}° and {to_deg}°; the ranges must cover 0° to 360° without gaps.",
         "Roseta de taludes «{profile}»: hay un hueco entre {from_deg}° y {to_deg}°; los rangos deben cubrir de 0° a 360° sin huecos.",

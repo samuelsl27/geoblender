@@ -12,7 +12,7 @@ estas cifras (si su tarea no completa el CE, lo pasa a la pieza que aún falte; 
 | CE-032-01, el eje | ``design.pit_guide_axis.seat`` | T04 (hecha: compara) |
 | CE-032-01, entronques y caras | ``design.pit_guide_insert.insert_steps`` | T09 |
 | CE-032-02 | ``design.pit_guide_axis.seat`` | T04 (hecha: compara) |
-| CE-032-03, revuelta, rellano y apartadero | ``design.pit_guide_axis.band_of`` | T08 (con la T07) |
+| CE-032-03, revuelta, rellano y apartadero | ``design.pit_guide_axis.band_of`` | T08 (hecha: compara) |
 | CE-032-03, desmonte del apartadero | ``design.pit_guide_report.figures`` | T13 |
 | CE-032-04 | ``design.pit_guide_report.check`` | T12 |
 | CE-032-05 | ``design.pit_guide_report.figures`` | T13 (la T10 lo prueba antes en su unitaria) |
@@ -57,6 +57,65 @@ def engine_seat(guide: object = hand.CE01_GUIDE, face: object = None, *, deviati
     found = pit_guide.Guide("CE-032-01", 1, points, tuple(range(1, len(points) + 1)), hand.FLOOR_Z_M, hand.CE01_TOP_Z_M, "ce_032_01")
     return axis.seat(found, hand.ce01_pit().surface if face is None else face, gradient_pct=float(hand.GRADIENT) * 100.0,
                      deviation_m=deviation_m, margin_m=hand.MARGIN_M, half_width_m=hand.WIDTH_M / 2, mode="widen", station_m=hand.STATION_M)
+
+
+def engine_profile() -> object:
+    """El perfil de pista de prueba de CE-032-03: pd 12 %, pm 10 %, w = 5 m, R = 30 m y Rmín = 15 m."""
+    road_profiles = import_geoblender("design.road_profiles")
+    return road_profiles.RoadProfile("pista_rampa", "PISTA_RAMPA", 4.5, 3.0, 1.25, 2.5, 12.0, hand.STATION_M, 10.0, 30.0, hand.CE01_RMIN_M,
+                                     53.0, 31.0, 48.0, "Pista de transporte")
+
+
+def engine_guide(points: object, start: float, top: float) -> object:
+    pit_guide = import_geoblender("design.pit_guide")
+    found = np.array(points, dtype=np.float64)
+    found.flags.writeable = False
+    return pit_guide.Guide("CE-032-03", 1, found, tuple(range(1, len(found) + 1)), float(start), float(top), "ce_032_03")
+
+
+def engine_switchback_axis(gradient_pct: float) -> object:
+    """El eje del motor con la revuelta de CE-032-03 (giro de 150° a la izquierda en ``(100, 12)``, tramos de 100 m, Ri = 10 m, Δ = 2 m,
+    W = 8 m) con la pendiente ``gradient_pct`` en ella: la rasante al 10 % entra en la revuelta a 410 m. El asiento es la guía misma (sin
+    cara: la revuelta no depende de él)."""
+    axis = import_geoblender("design.pit_guide_axis")
+    road_axis = import_geoblender("design.road_axis")
+    pit_ramp_def = import_geoblender("design.pit_ramp_def")
+    sb = hand.ce03_switchback()
+    points = np.array([hand.CE03_BEFORE, hand.CE03_VERTEX, hand.CE03_AFTER])
+    guide = engine_guide(points, hand.CE03_SWITCHBACK_Z_M - float(hand.GRADIENT) * (100.0 - sb.tangent_m), 414.0)
+    cum = np.array([0.0, 100.0, 200.0])
+    sigma = np.union1d(np.asarray(road_axis.stations_for(200.0, hand.STATION_M)), [100.0])
+    leg = np.clip(np.searchsorted(cum, sigma, side="right") - 1, 0, 1)
+    line = points[leg] + ((sigma - cum[leg]) / 100.0)[:, None] * (points[leg + 1] - points[leg])
+    line[-1] = points[-1]
+    seat = axis.Seat(sigma, line, np.zeros_like(line), line, line, line, np.zeros(len(sigma)), sigma.copy(), np.full(len(sigma), 410.0), 1,
+                     "right", "widen", ("right", "left"))
+    profile = engine_profile()
+    curved = axis.fit_curves(guide, seat, profile, margin_m=hand.MARGIN_M, layer="ce_032_03", switchbacks=(2,))
+    turns = axis.switchback_turns(guide, curved, profile, pit_ramp_def.Switchbacks((2,), hand.CE03_INNER_M, hand.CE03_WIDENING_M,
+                                                                                   gradient_pct), half_width_m=hand.WIDTH_M / 2)
+    return axis.guide_axis(guide, curved, profile, gradient_pct=float(hand.GRADIENT) * 100.0, turns=turns)
+
+
+def engine_landing_axis() -> tuple[object, tuple[str, ...]]:
+    """El eje del motor del rellano de CE-032-03 y sus lados de la roca: en la pared de un banco (roca al norte), una guía recta hacia el
+    este a 7 m del pie, de 400 a 409 m al 10 % con un rellano de 20 m a 405 m, «ampliar» con margen 0,5 m."""
+    axis = import_geoblender("design.pit_guide_axis")
+    pit_ramp_def = import_geoblender("design.pit_ramp_def")
+    guide = engine_guide(((0.0, 7.0), (130.0, 7.0)), hand.FLOOR_Z_M, 409.0)
+    landings = (pit_ramp_def.Landing(20.0, level=405.0),)
+    provisional = axis.level_line(hand.FLOOR_Z_M, 409.0, 10.0, landings=landings, ramp="CE-032-03", code="ce_032_03",
+                                  place=lambda s: (0.0, 0.0))
+    seat = axis.seat(guide, hand.CE03_BENCH_WALL.surface, gradient_pct=10.0, deviation_m=3.0, margin_m=hand.MARGIN_M,
+                     half_width_m=hand.WIDTH_M / 2, mode="widen", station_m=hand.STATION_M, levels=provisional.at)
+    profile = engine_profile()
+    curved = axis.fit_curves(guide, seat, profile, margin_m=hand.MARGIN_M, layer="ce_032_03")
+    return axis.guide_axis(guide, curved, profile, gradient_pct=10.0, landings=landings), seat.rocks
+
+
+def engine_band_of(found: object, rocks: tuple[str, ...], **kwargs: object) -> object:
+    axis = import_geoblender("design.pit_guide_axis")
+    return axis.band_of(found, half_width_m=hand.WIDTH_M / 2, rocks=rocks, **kwargs)
 
 
 def largest(a: np.ndarray, b: np.ndarray) -> float:
@@ -255,9 +314,39 @@ class SwitchbackLandingTurnoutTest(unittest.TestCase):
         self.assertGreater(fine, hand.CE03_TURNOUT_WIDTH_M * 5.0 * hand.CE03_TURNOUT_LENGTH_M)
 
     def test_engine_band(self) -> None:
-        """RF-032-13, RF-032-14, CE-032-03: el motor da Re, la longitud y las cotas de la revuelta a ≤ 1 mm, y las longitudes del rellano y del
-        apartadero. Rojo hasta la T08 (con la revuelta de la T07)."""
-        assert_engine_missing(self, "design.pit_guide_axis", "band_of", "T08")
+        """RF-032-13, RF-032-14, CE-032-03: el motor da Re, la tangente, la longitud y las cotas de la revuelta (en rellano y al 5 %) a ≤ 1 mm
+        de las de a mano, y su banda (``W·2·(100 − T)`` más los ``125π`` m² de la revuelta) a ≤ 0,1 %; y, en la pared de un banco, el rellano
+        de 20 m a 405 m y el apartadero de 15 × 4 m (60 m², del lado de la roca, 2,5 m después del comienzo del rellano): sus longitudes, su
+        área a ≤ 0,1 % y sus vértices a ≤ 1 cm de los del rectángulo de a mano."""
+        sb = hand.ce03_switchback()
+        for gradient, level_out in ((0.0, 410.0), (5.0, 410.0 + 0.05 * sb.arc_m)):
+            with self.subTest(pendiente=gradient):
+                axis = engine_switchback_axis(gradient)
+                (turn,) = axis.turns
+                for name in ("radius_m", "tangent_m", "arc_m"):
+                    self.assertAlmostEqual(getattr(turn, name), getattr(sb, name), delta=MM)
+                self.assertLess(largest(np.array([turn.center]), np.array([sb.center])), MM)
+                self.assertAlmostEqual(turn.level_in_m, hand.CE03_SWITCHBACK_Z_M, delta=MM)
+                self.assertAlmostEqual(turn.level_out_m, level_out, delta=MM)
+                self.assertAlmostEqual(axis.length_m, 2 * (100.0 - sb.tangent_m) + sb.arc_m, delta=MM)
+                band = engine_band_of(axis, ("right", "left"))
+                expected = hand.WIDTH_M * 2 * (100.0 - sb.tangent_m) + hand.switchback_band_area(sb)
+                self.assertLess(abs(band.area_m2 / expected - 1.0), 1e-3)
+        pit_ramp_def = import_geoblender("design.pit_ramp_def")
+        axis, rocks = engine_landing_axis()
+        (landing,) = axis.levels.landings
+        grade = hand.CE03_GRADE
+        start = float(grade.crossings([Fraction(405)])[0])
+        self.assertAlmostEqual(landing.start_m, start, delta=MM)
+        self.assertAlmostEqual(landing.length_m, float(grade.landings_m), delta=MM)
+        turnout_m = (hand.CE03_TURNOUT_LENGTH_M, hand.CE03_TURNOUT_WIDTH_M)
+        band = engine_band_of(axis, rocks, turnouts=(pit_ramp_def.Turnout(*turnout_m, station=start + hand.CE03_TURNOUT_FROM_M),))
+        (turnout,) = band.turnouts
+        self.assertEqual((turnout.side, turnout.level_m), ("left", 405.0))
+        self.assertAlmostEqual(turnout.length_m, hand.CE03_TURNOUT_LENGTH_M, delta=MM)
+        self.assertLess(abs(turnout.area_m2 / hand.rectangle_area(*turnout_m) - 1.0), 1e-3)
+        for corner in hand.ce03_turnout().turnout.ring:
+            self.assertLess(float(np.min(np.hypot(*(np.asarray(turnout.ring) - corner).T))), 0.01)
 
     def test_engine_turnout_cut(self) -> None:
         """RF-032-14, CE-032-03: el desmonte del apartadero del motor a ≤ 0,1 % del de a mano. Rojo hasta la T13."""

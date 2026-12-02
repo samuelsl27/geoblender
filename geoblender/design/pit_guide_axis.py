@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """El eje de una rampa por guía (spec 032; HU-032-1; plan 032 §5.3.1 y §5.4): por ahora, **el asiento en la cara** (T04; RF-032-04 con la
 DIFF-032a; A2), **las curvas horizontales** (T05; RF-032-05; A3), **la rasante** con sus rellanos y acuerdos y la comprobación del eje 3D
-de la 017 (T06; RF-032-06 a 08; A4) y **la revuelta en rellano** (T07; RF-032-13 y 15; A4). La banda (A5) viene en la T08.
+de la 017 (T06; RF-032-06 a 08; A4), **la revuelta en rellano** (T07; RF-032-13 y 15; A4) y **la banda** (T08; RF-032-14; A5).
 
 **El asiento** (:func:`seat`). La cara es la superficie de la corta **sin rampas por guía** (H-1), una función de los puntos en planta
 (:data:`Face`; la de la rejilla del proyecto, :func:`grid_face`, por interpolación bilineal entre centros de celda, la misma regla que la 017).
@@ -65,6 +65,16 @@ con la tolerancia que se dé (media celda en la rejilla). Rechazos, con cuál, p
 cabe en el tramo recto), ``_island``, ``_outside`` (la banda de la revuelta, de ``Ri`` a ``Re + W/2``, fuera del límite) y ``_place`` (la
 revuelta empieza dentro del rellano anterior o pasaría de la tope).
 
+**La banda** (:func:`band_of`, :func:`band_cells`; A5, RF-032-14). Semiancho ``W/2`` a cada lado del eje; en una revuelta, ``W/2 + Δ`` por
+dentro (del lado del giro: de ``Ri`` a ``Re + W/2``); en un **apartadero**, su ancho más del lado de la roca de su tramo (``Seat.rocks``), a lo
+largo de su longitud y horizontal a su cota (la dada, desde donde la rasante la alcanza por primera vez, o la de la rasante en su abscisa); en
+el **rellano final**, el ancho pedido (lo que pasa de ``W``, del lado de la roca). Las estaciones de la banda son las del eje más los extremos
+de esos tramos y las intercaladas en los arcos (:data:`ARC_STEP_DEG`), con una estación **repetida** donde el ancho cambia de golpe (el de
+antes y el de después). Los bordes, con ``pit_ramp.Band`` (horizontales en su anchura, a la cota de la rasante); el polígono, con
+``pit_band.band_polygon`` sin margen; las celdas, las de **centro dentro** (D-16 de la 013) con la cota de la rasante en la abscisa de su punto
+más próximo del eje (``quarry.axis_abscissa``, la regla de los corredores de la 014) y, en un apartadero, la suya. Rechazo:
+``des.pit_guide_turnout_place`` (el apartadero que no cabe entero en un tramo del eje entre sus extremos y las revueltas).
+
 Python puro (nivel 8): numpy y lo de ``design``.
 """
 
@@ -81,30 +91,41 @@ import numpy as np
 from ..gis.grid import Grid
 from .messages import DesignError
 from .params import PIT_GUIDE_MODES, PitRampParam, pitramp_key
+from .pit_band import band_polygon
 from .pit_guide import Guide
+from .pit_ramp import Band
 from .preview import Notice
+from .quarry import axis_abscissa
 from .road_axis import Axis, LinePlan, RadiusBelowMinimum, axis_of, plan_of_line, stations_for
 from .road_gradient import check_axis_3d, mean_gradient
 from .road_section import sample_terrain
+from .zones import cells_inside, to_cell_units
 
 if TYPE_CHECKING:
     from .road_profiles import RoadProfile
 
 __all__ = [
+    "ARC_STEP_DEG",
+    "BAND_SIDES",
     "CONVERGED_M",
     "ISLAND_RAYS",
     "MARGIN_TOWARD_ROCK",
     "MAX_ITERATIONS",
     "REACH_EXTRA_M",
     "SCAN_M",
+    "BandCells",
     "CurvedAxis",
     "Face",
     "GuideAxis",
+    "GuideBand",
     "LevelLine",
     "PlacedLanding",
+    "PlacedTurnout",
     "Seat",
     "SwitchbackTurn",
     "VerticalCurve",
+    "band_cells",
+    "band_of",
     "check_switchback_vertices",
     "check_switchbacks",
     "fit_curves",
@@ -868,8 +889,8 @@ class GuideAxis:
 
 
 def _whole(curved: CurvedAxis, turns: Sequence[SwitchbackTurn]
-           ) -> tuple[Axis, np.ndarray, np.ndarray, Callable[[np.ndarray], np.ndarray]]:
-    """El eje entero por estaciones: ``(eje, estaciones, puntos, puntos en otras abscisas)``. Con un tramo, el suyo; con revueltas, cada tramo sin las tangentes de sus
+           ) -> tuple[Axis, np.ndarray, np.ndarray, Callable[[np.ndarray], tuple[np.ndarray, np.ndarray]]]:
+    """El eje entero por estaciones: ``(eje, estaciones, puntos, punto y azimut en otras abscisas)``. Con un tramo, el suyo; con revueltas, cada tramo sin las tangentes de sus
     revueltas y el arco de cada una entre ellos, con estaciones cada ``w`` m del eje entero y la última en su extremo (las de la 017), en una
     vista del primer tramo con las estaciones, los puntos y el azimut de todo y sin curvas: la que leen las comprobaciones de la 017 (solo
     estaciones y puntos; las curvas ya cumplen Rmín, A3, y las revueltas, A4). ``ValueError`` si las revueltas no son los cortes del eje."""
@@ -879,7 +900,7 @@ def _whole(curved: CurvedAxis, turns: Sequence[SwitchbackTurn]
     if len(runs) == 1:
         run = runs[0]
         return (run, np.asarray(run.stations, dtype=np.float64), np.asarray(run.points, dtype=np.float64),
-                lambda s: run.sample(np.asarray(s, dtype=np.float64))[0])
+                lambda s: run.sample(np.asarray(s, dtype=np.float64).reshape(-1)))
     head = [0.0] + [turn.tangent_m for turn in turns]
     tail = [turn.tangent_m for turn in turns] + [0.0]
     pieces: list[tuple[float, float, object, float]] = []  # (comienzo en el eje entero, largo, tramo o revuelta, desfase en el tramo)
@@ -909,7 +930,7 @@ def _whole(curved: CurvedAxis, turns: Sequence[SwitchbackTurn]
     points, azimuth = sample(stations)
     s, p = _frozen(stations), _frozen(points)
     whole = replace(runs[0], curves=(), length_m=float(s[-1]), stations=s, points=p, azimuth=_frozen(azimuth))
-    return whole, s, p, lambda x: sample(x)[0]
+    return whole, s, p, sample
 
 
 def guide_axis(guide: Guide, curved: CurvedAxis, profile: RoadProfile, *, gradient_pct: float, landings: Sequence[object] = (),
@@ -926,7 +947,7 @@ def guide_axis(guide: Guide, curved: CurvedAxis, profile: RoadProfile, *, gradie
     whole, stations, points, sample = _whole(curved, turns)
 
     def place(s: float) -> tuple[float, float]:
-        x, y = sample(np.array([s]))[0]
+        x, y = sample(np.array([s]))[0][0]
         return float(x), float(y)
 
     levels = level_line(guide.start_m, guide.top_m, gradient_pct, landings=landings, final_landing=final_landing, kv_m=kv_m,
@@ -1021,3 +1042,260 @@ def check_switchbacks(axis: GuideAxis, face: Face, *, berm_levels_m: Sequence[fl
         if reach + tolerance < turn.outer_m - _FIT_TOL_M:
             raise DesignError("des.pit_guide_switchback_outside", value=turn.vertex, vertex=turn.vertex, needed=round(turn.outer_m, 3),
                               available=round(reach, 3), **_place(point + origin), **common)
+
+
+# --- La banda (A5; T08) ------------------------------------------------------------------------------------------------------
+
+
+ARC_STEP_DEG = 1.0
+"""El giro máximo (°) del eje entre dos estaciones seguidas de la banda: en las curvas de la 017 y en las revueltas se intercalan estaciones
+para que los bordes y el polígono no recorten los arcos (una cuerda de 1° deja fuera menos de 10⁻⁴ del área de su sector)."""
+BAND_SIDES = ("left", "right")
+"""Los lados de la banda, a la izquierda y a la derecha del sentido de la guía (el lado de la roca de cada tramo, ``Seat.rocks``)."""
+_BAND_TOL_M = 1e-9
+"""La tolerancia (m) de las abscisas de la banda: un cambio de ancho a menos de esto de una estación cae en ella."""
+
+
+def _ring_area(ring: np.ndarray) -> float:
+    """El área (m²) de un anillo abierto ``(k, 2)`` (fórmula del área de Gauss, desde su primer vértice: sin perder precisión a 4,4 Mm)."""
+    rel = np.asarray(ring, dtype=np.float64) - np.asarray(ring, dtype=np.float64)[0]
+    x, y = rel[:, 0], rel[:, 1]
+    return abs(float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))) / 2.0
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class PlacedTurnout:
+    """Un apartadero situado (A5; RF-032-14): su número (el orden en que se dio, desde 1), la abscisa del eje donde empieza (``start_m``),
+    su largo y su ancho (m), su cota (``level_m``: la dada o la de la rasante en su comienzo; horizontal), su lado (``side``, el de la roca
+    del tramo: ``"left"`` o ``"right"`` del sentido de la guía) y su anillo (``ring``, ``(k, 2)`` absoluto y abierto, de solo lectura): la
+    franja entre el borde de la banda (``W/2``) y ``W/2`` más su ancho, a lo largo de su longitud."""
+
+    number: int
+    start_m: float
+    length_m: float
+    width_m: float
+    level_m: float
+    side: str
+    ring: np.ndarray
+
+    @property
+    def end_m(self) -> float:
+        """La abscisa donde acaba (m)."""
+        return self.start_m + self.length_m
+
+    @property
+    def area_m2(self) -> float:
+        """El área de su anillo (m²)."""
+        return _ring_area(self.ring)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class GuideBand:
+    """La banda de una rampa por guía (A5; RF-032-13, 14 y 06): ``code`` y ``name`` de la rampa, el semiancho ``W/2`` (``half_width_m``), su
+    rasante (``levels``, :class:`LevelLine`); por estación (las del eje, más los comienzos y finales de las revueltas, los apartaderos y el
+    rellano final, y las intercaladas en los arcos, :data:`ARC_STEP_DEG`; **repetida** donde el ancho cambia de golpe: con el de antes y el de
+    después), la abscisa (``stations``, m), el punto del eje (``points``, ``(n, 2)`` absolutos), la cota de la rasante (``z``) y el semiancho a
+    la izquierda y a la derecha (``left_m`` y ``right_m``, m: ``W/2``, más el sobreancho ``Δ`` por dentro de una revuelta, el ancho de un
+    apartadero o lo que el rellano final pasa de ``W``, del lado de la roca), de solo lectura; los bordes (``band``, ``pit_ramp.Band``: el
+    eje y los bordes izquierdo y derecho con la cota de la rasante, horizontal en su anchura), el polígono (``polygon``, ``(m, 2)`` absoluto y
+    abierto: ``pit_band.band_polygon`` sin margen, el borde izquierdo de ida y el derecho de vuelta), los apartaderos (``turnouts``,
+    :class:`PlacedTurnout`) y el rellano final (``final``, el :class:`PlacedLanding` de la rasante, con su ancho ``final_width_m``; ``None``
+    sin él)."""
+
+    code: str
+    name: str
+    half_width_m: float
+    levels: LevelLine
+    stations: np.ndarray
+    points: np.ndarray
+    z: np.ndarray
+    left_m: np.ndarray
+    right_m: np.ndarray
+    band: Band
+    polygon: np.ndarray
+    turnouts: tuple[PlacedTurnout, ...]
+    final: PlacedLanding | None
+    final_width_m: float | None
+
+    @property
+    def length_m(self) -> float:
+        """La longitud del eje (m)."""
+        return float(self.stations[-1])
+
+    @property
+    def area_m2(self) -> float:
+        """El área del polígono de la banda (m²): la calzada, el sobreancho de las revueltas, los apartaderos y el rellano final."""
+        return _ring_area(self.polygon)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class BandCells:
+    """Las celdas de la banda en una rejilla (A5): la ventana de la rejilla que la contiene (``rows`` y ``cols``) y, en ella, las celdas con
+    el centro dentro del polígono de la banda (``inside``, D-16 de la 013), la abscisa del eje de su punto más próximo (``abscissa``, m), su
+    cota (``level``, m: la de la rasante en esa abscisa o, en un apartadero, la suya) y el número del apartadero (``turnout``; 0 fuera de
+    ellos); ``NaN`` (y 0) fuera de la banda. Arrays nuevos."""
+
+    rows: slice
+    cols: slice
+    inside: np.ndarray
+    abscissa: np.ndarray
+    level: np.ndarray
+    turnout: np.ndarray
+
+    @property
+    def count(self) -> int:
+        """El número de celdas de la banda."""
+        return int(np.count_nonzero(self.inside))
+
+
+def _turnout_start(turnout: object, levels: LevelLine) -> tuple[float, float]:
+    """``(abscisa, cota)`` del comienzo de ``turnout``: la suya y la de la rasante allí (sin acuerdos), o donde la rasante (la poligonal)
+    alcanza su cota por primera vez y esa cota."""
+    station = getattr(turnout, "station", None)
+    if station is not None:
+        s = float(station)
+        return s, float(levels.at(np.array([s]), curves=False)[0])
+    level = float(getattr(turnout, "level"))
+    bs, bz = np.asarray(levels.breaks_s), np.asarray(levels.breaks_z)
+    if level <= bz[0] + _BAND_TOL_M:
+        return float(bs[0]), level
+    for s_lo, s_hi, z_lo, z_hi in zip(bs[:-1], bs[1:], bz[:-1], bz[1:]):
+        if z_lo < level <= z_hi + _BAND_TOL_M:
+            return float(s_lo + (min(level, z_hi) - z_lo) * (s_hi - s_lo) / (z_hi - z_lo)), level
+    raise ValueError(f"la rasante no alcanza la cota {level} del apartadero (entre {bz[0]} y {bz[-1]} m)")
+
+
+def _band_stations(abscissae: np.ndarray, azimuth: np.ndarray, length: float) -> np.ndarray:
+    """Las abscisas ``abscissae`` (crecientes) con estaciones intercaladas donde el eje gira más de :data:`ARC_STEP_DEG` entre dos."""
+    turning = np.degrees(np.abs(np.angle(np.exp(1j * np.diff(azimuth)))))
+    steps = np.maximum(1, np.ceil(turning / ARC_STEP_DEG - 1e-9)).astype(int)
+    pieces = [abscissae[:1]]
+    for k, count in enumerate(steps):
+        pieces.append(np.linspace(abscissae[k], abscissae[k + 1], count + 1)[1:])
+    found = np.concatenate(pieces)
+    found[-1] = length
+    return found
+
+
+def band_of(axis: GuideAxis, *, half_width_m: float, rocks: Sequence[str], turnouts: Sequence[object] = (),
+            final_landing: object = None) -> GuideBand:
+    """La banda del eje ``axis`` (A5; RF-032-13, 14 y 06; el método, en el módulo) con el semiancho ``half_width_m`` (``W/2``, m), el lado
+    de la roca de cada tramo entre revueltas (``rocks``, ``Seat.rocks``), los apartaderos ``turnouts`` (``pit_ramp_def.Turnout``: largo, ancho
+    y cota **o** abscisa) y el rellano final ``final_landing`` (``pit_ramp_def.FinalLanding``: largo y ancho; el de la rasante del eje).
+    Semiancho ``W/2`` a cada lado; en cada revuelta, ``W/2 + Δ`` por dentro (del lado del giro: la banda va de ``Ri`` a ``Re + W/2``); en un
+    apartadero, su ancho más del lado de la roca a lo largo de su longitud, horizontal a su cota (la dada, desde donde la rasante la alcanza,
+    o la de la rasante en su abscisa); en el rellano final, el ancho pedido (lo que pasa de ``W``, del lado de la roca; si no pasa, ``W``).
+    Rechazo (RF-032-15; UI-09; nada se registra): ``des.pit_guide_turnout_place`` si un apartadero no cabe entero en un tramo del eje entre
+    sus extremos y las revueltas (con el apartadero, de dónde a dónde iría, el tramo donde cabría y el lugar). ``ValueError`` si los lados de
+    la roca no son uno por tramo, el semiancho no es el de las revueltas o el rellano final no es el de la rasante (errores del programa)."""
+    half = _positive(half_width_m, "el semiancho de la banda")
+    turns = axis.turns
+    if len(rocks) != len(turns) + 1 or any(side not in BAND_SIDES for side in rocks):
+        raise ValueError(f"los lados de la roca son uno por tramo entre revueltas ({len(turns) + 1}) y {' o '.join(BAND_SIDES)}, no {rocks!r}")
+    for turn in turns:
+        if abs(turn.half_width_m - half) > _BAND_TOL_M:
+            raise ValueError(f"el semiancho de la banda ({half} m) no es el de la revuelta del vértice {turn.vertex} ({turn.half_width_m} m)")
+    levels = axis.levels
+    final = next((item for item in levels.landings if item.final), None)
+    if (final is None) != (final_landing is None):
+        raise ValueError("el rellano final de la banda es el de la rasante del eje: los dos o ninguno")
+    if final is not None and abs(float(getattr(final_landing, "length_m")) - final.length_m) > _BAND_TOL_M:
+        raise ValueError(f"el rellano final de la banda ({getattr(final_landing, 'length_m')} m) no es el de la rasante ({final.length_m} m)")
+    sample = _whole(axis.curved, turns)[3]
+    length = axis.length_m
+    bounds = [0.0, *(item for turn in turns for item in (turn.start_m, turn.end_m)), length]
+    runs = [(bounds[2 * k], bounds[2 * k + 1]) for k in range(len(turns) + 1)]
+    side_of = {side: k for k, side in enumerate(BAND_SIDES)}
+    features = [(turn.start_m, turn.end_m, 0 if turn.deflection_rad > 0.0 else 1, turn.widening_m) for turn in turns]
+    placed: list[tuple[int, float, float, float, float, int]] = []
+    for number, turnout in enumerate(turnouts, start=1):
+        start, level = _turnout_start(turnout, levels)
+        size = _positive(getattr(turnout, "length_m"), "el largo del apartadero")
+        width = _positive(getattr(turnout, "width_m"), "el ancho del apartadero")
+        home = [k for k, (lo, hi) in enumerate(runs) if lo - _BAND_TOL_M <= start and start + size <= hi + _BAND_TOL_M]
+        if not home:
+            at = min(max(start, 0.0), length)
+            low, high = next(((lo, hi) for lo, hi in runs if at <= hi + _BAND_TOL_M), runs[-1])
+            raise DesignError("des.pit_guide_turnout_place", obj=f"Rampa «{axis.name}»", field=pitramp_key(axis.code, PitRampParam.TURNOUTS),
+                              value=number, profile=axis.name, turnout=number, station=round(start, 3), end=round(start + size, 3),
+                              length=round(size, 3), low=round(low, 3), high=round(high, 3), **_place(sample(np.array([at]))[0][0]))
+        side = side_of[rocks[home[0]]]
+        placed.append((number, start, size, width, level, side))
+        features.append((start, start + size, side, width))
+    final_width: float | None = None
+    if final is not None:
+        final_width = _positive(getattr(final_landing, "width_m"), "el ancho del rellano final")
+        features.append((final.start_m, final.end_m, side_of[rocks[-1]], max(final_width - 2.0 * half, 0.0)))
+    marks = np.array([b for lo, hi, _side, _extra in features for b in (lo, hi) if 0.0 < b < length])
+    abscissae = np.unique(np.clip(np.concatenate([np.asarray(axis.stations, dtype=np.float64), marks]), 0.0, length))
+    abscissae = abscissae[np.concatenate([[True], np.diff(abscissae) > _BAND_TOL_M])]
+    abscissae[-1] = length
+    s_all = _band_stations(abscissae, sample(abscissae)[1], length)
+
+    def widths(s: np.ndarray, before: bool) -> np.ndarray:
+        found = np.full((len(s), 2), half)
+        for lo, hi, side, extra in features:
+            on = (s > lo + _BAND_TOL_M) & (s <= hi + _BAND_TOL_M) if before else (s >= lo - _BAND_TOL_M) & (s < hi - _BAND_TOL_M)
+            found[on, side] = np.maximum(found[on, side], half + extra)
+        return found
+
+    before, after = widths(s_all, True), widths(s_all, False)
+    before[0], after[-1] = after[0], before[-1]
+    count = np.where(np.any(before != after, axis=1), 2, 1)
+    stations = np.repeat(s_all, count)
+    first = np.cumsum(count) - count
+    sides = np.empty((len(stations), 2))
+    sides[first] = before
+    sides[first + count - 1] = after
+    points, azimuth = sample(stations)
+    z = levels.at(stations)
+    normal = np.column_stack([-np.cos(azimuth), np.sin(azimuth)])
+    left, right = points + sides[:, :1] * normal, points - sides[:, 1:] * normal
+    band = Band(half, _frozen(np.column_stack([points, z])), _frozen(np.column_stack([left, z])), _frozen(np.column_stack([right, z])))
+    with np.errstate(invalid="ignore", divide="ignore"):  # las estaciones repetidas: band_polygon solo usa la dirección de los extremos
+        outline = band_polygon(band, 0.0)
+    outline = outline[np.hypot(*(outline - np.roll(outline, 1, axis=0)).T) > _BAND_TOL_M]
+    found_turnouts = []
+    for number, start, size, width, level, side in placed:
+        at, heading = sample(s_all[(s_all >= start - _BAND_TOL_M) & (s_all <= start + size + _BAND_TOL_M)])
+        across = (1.0 if side == 0 else -1.0) * np.column_stack([-np.cos(heading), np.sin(heading)])
+        ring = np.vstack([at + half * across, (at + (half + width) * across)[::-1]])
+        found_turnouts.append(PlacedTurnout(number, start, size, width, level, BAND_SIDES[side], _frozen(ring)))
+    return GuideBand(axis.code, axis.name, half, levels, _frozen(stations), _frozen(points), _frozen(z), _frozen(sides[:, 0]),
+                     _frozen(sides[:, 1]), band, _frozen(outline), tuple(found_turnouts), final, final_width)
+
+
+def band_cells(band: GuideBand, grid: Grid) -> BandCells:
+    """Las celdas de ``band`` en la rejilla ``grid`` (A5): las de centro dentro de su polígono (D-16 de la 013) en la ventana de la rejilla
+    que lo contiene, con la abscisa de su punto más próximo del eje (``quarry.axis_abscissa``, la regla de los corredores de la 014, sobre
+    el eje por las estaciones de la banda y llevada de la longitud de esa poligonal a la abscisa del eje) y la cota de la rasante en ella
+    (``LevelLine.at``, con sus acuerdos); en las de un apartadero, su cota y su número. Una banda fuera de la rejilla no tiene celdas."""
+    polygon = np.asarray(band.polygon, dtype=np.float64)
+    units = to_cell_units([polygon], grid)[0]
+    c0 = min(max(int(math.floor(units[:, 0].min())) - 1, 0), grid.ncols)
+    r0 = min(max(int(math.floor(units[:, 1].min())) - 1, 0), grid.nrows)
+    c1 = max(min(int(math.ceil(units[:, 0].max())) + 1, grid.ncols), c0)
+    r1 = max(min(int(math.ceil(units[:, 1].max())) + 1, grid.nrows), r0)
+    rows, cols = slice(r0, r1), slice(c0, c1)
+    shape = (r1 - r0, c1 - c0)
+    level = np.full(shape, np.nan)
+    abscissa = np.full(shape, np.nan)
+    turnout = np.zeros(shape, dtype=np.int64)
+    if 0 in shape:
+        return BandCells(rows, cols, np.zeros(shape, dtype=bool), abscissa, level, turnout)
+    shift = np.array([c0, r0], dtype=np.float64)
+    inside = cells_inside([units - shift], *shape)
+    points = np.asarray(band.points, dtype=np.float64)
+    distinct = np.concatenate([[True], np.hypot(*np.diff(points, axis=0).T) > _BAND_TOL_M])
+    path, along = points[distinct], np.asarray(band.stations, dtype=np.float64)[distinct]
+    chord = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(path, axis=0).T))])
+    reach = max(float(np.max(band.left_m)), float(np.max(band.right_m)), *(band.half_width_m + item.width_m for item in band.turnouts))
+    sigma, _unclipped = axis_abscissa([path], reach + math.hypot(grid.dx, grid.dy), grid, (rows, cols))
+    inside &= np.isfinite(sigma)
+    abscissa[inside] = np.interp(sigma[inside], chord, along)
+    level[inside] = band.levels.at(abscissa[inside])
+    for item in band.turnouts:
+        mine = cells_inside([to_cell_units([item.ring], grid)[0] - shift], *shape) & inside & (turnout == 0)
+        level[mine] = item.level_m
+        turnout[mine] = item.number
+    return BandCells(rows, cols, inside, abscissa, level, turnout)
