@@ -14,7 +14,7 @@ estas cifras (si su tarea no completa el CE, lo pasa a la pieza que aún falte; 
 | CE-032-02 | ``design.pit_guide_axis.seat`` | T04 (hecha: compara) |
 | CE-032-03, revuelta, rellano y apartadero | ``design.pit_guide_axis.band_of`` | T08 (hecha: compara) |
 | CE-032-03, desmonte del apartadero | ``design.pit_guide_report.figures`` | T13 |
-| CE-032-04 | ``design.pit_guide_report.check`` | T12 |
+| CE-032-04 | ``design.pit_guide_report.check`` | T12 (hecha: compara) |
 | CE-032-05 | ``design.pit_guide_report.figures`` | T13 (la T10 lo prueba antes en su unitaria) |
 """
 
@@ -112,6 +112,38 @@ def engine_landing_axis() -> tuple[object, tuple[str, ...]]:
     profile = engine_profile()
     curved = axis.fit_curves(guide, seat, profile, margin_m=hand.MARGIN_M, layer="ce_032_03")
     return axis.guide_axis(guide, curved, profile, gradient_pct=10.0, landings=landings), seat.rocks
+
+
+def engine_ce04_check(dx: float, ground_m: float, **masks: object) -> tuple[object, ...]:
+    """Las comprobaciones del motor (``design.pit_guide_report.check``) sobre la banda de CE-032-04: el eje de una guía recta hacia el este
+    de ``(0, 0)`` a ``(60, 0)`` (sin cara: el asiento es la guía), de 400 a 406 m al 10 %, W = 8 m, la roca al norte, su banda y sus celdas
+    en una rejilla de ``dx`` (los bordes de la banda, en bordes de celda), insertada en «ampliar» en una superficie llana a ``ground_m``
+    (la corta sin rampa y el terreno de partida), con la tolerancia de D-8 y las máscaras ``masks``."""
+    axis_mod = import_geoblender("design.pit_guide_axis")
+    insert = import_geoblender("design.pit_guide_insert")
+    report = import_geoblender("design.pit_guide_report")
+    road_axis = import_geoblender("design.road_axis")
+    grid_mod = import_geoblender("gis.grid")
+    length = hand.CE04_LENGTH_M
+    points = np.array([(0.0, 0.0), (length, 0.0)])
+    guide = engine_guide(points, hand.FLOOR_Z_M, hand.FLOOR_Z_M + float(hand.GRADIENT) * length)
+    sigma = np.asarray(road_axis.stations_for(length, hand.STATION_M), dtype=np.float64)
+    line = np.column_stack([sigma, np.zeros_like(sigma)])
+    seat = axis_mod.Seat(sigma, line, np.zeros_like(line), line, line, line, np.zeros(len(sigma)), sigma.copy(), np.full(len(sigma), 400.0), 1,
+                         "left", "widen", ("left",))
+    profile = engine_profile()
+    curved = axis_mod.fit_curves(guide, seat, profile, margin_m=hand.MARGIN_M, layer="ce_032_04")
+    band = axis_mod.band_of(axis_mod.guide_axis(guide, curved, profile, gradient_pct=float(hand.GRADIENT) * 100.0),
+                            half_width_m=hand.WIDTH_M / 2, rocks=("left",))
+    grid = grid_mod.Grid(-20.0, 20.0, dx, dx, int(round(100.0 / dx)), int(round(40.0 / dx)))
+    cells_found = axis_mod.band_cells(band, grid)
+    ground = np.full(grid.shape, ground_m)
+    inserted = insert.insert(ground, grid, cells_found.level, rows=cells_found.rows, cols=cells_found.cols, mode="widen",
+                             height_m=hand.HEIGHT_M, tan_face=hand.TAN_FACE, berm_m=hand.BERM_M, anchor_m=hand.FLOOR_Z_M,
+                             rings=cells_found.rings, terrain=ground, hollow=cells_found.hollow)
+    found_masks = {name: mask(grid) for name, mask in masks.items()}
+    return report.check(band, cells_found, inserted, grid, start=ground, terrain=ground, tolerance_m=hand.CE04_TOLERANCE_M,
+                        berm_m=hand.BERM_M, **found_masks)
 
 
 def engine_band_of(found: object, rocks: tuple[str, ...], **kwargs: object) -> object:
@@ -235,7 +267,8 @@ class AxisOnTheFaceTest(unittest.TestCase):
         por cada tramo entre bermas, sin bajar de la cara de α desde la banda; medido: 0,90 m, porque la cara del motor arranca en el centro
         de la celda de la banda y no en el borde del polígono); **ninguna cara** de lo que cambia pasa de α (salvo redondeo); la berma de
         410 m **entronca** con la rampa donde su rasante está a esa cota (a menos de ``g·dx·√2``) y sigue entera con su ancho (sin un círculo
-        de ``B/2 − dx``, una sola pieza a menos de ``B/2 + dx`` del entronque); fuera de la ventana nada cambia; y el desmonte de más se queda
+        de ``B/2 − dx``, una sola pieza a menos de ``B/2 + dx`` del entronque; y la comprobación del motor, T12, RF-032-18, no da ninguna
+        berma estrecha); fuera de la ventana nada cambia; y el desmonte de más se queda
         corto un 2,9 % frente al continuo en esas celdas (media celda por la altura de la pared).
 
         **Con el anillo** (T10: el borde de las piezas con su cota, ``rings``; las celdas de fuera de la banda a ``RING_CELLS`` celdas de él,
@@ -262,12 +295,21 @@ class AxisOnTheFaceTest(unittest.TestCase):
         sample = (slice(None, None, 3), slice(None, None, 3))
         expected = cells.continuous_insertion(points[sample], pieces, self.pit.surface)
         rings = [np.column_stack([piece.ring, piece.level(piece.ring)]) for piece in pieces]
+        report = import_geoblender("design.pit_guide_report")
+        nearest = np.argmin(np.hypot(points[band][:, None, 0] - seat.axis[part][None, :, 0], points[band][:, None, 1] - seat.axis[part][None, :, 1]),
+                            axis=1)
+        abscissa = np.full(levels.shape, np.nan)
+        abscissa[band] = seat.s[part][nearest]
+        whole = (slice(0, grid.nrows), slice(0, grid.ncols))
+        berms = tuple((bench, hand.FLOOR_Z_M + bench * hand.HEIGHT_M) for bench in range(1, hand.BENCHES))
         for ring in (False, True):
             with self.subTest(anillo=ring):
                 found = insert.insert(surface, grid, levels, rows=slice(0, grid.nrows), cols=slice(0, grid.ncols), mode="widen",
                                       height_m=hand.HEIGHT_M, tan_face=hand.TAN_FACE, berm_m=hand.BERM_M, anchor_m=hand.FLOOR_Z_M,
                                       rings=rings if ring else ())
                 self.check_insertion(found, surface, points, levels, expected, sample, dx, ring=ring)
+                self.assertEqual(report.narrow_berms(found.surface, grid, levels, abscissa, rows=whole[0], cols=whole[1], berms=berms,
+                                                     berm_m=hand.BERM_M), ())
 
     def check_insertion(self, found: object, surface: np.ndarray, points: np.ndarray, levels: np.ndarray, expected: np.ndarray,
                         sample: tuple[slice, slice], dx: float, *, ring: bool) -> None:
@@ -439,9 +481,32 @@ class FillAndOutsideTest(unittest.TestCase):
         self.assertEqual(found, (10.0, 80.0, 360.0))
 
     def test_engine(self) -> None:
-        """RF-032-16, RF-032-17, CE-032-04: el hallazgo en terraplén del motor con su volumen a ≤ 0,1 % (celdas de ≤ 1 m) y el rechazo por
-        el límite con su volumen de banda fuera. Rojo hasta la T12."""
-        assert_engine_missing(self, "design.pit_guide_report", "check", "T12")
+        """RF-032-16, RF-032-17, CE-032-04: el motor (guía → eje → banda → celdas → inserción «ampliar» → comprobaciones), en celdas de 1,
+        0,5 y 0,25 m: sobre la berma llana a 400 m, **un** hallazgo en terraplén con el volumen de a mano a ≤ 0,1 % (aquí, exacto: los
+        bordes caen en bordes de celda) y su longitud, 55 m, a ≤ una celda; bajo el terreno a 410 m con el corte admitido hasta los 50 m, el
+        rechazo ``des.pit_guide_band_outside`` con la longitud, el área y el volumen de banda fuera de a mano a ≤ 0,1 %."""
+        messages = import_geoblender("design.messages")
+        pit_model = import_geoblender("design.pit_model")
+        expected = hand.fill_wedge(hand.WIDTH_M, float(hand.GRADIENT), hand.CE04_LENGTH_M, hand.CE04_TOLERANCE_M)
+        outside = hand.band_outside(hand.WIDTH_M, float(hand.GRADIENT), hand.FLOOR_Z_M, hand.CE04_TERRAIN_Z_M, hand.CE04_LIMIT_M,
+                                    hand.CE04_LENGTH_M)
+
+        def limited(grid: object) -> np.ndarray:
+            return grid.centers()[0] < hand.CE04_LIMIT_M
+
+        for dx in (1.0, 0.5, 0.25):
+            with self.subTest(celda=dx):
+                (found,) = engine_ce04_check(dx, hand.FLOOR_Z_M)
+                self.assertIs(found.kind, pit_model.FindingKind.RAMP_FILL)
+                self.assertLess(abs(found.value / expected.volume_m3 - 1.0), 1e-3)
+                length = float(found.detail.split(": ")[1].split(" m")[0].replace(",", "."))
+                self.assertAlmostEqual(length, expected.length_m, delta=dx)
+                with self.assertRaises(messages.DesignError) as caught:
+                    engine_ce04_check(dx, hand.CE04_TERRAIN_Z_M, cut_allowed=limited)
+                error = caught.exception
+                self.assertEqual(error.code, "des.pit_guide_band_outside")
+                for got, want in zip((error.value, error.values["area"], error.values["volume"]), outside, strict=True):
+                    self.assertLess(abs(got / want - 1.0), 1e-3)
 
 
 class InsideTest(unittest.TestCase):

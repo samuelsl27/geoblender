@@ -139,7 +139,8 @@ class FindingKind(StrEnum):
     """El tipo de un hallazgo (RF-018-26): la inclinación real de un tramo de cara (``FACE_SLOPE``), la berma real menor que B
     (``BERM_WIDTH``), el ancho de fondo o de una plataforma menor que el mínimo (``FLOOR_WIDTH``), el tramo de cresta fuera del
     perímetro de actuación (``OUTSIDE_PERIMETER``) o sobre un intocable (``ON_UNTOUCHABLE``), el área que no se excava por una
-    restricción (``UNEXCAVATED``), un incumplimiento de la rampa (``RAMP``) o un banco sin perfil (``NO_PROFILE``: no es un «cumple»)."""
+    restricción (``UNEXCAVATED``), un incumplimiento de la rampa (``RAMP``), un banco sin perfil (``NO_PROFILE``: no es un «cumple») o
+    un tramo de una rampa por guía en terraplén (``RAMP_FILL``, spec 032, RF-032-16: su volumen frente a 0 m³)."""
 
     FACE_SLOPE = "face_slope"
     BERM_WIDTH = "berm_width"
@@ -149,6 +150,7 @@ class FindingKind(StrEnum):
     UNEXCAVATED = "unexcavated"
     RAMP = "ramp"
     NO_PROFILE = "no_profile"
+    RAMP_FILL = "ramp_fill"
 
 
 FINDING_UNITS: Mapping[FindingKind, str] = {
@@ -160,6 +162,7 @@ FINDING_UNITS: Mapping[FindingKind, str] = {
     FindingKind.UNEXCAVATED: "m²",
     FindingKind.RAMP: "",
     FindingKind.NO_PROFILE: "",
+    FindingKind.RAMP_FILL: "m³",
 }
 """La unidad del valor y del límite de cada tipo de hallazgo (RF-018-26: «con su unidad»); la de la rampa depende del incumplimiento
 y va en el hallazgo (``Finding.unit``)."""

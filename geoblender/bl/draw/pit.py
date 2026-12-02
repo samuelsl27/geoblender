@@ -144,6 +144,8 @@ def _finding_text(found: Any) -> str:
         text = tr("Area not excavated because of a restriction: {value} {unit}", value=value, unit=unit)
     elif kind == "ramp":
         text = _ramp_finding_text(found.detail)
+    elif kind == "ramp_fill":
+        text = tr("Guided ramp in fill: {value} {unit} ({detail})", value=value, unit=unit, detail=found.detail)
     else:
         text = tr("Bench without a profile")
     return text if found.bench is None else tr("{text} · bench {bench}", text=text, bench=found.bench)

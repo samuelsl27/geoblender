@@ -4097,6 +4097,32 @@ CATALOG: tuple[Message, ...] = (
         "apartadero no va en una revuelta); muévalo, acórtelo o cambie su cota; no se calcula nada con esta rampa.",
     ),
     Message(
+        "des.pit_guide_band_outside",
+        "Ramp «{profile}»: the band of the guide in «{field}» leaves the admitted cut (the legal limit or the perimeter of action) along "
+        "{value} m of the axis, from {station} m of its start ({area} m² and {volume} m³ of band outside; x = {x} m, y = {y} m); move "
+        "the guide or shorten it; nothing is calculated with this ramp.",
+        "Rampa «{profile}»: la banda de la guía de «{field}» sale del corte admitido (el límite legal o el perímetro de actuación) a lo "
+        "largo de {value} m del eje, desde {station} m de su comienzo ({area} m² y {volume} m³ de banda fuera; x = {x} m, y = {y} m); "
+        "mueva la guía o acórtela; no se calcula nada con esta rampa.",
+    ),
+    Message(
+        "des.pit_guide_band_untouchable",
+        "Ramp «{profile}»: the band of the guide in «{field}» crosses an untouchable area along {value} m of the axis, from {station} m "
+        "of its start ({area} m² and {volume} m³ of band on it; x = {x} m, y = {y} m); move the guide; nothing is calculated with this "
+        "ramp.",
+        "Rampa «{profile}»: la banda de la guía de «{field}» cruza un intocable a lo largo de {value} m del eje, desde {station} m de su "
+        "comienzo ({area} m² y {volume} m³ de banda en él; x = {x} m, y = {y} m); mueva la guía; no se calcula nada con esta rampa.",
+    ),
+    Message(
+        "des.pit_guide_band_noramp",
+        "Ramp «{profile}»: the band of the guide in «{field}» crosses a zone without ramps along {value} m of the axis, from {station} m "
+        "of its start ({area} m² and {volume} m³ of band in it; x = {x} m, y = {y} m); move the guide or the zone; nothing is calculated "
+        "with this ramp.",
+        "Rampa «{profile}»: la banda de la guía de «{field}» cruza una zona sin rampa a lo largo de {value} m del eje, desde {station} m "
+        "de su comienzo ({area} m² y {volume} m³ de banda en ella; x = {x} m, y = {y} m); mueva la guía o la zona; no se calcula nada "
+        "con esta rampa.",
+    ),
+    Message(
         "des.pit_rose_gap",
         "Slope rose «{profile}»: there is a gap between {from_deg}° and {to_deg}°; the ranges must cover 0° to 360° without gaps.",
         "Roseta de taludes «{profile}»: hay un hueco entre {from_deg}° y {to_deg}°; los rangos deben cubrir de 0° a 360° sin huecos.",

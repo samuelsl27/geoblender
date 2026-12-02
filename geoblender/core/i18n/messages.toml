@@ -11998,6 +11998,9 @@ es = "Cresta fuera del perímetro de actuación: {value} {unit}"
 ["Crest over an untouchable area: {value} {unit}"]
 es = "Cresta sobre un área intocable: {value} {unit}"
 
+["Guided ramp in fill: {value} {unit} ({detail})"]
+es = "Rampa por guía en terraplén: {value} {unit} ({detail})"
+
 ["Area not excavated because of a restriction: {value} {unit}"]
 es = "Área sin excavar por una restricción: {value} {unit}"
 
