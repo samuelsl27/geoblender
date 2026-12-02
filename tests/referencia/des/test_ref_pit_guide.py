@@ -13,9 +13,10 @@ estas cifras (si su tarea no completa el CE, lo pasa a la pieza que aún falte; 
 | CE-032-01, entronques y caras | ``design.pit_guide_insert.insert_steps`` | T09 (hecha: compara sobre una banda dada; de principio a fin, con la convergencia de la DIFF-032c) |
 | CE-032-02 | ``design.pit_guide_axis.seat`` | T04 (hecha: compara) |
 | CE-032-03, revuelta, rellano y apartadero | ``design.pit_guide_axis.band_of`` | T08 (hecha: compara) |
-| CE-032-03, desmonte del apartadero | ``design.pit_guide_report.figures`` | T13 |
-| CE-032-04 | ``design.pit_guide_report.check`` | T12 (hecha: compara) |
-| CE-032-05 | ``design.pit_guide_report.figures`` | T13 (la T10 lo prueba antes en su unitaria) |
+| CE-032-03, desmonte del apartadero | ``design.pit_guide_report.figures`` | T13 (hecha: compara de principio a fin) |
+| CE-032-04 | ``design.pit_guide_report.check`` | T12 (hecha: compara; el terraplén de las cifras, T13) |
+| CE-032-01 y 03, las cifras | ``design.pit_guide_report.figures`` | T13 (hecha: compara; CE-032-01 sobre la banda dada) |
+| CE-032-05 | ``design.pit_guide_report.figures`` | T13 (hecha: compara de principio a fin) |
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ import numpy as np
 from tests.support import pit_guide_cells as cells
 from tests.support import pit_guide_hand as hand
 from tests.support.package import import_geoblender
+from tests.unit.design.test_pit_guide_figures import Inside1Bench, Landing1Bench
 
 TOL_M = 1e-9
 SQRT3 = math.sqrt(3.0)
@@ -114,14 +116,13 @@ def engine_landing_axis() -> tuple[object, tuple[str, ...]]:
     return axis.guide_axis(guide, curved, profile, gradient_pct=10.0, landings=landings), seat.rocks
 
 
-def engine_ce04_check(dx: float, ground_m: float, **masks: object) -> tuple[object, ...]:
-    """Las comprobaciones del motor (``design.pit_guide_report.check``) sobre la banda de CE-032-04: el eje de una guía recta hacia el este
-    de ``(0, 0)`` a ``(60, 0)`` (sin cara: el asiento es la guía), de 400 a 406 m al 10 %, W = 8 m, la roca al norte, su banda y sus celdas
-    en una rejilla de ``dx`` (los bordes de la banda, en bordes de celda), insertada en «ampliar» en una superficie llana a ``ground_m``
-    (la corta sin rampa y el terreno de partida), con la tolerancia de D-8 y las máscaras ``masks``."""
+def engine_ce04(dx: float, ground_m: float) -> tuple[object, object, object, object, np.ndarray]:
+    """La rampa del motor de CE-032-04, ``(banda, celdas, inserción, rejilla, superficie)``: el eje de una guía recta hacia el este de
+    ``(0, 0)`` a ``(60, 0)`` (sin cara: el asiento es la guía), de 400 a 406 m al 10 %, W = 8 m, la roca al norte, su banda y sus celdas en
+    una rejilla de ``dx`` (los bordes de la banda, en bordes de celda), insertada en «ampliar» en una superficie llana a ``ground_m`` (la
+    corta sin rampa y el terreno de partida)."""
     axis_mod = import_geoblender("design.pit_guide_axis")
     insert = import_geoblender("design.pit_guide_insert")
-    report = import_geoblender("design.pit_guide_report")
     road_axis = import_geoblender("design.road_axis")
     grid_mod = import_geoblender("gis.grid")
     length = hand.CE04_LENGTH_M
@@ -141,6 +142,14 @@ def engine_ce04_check(dx: float, ground_m: float, **masks: object) -> tuple[obje
     inserted = insert.insert(ground, grid, cells_found.level, rows=cells_found.rows, cols=cells_found.cols, mode="widen",
                              height_m=hand.HEIGHT_M, tan_face=hand.TAN_FACE, berm_m=hand.BERM_M, anchor_m=hand.FLOOR_Z_M,
                              rings=cells_found.rings, terrain=ground, hollow=cells_found.hollow)
+    return band, cells_found, inserted, grid, ground
+
+
+def engine_ce04_check(dx: float, ground_m: float, **masks: object) -> tuple[object, ...]:
+    """Las comprobaciones del motor (``design.pit_guide_report.check``) sobre la rampa de CE-032-04 (:func:`engine_ce04`), con la tolerancia
+    de D-8 y las máscaras ``masks``."""
+    report = import_geoblender("design.pit_guide_report")
+    band, cells_found, inserted, grid, ground = engine_ce04(dx, ground_m)
     found_masks = {name: mask(grid) for name, mask in masks.items()}
     return report.check(band, cells_found, inserted, grid, start=ground, terrain=ground, tolerance_m=hand.CE04_TOLERANCE_M,
                         berm_m=hand.BERM_M, **found_masks)
@@ -342,6 +351,47 @@ class AxisOnTheFaceTest(unittest.TestCase):
         else:
             self.assertAlmostEqual(shortfall, -0.029, delta=0.003)
 
+    def test_engine_figures(self) -> None:
+        """RF-032-19, RF-032-20, CE-032-01: las cifras del motor sobre **la banda dada** de :meth:`test_engine_insertion` (con el anillo, en
+        celdas de 0,5 m; de principio a fin, con la convergencia de la DIFF-032c): el desmonte de más de cada banco (del de 400 m al de 450 m)
+        y su total, los de la inserción continua del oráculo (``pit_guide_cells.continuous_insertion`` en las celdas a menos de tres de las que
+        cambian, repartida con ``bench_volumes``) a ≤ 0,1 % (medido: −0,044 a −0,064 %); ni terraplén, ni caballón, ni nada dejado; y el
+        retranqueo de la coronación, ``W + margen`` = 8,5 m (cada banco de encima retrocede eso) a ≤ ``√2·dx`` (medido: 9,01 m, centro a
+        centro de celda). El desvío real (7,0687 m) y la longitud del eje (414,617 m) del asiento, en :meth:`test_engine_axis`."""
+        insert = import_geoblender("design.pit_guide_insert")
+        report = import_geoblender("design.pit_guide_report")
+        pit_surface = import_geoblender("design.pit_surface")
+        morphology = import_geoblender("design.morphology")
+        grid_mod = import_geoblender("gis.grid")
+        seat = self.seat
+        part = (seat.s >= 60.0) & (seat.s <= 140.0)
+        pieces = cells.split_at_levels(hand.axis_pieces(seat.axis[part], seat.z[part]), [410.0, 420.0])
+        dx = 0.5
+        grid = grid_mod.Grid(-90.0, 200.0, dx, dx, 540, 560)
+        xx, yy = grid.centers()
+        points = np.stack([xx, yy], axis=-1)
+        surface = self.pit.surface(points)
+        terrain = np.full(surface.shape, hand.FLOOR_Z_M + hand.BENCHES * hand.HEIGHT_M)
+        rings = [np.column_stack([piece.ring, piece.level(piece.ring)]) for piece in pieces]
+        found = insert.insert(surface, grid, cells.band_levels(pieces, points), rows=slice(0, grid.nrows), cols=slice(0, grid.ncols),
+                              mode="widen", height_m=hand.HEIGHT_M, tan_face=hand.TAN_FACE, berm_m=hand.BERM_M, anchor_m=hand.FLOOR_Z_M,
+                              rings=rings)
+        volumes = report.ramp_volumes(found, grid, start=surface, terrain=terrain, tolerance_m=hand.CE04_TOLERANCE_M,
+                                      anchor_m=hand.FLOOR_Z_M, height_m=hand.HEIGHT_M)
+        near = morphology.dilate(found.surface != surface, 3 * dx, dx)
+        expected = np.array(surface)
+        expected[near] = cells.continuous_insertion(points[near], pieces, self.pit.surface)
+        levels, by_hand = pit_surface.bench_volumes(surface, expected, grid.cell_area, hand.FLOOR_Z_M, hand.HEIGHT_M)
+        oracle = dict(zip(levels[:-1].tolist(), by_hand.tolist(), strict=True))
+        self.assertEqual([item.foot_m for item in volumes.benches], [hand.FLOOR_Z_M + k * hand.HEIGHT_M for k in range(hand.BENCHES)])
+        for item in volumes.benches:
+            with self.subTest(banco=item.foot_m):
+                self.assertLess(abs(item.cut_m3 / oracle[item.foot_m] - 1.0), 1e-3)
+        self.assertLess(abs(volumes.cut_m3 / math.fsum(by_hand.tolist()) - 1.0), 1e-3)
+        self.assertEqual((volumes.left_m3, volumes.hump_m3, volumes.fill_m3), (0.0, 0.0, 0.0))
+        setback = report.crown_setback_m(found, grid, start=surface, terrain=terrain)
+        self.assertLess(abs(setback - (hand.WIDTH_M + hand.MARGIN_M)), math.sqrt(2.0) * dx)
+
 
 class ShiftedGuideTest(unittest.TestCase):
     """CE-032-02: el primer tramo de la guía de CE-032-01 (50 m, paralelo al lado sur del fondo, a 6 m) desplazado hacia el hueco."""
@@ -460,8 +510,39 @@ class SwitchbackLandingTurnoutTest(unittest.TestCase):
             self.assertLess(float(np.min(np.hypot(*(np.asarray(turnout.ring) - corner).T))), 0.01)
 
     def test_engine_turnout_cut(self) -> None:
-        """RF-032-14, CE-032-03: el desmonte del apartadero del motor a ≤ 0,1 % del de a mano. Rojo hasta la T13."""
-        assert_engine_missing(self, "design.pit_guide_report", "figures", "T13")
+        """RF-032-14, RF-032-20, CE-032-03: de principio a fin (guía → asiento → eje → banda → celdas → inserción → cifras), el desmonte de
+        más de la rampa con el apartadero menos el de la rampa sin él es el del apartadero de a mano (351,77 m³) a ≤ 0,1 % en celdas de 1, 0,5
+        y 0,25 m (medido: −0,014, −0,074 y −0,044 %); y el rellano, 20 m, la rampa, 90 m, y los recuentos (un rellano, un apartadero)."""
+        expected = hand.ce03_turnout_cut_m3(0.1)
+        for dx in (1.0, 0.5, 0.25):
+            with self.subTest(celda=dx):
+                plain = Landing1Bench(dx, turnout=False).figures().values
+                wide = Landing1Bench(dx, turnout=True).figures().values
+                cut = wide["des.pit_guide_cut_m3"] - plain["des.pit_guide_cut_m3"]
+                self.assertLess(abs(cut / expected - 1.0), 1e-3)
+                self.assertAlmostEqual(wide["des.pit_guide_landings_m"], float(hand.CE03_GRADE.landings_m), delta=MM)
+                self.assertAlmostEqual(wide["des.pit_guide_ramp_m"], float(hand.CE03_GRADE.ramp_m), delta=MM)
+                self.assertEqual((wide["des.pit_guide_landings"], wide["des.pit_guide_turnouts"], plain["des.pit_guide_turnouts"]), (1, 1, 0))
+
+    def test_engine_switchback_figures(self) -> None:
+        """RF-032-13, RF-032-19, CE-032-03: las cifras del eje del motor con la revuelta, las de a mano a ≤ 1 mm: una revuelta, el radio mínimo
+        el de su eje (``Re`` = 16 m: los tramos son rectos), el eje ``2·(100 − T) + arco``, la cota de arranque ``410 − 0,1·(100 − T)`` y la de
+        llegada, la tope (414 m), y la longitud con pendiente: ``100 − T`` más 40 m en rellano y, con el 5 % en la revuelta, ``100 − T`` más el
+        arco más lo que falta al 10 % hasta la tope; ningún rellano (la revuelta en rellano se cuenta como revuelta)."""
+        report = import_geoblender("design.pit_guide_report")
+        sb = hand.ce03_switchback()
+        straight = 100.0 - sb.tangent_m
+        for gradient, ramp in ((0.0, straight + 40.0), (5.0, straight + sb.arc_m + (414.0 - 410.0 - 0.05 * sb.arc_m) / 0.1)):
+            with self.subTest(pendiente=gradient):
+                axis = engine_switchback_axis(gradient)
+                values = report.axis_figures(axis, engine_band_of(axis, ("right", "left")), deviation_m=0.0)
+                self.assertEqual((values["des.pit_guide_switchbacks"], values["des.pit_guide_landings"]), (1, 0))
+                self.assertAlmostEqual(values["des.pit_guide_radius_min_m"], sb.radius_m, delta=MM)
+                self.assertAlmostEqual(values["des.pit_guide_axis_m"], 2 * straight + sb.arc_m, delta=MM)
+                self.assertAlmostEqual(values["des.pit_guide_z_start_m"], hand.CE03_SWITCHBACK_Z_M - 0.1 * straight, delta=MM)
+                self.assertAlmostEqual(values["des.pit_guide_z_end_m"], 414.0, delta=MM)
+                self.assertAlmostEqual(values["des.pit_guide_ramp_m"], ramp, delta=MM)
+                self.assertAlmostEqual(values["des.pit_guide_gradient_max_pct"], 10.0, delta=1e-6)
 
 
 class FillAndOutsideTest(unittest.TestCase):
@@ -508,6 +589,23 @@ class FillAndOutsideTest(unittest.TestCase):
                 for got, want in zip((error.value, error.values["area"], error.values["volume"]), outside, strict=True):
                     self.assertLess(abs(got / want - 1.0), 1e-3)
 
+    def test_engine_figures(self) -> None:
+        """RF-032-16, RF-032-20, CE-032-04: el terraplén de las cifras (con la tolerancia de D-8: el de los hallazgos) es el de a mano,
+        1.430 m³, a ≤ 0,1 % en celdas de 1, 0,5 y 0,25 m (exacto: los bordes en bordes de celda), todo en el banco de 400 m, y es el volumen
+        del hallazgo; sin desmonte de más (la berma es llana y la banda va por encima)."""
+        report = import_geoblender("design.pit_guide_report")
+        expected = hand.fill_wedge(hand.WIDTH_M, float(hand.GRADIENT), hand.CE04_LENGTH_M, hand.CE04_TOLERANCE_M)
+        for dx in (1.0, 0.5, 0.25):
+            with self.subTest(celda=dx):
+                _band, _cells, inserted, grid, ground = engine_ce04(dx, hand.FLOOR_Z_M)
+                volumes = report.ramp_volumes(inserted, grid, start=ground, terrain=ground, tolerance_m=hand.CE04_TOLERANCE_M,
+                                              anchor_m=hand.FLOOR_Z_M, height_m=hand.HEIGHT_M)
+                self.assertLess(abs(volumes.fill_m3 / expected.volume_m3 - 1.0), 1e-3)
+                self.assertEqual([item.foot_m for item in volumes.benches], [hand.FLOOR_Z_M])
+                (finding,) = engine_ce04_check(dx, hand.FLOOR_Z_M)
+                self.assertAlmostEqual(volumes.fill_m3, finding.value, delta=1e-9 * finding.value)
+                self.assertEqual((volumes.cut_m3, volumes.left_m3), (0.0, 0.0))
+
 
 class InsideTest(unittest.TestCase):
     """CE-032-05: la rampa «dentro» en la pared de un banco (terreno a 410 m), de 400 a 408 m al 10 %, sin margen."""
@@ -523,9 +621,19 @@ class InsideTest(unittest.TestCase):
         self.assertGreater(left, hand.WIDTH_M * float(hand.GRADIENT) * 80.0 ** 2 / 2)
 
     def test_engine(self) -> None:
-        """RF-032-11, CE-032-05: el motor no excava fuera de la corta sin rampa (0 m³ con media celda) y deja el volumen de a mano a ≤ 0,1 %.
-        Rojo hasta la T13 (la T10 lo prueba antes en su unitaria)."""
-        assert_engine_missing(self, "design.pit_guide_report", "figures", "T13")
+        """RF-032-11, RF-032-20, CE-032-05: de principio a fin (guía → asiento «dentro» → eje → banda → celdas → inserción → cifras), el motor
+        no excava fuera de la corta sin rampa (0 m³, por debajo del volumen de media celda por la altura del banco), no retranquea la
+        coronación y deja el volumen de a mano (2.696,1 m³) a ≤ 0,1 % en celdas de 1, 0,5 y 0,25 m (medido: −0,041, −0,017 y −0,004 %), sin
+        terraplén; la rampa, 80 m al 10 %."""
+        _cut, left = hand.ce05_volumes_m3(0.1)
+        for dx in (1.0, 0.5, 0.25):
+            with self.subTest(celda=dx):
+                values = Inside1Bench(dx).figures().values
+                self.assertLessEqual(values["des.pit_guide_cut_m3"], dx * dx / 2.0 * hand.HEIGHT_M)
+                self.assertEqual((values["des.pit_guide_cut_m3"], values["des.pit_guide_setback_m"], values["des.pit_guide_fill_m3"]),
+                                 (0.0, 0.0, 0.0))
+                self.assertLess(abs(values["des.pit_guide_left_m3"] / left - 1.0), 1e-3)
+                self.assertAlmostEqual(values["des.pit_guide_ramp_m"], 80.0, delta=MM)
 
 
 if __name__ == "__main__":

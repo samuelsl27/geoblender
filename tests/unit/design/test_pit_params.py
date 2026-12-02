@@ -271,7 +271,7 @@ class PitOperationsTest(unittest.TestCase):
         self.assertEqual(pit.outputs, (
             provenance.ENTITY_SURFACE_GRID, provenance.ENTITY_TABLE, provenance.PIT_POLYLINES_TABLE, provenance.PIT_SKYLINE_TABLE,
             provenance.PIT_RAMPS_TABLE, provenance.PIT_FINDINGS_TABLE, provenance.PIT_BENCHES_TABLE, provenance.ENTITY_REPORT_TABLE))
-        self.assertEqual(pit.figures, (*provenance.PIT_FIGURES, *provenance.SUPPORT_FIGURES))
+        self.assertEqual(pit.figures, (*provenance.PIT_FIGURES, *provenance.PIT_GUIDE_FIGURES, *provenance.SUPPORT_FIGURES))  # las de la rampa por guía: spec 032, T13
         self.assertEqual(expand.outputs, (provenance.PIT_EXPANDED_TABLE,))
         self.assertEqual({figure.key for figure in expand.figures}, {"des.pit_len_crest_m", "des.pit_len_foot_m"})
         self.assertEqual(layer.outputs, (provenance.PIT_LAYER_TABLE, provenance.PIT_SKY_LAYER_TABLE))

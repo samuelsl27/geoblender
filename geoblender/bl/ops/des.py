@@ -1032,7 +1032,7 @@ FAMILIES: tuple[core_params.ParamFamily, ...] = (*design_params.FAMILIES,
 ``des.roadprofile.{p}.*``, T03) y las de la 031 (``des.dump.{e}.*`` y, por periodo, ``des.dump.{e}.support.{p}``, T03)."""
 FIGURES: tuple[contract.FigureDef, ...] = (*provenance.FIGURES, *provenance.QUARRY_FIGURES,
                                            *provenance.ENTITY_FIGURES, *provenance.SUPPORTED_FIGURES,
-                                           *provenance.ROAD_FIGURES, *provenance.ACCESS_FIGURES, *provenance.PIT_FIGURES, *provenance.DUMP_FIGURES,
+                                           *provenance.ROAD_FIGURES, *provenance.ACCESS_FIGURES, *provenance.PIT_FIGURES, *provenance.PIT_GUIDE_FIGURES, *provenance.DUMP_FIGURES,
                                            *provenance.DUMP_STAGE_FIGURES)
 """Las cifras de ``des``: las de la envolvente y las del escalonado (013), las de la 014, las de las
 entidades (015), las de los cuatro tipos de la 016 (T03) y las de la pista y la accesibilidad (017, T03; las de la propuesta del

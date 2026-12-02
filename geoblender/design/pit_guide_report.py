@@ -30,7 +30,30 @@ Nada se corrige ni se cambia; ninguna entrada se modifica.
 
 :func:`check` las hace en ese orden (el rechazo primero) y da los hallazgos en el tipo de la 018 (``pit_model.Finding``): la berma
 estrecha, ``berm_width`` (el valor, el ancho que queda; el límite, la berma del perfil); el terraplén, ``ramp_fill`` (el valor, su
-volumen en m³; el límite, 0 m³; en el detalle, la rampa, la longitud y el tramo). Python puro (nivel 8), con numpy.
+volumen en m³; el límite, 0 m³; en el detalle, la rampa, la longitud y el tramo).
+
+**Las cifras** (A10; RF-032-19 y 20; T13), CALCULADO con el ámbito ``{"pit": PIT-nnn, "ramp": código}`` (``provenance.PIT_GUIDE_FIGURES``):
+
+- **Del eje** (:func:`axis_figures`): la longitud del eje; la **de la rampa** (los tramos con pendiente de la rasante poligonal, las revueltas
+  con ``g_r`` > 0 incluidas) y la **de los rellanos** (los intermedios y el final; una revuelta en rellano no es un rellano: se cuenta como
+  revuelta, y lo que el eje sigue a la tope después, ninguna de las dos); las cotas de arranque y de llegada (las de la rasante en sus
+  extremos); la pendiente media y la máxima de la 017 (``GuideAxis``: ``road_gradient.mean_gradient`` en sus estaciones); el radio mínimo
+  (el de las curvas y el de eje de las revueltas; no existe sin ninguna); cuántas revueltas, rellanos y apartaderos; y el desvío máximo real
+  (el del asiento, ``Seat.deviation_m``).
+- **El retranqueo máximo de la coronación** (:func:`crown_setback_m`): de las celdas que la rampa deja por debajo del terreno de partida y
+  la corta sin rampa no, la mayor distancia a la más próxima de las que ya lo estaban (centro a centro: a ≤ una celda); 0 si la rampa no
+  toca la coronación (en «dentro», nunca).
+- **Los volúmenes por banco** (:func:`ramp_volumes`; RF-032-20): en la ventana de la inserción, el **desmonte de más** (lo que la inserción
+  baja frente a la corta sin rampa, la banda incluida: de ``S`` a la superficie antes del caballón), lo que **se deja** («dentro»: de ``S`` a
+  esa superficie, sin pasar del terreno de partida; ``Inserted.left_m3``), el **caballón** rebajado (de la cota de la que baja a la rasante;
+  ``Inserted.hump_m3``) y el **terraplén** (lo que la banda pasa de su apoyo —la corta sin rampa en «ampliar», el terreno en «dentro»— en las
+  celdas donde pasa de la tolerancia de D-8, toda su altura: el de los hallazgos ``ramp_fill``). Cada uno se reparte en las rodajas
+  ``[z₀ + k·h, z₀ + (k + 1)·h)`` de la corta con ``pit_surface.bench_volumes`` (la fórmula de la 011: el reparto de ``reserves.kernel`` lo
+  reproduce, H-7) y cada total es la suma de sus bancos. El volumen de la corta con las rampas es el de la 018 sobre su superficie con ellas
+  (``des.pit_cut_m3`` y ``des_pbk_``): banco a banco, el de antes más el desmonte de más menos lo dejado más el caballón (menos el terraplén
+  que quede bajo el terreno de partida en «ampliar»).
+
+:func:`figures` las junta (:class:`GuideFigures`: los valores, los bancos y las cifras con su ámbito). Python puro (nivel 8), con numpy.
 """
 
 from __future__ import annotations
@@ -42,18 +65,22 @@ from types import MappingProxyType
 
 import numpy as np
 
+from ..core.provenance.figures import FigureSpec
 from ..gis.grid import Grid
 from .grids import label_components
 from .messages import DesignError
 from .morphology import dilate
 from .params import PitRampParam, pitramp_key
-from .pit_guide_axis import BandCells, GuideBand
+from .pit_guide_axis import BandCells, GuideAxis, GuideBand
 from .pit_guide_insert import Inserted
 from .pit_model import Finding, FindingKind
 from .pit_report import FLAT_TOL_M
+from .pit_surface import bench_volumes
+from .provenance import PIT_GUIDE_FIGURES, pit_guide_figures
 
-__all__ = ["BERM_TOL_CELLS", "FILL_TOLERANCE_M", "GAP_CELLS", "REJECTIONS", "FillStretch", "NarrowBerm", "check", "check_limits",
-           "fill_stretches", "narrow_berms"]
+__all__ = ["BERM_TOL_CELLS", "FIGURE_KEYS", "FILL_TOLERANCE_M", "GAP_CELLS", "REJECTIONS", "BenchVolumes", "FillStretch", "GuideFigures",
+           "NarrowBerm", "RampVolumes", "axis_figures", "check", "check_limits", "crown_setback_m", "figures", "fill_stretches", "narrow_berms",
+           "ramp_volumes"]
 
 FILL_TOLERANCE_M: float = 0.5
 """Lo que la rasante puede quedar por encima de su apoyo sin ir en terraplén (m): **HIPÓTESIS** de D-8 de la spec 032 (la de D-6 de la
@@ -371,3 +398,178 @@ def check(band: GuideBand, cells: BandCells, inserted: Inserted, grid: Grid, *, 
             for item in stretches]
     order = {kind: number for number, kind in enumerate(FindingKind)}
     return tuple(sorted(out, key=lambda item: (order[item.kind], -1 if item.bench is None else item.bench)))
+
+
+# --- Las cifras (A10; T13) ------------------------------------------------------------------------------------------------------
+
+FIGURE_KEYS: tuple[str, ...] = tuple(figure.key for figure in PIT_GUIDE_FIGURES)
+"""Las claves de las cifras de una rampa por guía, en su orden (``provenance.PIT_GUIDE_FIGURES``)."""
+_VOLUME_KINDS = ("cut", "left", "hump", "fill")
+
+
+@dataclass(frozen=True, slots=True)
+class BenchVolumes:
+    """Los volúmenes de una rampa por guía en un banco (RF-032-20): la rodaja de ``foot_m`` a ``crest_m`` (``z₀ + k·h`` y la de encima, m) y, en
+    ella, el desmonte de más (``cut_m3``), lo que se deja (``left_m3``), el caballón rebajado (``hump_m3``) y el terraplén (``fill_m3``), m³."""
+
+    foot_m: float
+    crest_m: float
+    cut_m3: float
+    left_m3: float
+    hump_m3: float
+    fill_m3: float
+
+
+@dataclass(frozen=True, slots=True)
+class RampVolumes:
+    """Los volúmenes de una rampa por guía (RF-032-20): por banco (``benches``, :class:`BenchVolumes`, de abajo arriba, solo los que tienen
+    alguno) y sus totales, la suma de sus bancos."""
+
+    benches: tuple[BenchVolumes, ...]
+
+    def _total(self, kind: str) -> float:
+        return math.fsum(getattr(item, f"{kind}_m3") for item in self.benches)
+
+    @property
+    def cut_m3(self) -> float:
+        """El desmonte de más (m³)."""
+        return self._total("cut")
+
+    @property
+    def left_m3(self) -> float:
+        """Lo que se deja (m³; «dentro»)."""
+        return self._total("left")
+
+    @property
+    def hump_m3(self) -> float:
+        """El caballón rebajado (m³)."""
+        return self._total("hump")
+
+    @property
+    def fill_m3(self) -> float:
+        """El terraplén (m³; con la tolerancia de D-8)."""
+        return self._total("fill")
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class GuideFigures:
+    """Las cifras de una rampa por guía (RF-032-19, 20): ``values`` (por la clave de :data:`FIGURE_KEYS`, en su orden; ``None``: no existe),
+    ``benches`` (los volúmenes de cada banco, :class:`BenchVolumes`) y ``specs`` (las cifras CALCULADO con su unidad y su ámbito,
+    ``provenance.pit_guide_figures``)."""
+
+    values: Mapping[str, float | int | None]
+    benches: tuple[BenchVolumes, ...]
+    specs: tuple[FigureSpec, ...]
+
+
+def axis_figures(axis: GuideAxis, band: GuideBand, *, deviation_m: float) -> dict[str, float | int | None]:
+    """Las cifras del eje de una rampa por guía (RF-032-19; el método, en el módulo): las doce primeras de :data:`FIGURE_KEYS` (sin el
+    retranqueo ni los volúmenes) del eje ``axis`` con su banda ``band`` (los apartaderos) y el desvío real del asiento ``deviation_m`` (m).
+    ``ValueError`` si la banda no es la de esa rampa o el desvío no es un número finito no negativo."""
+    if band.code != axis.code:
+        raise ValueError(f"la banda de la rampa «{band.code}» no es la del eje de «{axis.code}»")
+    deviation = _number(deviation_m, "el desvío real", zero=True)
+    levels = axis.levels
+    steps = np.diff(np.asarray(levels.breaks_s, dtype=np.float64))
+    rises = np.diff(np.asarray(levels.breaks_z, dtype=np.float64))
+    radii = [turn.radius_m for turn in axis.turns]
+    if axis.curved.min_radius_m is not None:
+        radii.append(axis.curved.min_radius_m)
+    return {
+        "des.pit_guide_axis_m": axis.length_m,
+        "des.pit_guide_ramp_m": math.fsum(steps[np.abs(rises) > _TOL].tolist()),
+        "des.pit_guide_landings_m": math.fsum(item.length_m for item in levels.landings),
+        "des.pit_guide_z_start_m": float(axis.z[0]),
+        "des.pit_guide_z_end_m": float(axis.z[-1]),
+        "des.pit_guide_gradient_mean_pct": float(axis.mean_gradient_pct),
+        "des.pit_guide_gradient_max_pct": float(axis.max_gradient_pct),
+        "des.pit_guide_radius_min_m": min(radii, default=None),
+        "des.pit_guide_switchbacks": len(axis.turns),
+        "des.pit_guide_landings": len(levels.landings),
+        "des.pit_guide_turnouts": len(band.turnouts),
+        "des.pit_guide_deviation_m": deviation,
+    }
+
+
+def _window(array: object, grid: Grid, name: str, rows: slice, cols: slice) -> np.ndarray:
+    return _of_grid(array, grid, name, np.float64)[rows, cols]
+
+
+def ramp_volumes(inserted: Inserted, grid: Grid, *, start: np.ndarray, terrain: np.ndarray, tolerance_m: float, anchor_m: float,
+                 height_m: float) -> RampVolumes:
+    """Los volúmenes por banco de la rampa insertada ``inserted`` (RF-032-20; el método, en el módulo) en la corta sin rampa ``start`` con el
+    terreno de partida ``terrain`` (m, de la forma de ``grid``; ``NaN`` sin dato: esa celda no cuenta), con la tolerancia del terraplén
+    ``tolerance_m`` (:data:`FILL_TOLERANCE_M`) y las rodajas de la corta (``anchor_m`` y ``height_m``). ``ValueError`` si una forma no casa
+    o un número no es válido (errores del programa)."""
+    tolerance = _number(tolerance_m, "la tolerancia del terraplén", zero=True)
+    height = _number(height_m, "la altura de banco", zero=False)
+    anchor = float(anchor_m)
+    if not math.isfinite(anchor):
+        raise ValueError(f"el ancla de las rodajas debe ser un número finito, no {anchor_m!r}")
+    rows, cols = inserted.rows, inserted.cols
+    before = _window(start, grid, "la corta sin rampa", rows, cols)
+    ground = _window(terrain, grid, "el terreno de partida", rows, cols)
+    after = _window(inserted.surface, grid, "la superficie con la rampa", rows, cols)
+    hump = np.asarray(inserted.hump, dtype=bool)
+    placed = np.where(hump, np.asarray(inserted.hump_top, dtype=np.float64), after)  # la superficie antes del caballón
+    band = np.asarray(inserted.band, dtype=bool)
+    support = before if inserted.mode == "widen" else ground
+    with np.errstate(invalid="ignore"):
+        valid = np.isfinite(before) & np.isfinite(placed)
+        down = valid & (placed < before)
+        up = valid & (placed > before) if inserted.mode == "inside" else np.zeros_like(valid)
+        raised = np.fmin(placed, ground)  # lo que se deja no pasa del terreno (sin dato de terreno, no hay tope)
+        flagged = band & np.isfinite(after) & np.isfinite(support) & (after - support > tolerance)
+        lowered = hump & np.isfinite(after)
+    pieces = {"cut": (before[down], placed[down]), "left": (raised[up], before[up]), "hump": (placed[lowered], after[lowered]),
+              "fill": (after[flagged], support[flagged])}
+    area = grid.dx * grid.dy
+    found: dict[int, dict[str, float]] = {}
+    for kind, (upper, lower) in pieces.items():
+        levels, volumes = bench_volumes(upper, lower, area, anchor, height)
+        for level, volume in zip(levels[:-1].tolist(), volumes.tolist(), strict=True):
+            if volume > 0.0:
+                found.setdefault(int(round((level - anchor) / height)), dict.fromkeys(_VOLUME_KINDS, 0.0))[kind] += volume
+    benches = tuple(BenchVolumes(anchor + k * height, anchor + (k + 1) * height, *(found[k][kind] for kind in _VOLUME_KINDS))
+                    for k in sorted(found))
+    return RampVolumes(benches)
+
+
+def crown_setback_m(inserted: Inserted, grid: Grid, *, start: np.ndarray, terrain: np.ndarray) -> float | None:
+    """El retranqueo máximo de la coronación por la rampa insertada ``inserted`` (RF-032-19; el método, en el módulo), con la corta sin rampa
+    ``start`` y el terreno de partida ``terrain`` (m, de la forma de ``grid``): m, a ≤ una celda; 0 si la rampa no la retranquea; ``None`` si
+    no hay corta en la ventana con la que medirlo. ``ValueError`` si una forma no casa."""
+    pad = int(math.ceil(float(inserted.reach_m) / grid.dx)) + 1
+    r0, r1, _ = inserted.rows.indices(grid.nrows)
+    c0, c1, _ = inserted.cols.indices(grid.ncols)
+    rows = slice(max(r0 - pad, 0), min(r1 + pad, grid.nrows))
+    cols = slice(max(c0 - pad, 0), min(c1 + pad, grid.ncols))
+    before = _window(start, grid, "la corta sin rampa", rows, cols)
+    ground = _window(terrain, grid, "el terreno de partida", rows, cols)
+    after = _window(inserted.surface, grid, "la superficie con la rampa", rows, cols)
+    with np.errstate(invalid="ignore"):
+        old = np.isfinite(before) & np.isfinite(ground) & (ground - before > FLAT_TOL_M)
+        fresh = np.isfinite(after) & np.isfinite(ground) & (ground - after > FLAT_TOL_M) & ~old
+    if not fresh.any():
+        return 0.0
+    padded = np.pad(old, 1, constant_values=False)
+    edge = old & ~(padded[:-2, 1:-1] & padded[2:, 1:-1] & padded[1:-1, :-2] & padded[1:-1, 2:])  # lo más próximo de fuera está en su borde
+    if not edge.any():
+        return None
+    scale = np.array([grid.dy, grid.dx])
+    return float(_nearest(np.argwhere(fresh) * scale, np.argwhere(edge) * scale, math.inf).max())
+
+
+def figures(pit_code: str, axis: GuideAxis, band: GuideBand, inserted: Inserted, grid: Grid, *, deviation_m: float, start: np.ndarray,
+            terrain: np.ndarray, tolerance_m: float, anchor_m: float, height_m: float) -> GuideFigures:
+    """**A10** (RF-032-19, RF-032-20): las cifras de la rampa por guía del eje ``axis`` con su banda ``band``, insertada (``inserted``) en la
+    corta ``pit_code`` (``PIT-001``) sin rampa ``start`` con el terreno de partida ``terrain`` en ``grid``: :func:`axis_figures` (con el
+    desvío real del asiento ``deviation_m``), :func:`crown_setback_m` y los totales de :func:`ramp_volumes` (con la tolerancia del terraplén
+    ``tolerance_m`` y las rodajas ``anchor_m`` y ``height_m`` de la corta), con su ámbito ``{"pit": pit_code, "ramp": axis.code}``.
+    ``ValueError`` si una forma no casa o un número no es válido (errores del programa)."""
+    values: dict[str, float | int | None] = axis_figures(axis, band, deviation_m=deviation_m)
+    values["des.pit_guide_setback_m"] = crown_setback_m(inserted, grid, start=start, terrain=terrain)
+    volumes = ramp_volumes(inserted, grid, start=start, terrain=terrain, tolerance_m=tolerance_m, anchor_m=anchor_m, height_m=height_m)
+    values.update({f"des.pit_guide_{kind}_m3": getattr(volumes, f"{kind}_m3") for kind in _VOLUME_KINDS})
+    ordered = {key: values[key] for key in FIGURE_KEYS}
+    return GuideFigures(MappingProxyType(ordered), volumes.benches, pit_guide_figures(pit_code, axis.code, ordered))

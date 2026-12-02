@@ -401,6 +401,9 @@ __all__ = [
     "PIT_EXPANDED_ROLE",
     "PIT_EXPANDED_TABLE",
     "PIT_FIGURES",
+    "PIT_GUIDE_FIGURES",
+    "PIT_GUIDE_PIT_SCOPE_KEY",
+    "PIT_GUIDE_RAMP_SCOPE_KEY",
     "PIT_FINDINGS_ROLE",
     "PIT_FINDINGS_TABLE",
     "PIT_LAYER",
@@ -648,6 +651,8 @@ __all__ = [
     "dump_layer_inputs",
     "dump_layer_settings",
     "pit_figures",
+    "pit_guide_figure_scope",
+    "pit_guide_figures",
     "dump_capacity_figures",
     "dump_figure_scope",
     "dump_figures",
@@ -1586,6 +1591,35 @@ PIT_EXPAND_FIGURES: tuple[FigureDef, ...] = (PIT_FIGURES[3], PIT_FIGURES[4])
 """Las cifras de ``des.pit_expand``: la longitud del pie y de la cresta del banco expandido (las mismas dos claves de la corta, con el ámbito
 del nombre de la operación: no es una entidad)."""
 
+# Las cifras de la rampa por guía (spec 032, T13; plan 032 §5.4 A10; RF-032-19, 20): las da ``des.pit`` por cada rampa por guía, con el ámbito
+# de :func:`pit_guide_figure_scope`.
+PIT_GUIDE_FIGURES: tuple[FigureDef, ...] = (
+    FigureDef("des.pit_guide_axis_m", "m", "Length of the axis of the guided ramp"),
+    FigureDef("des.pit_guide_ramp_m", "m", "Length with gradient of the guided ramp"),
+    FigureDef("des.pit_guide_landings_m", "m", "Length of the landings of the guided ramp"),
+    FigureDef("des.pit_guide_z_start_m", "m", "Level of the guided ramp at its start", allow_negative=True),
+    FigureDef("des.pit_guide_z_end_m", "m", "Level of the guided ramp at its end", allow_negative=True),
+    FigureDef("des.pit_guide_gradient_mean_pct", "%", "Mean gradient of the guided ramp"),
+    FigureDef("des.pit_guide_gradient_max_pct", "%", "Maximum gradient of the guided ramp"),
+    FigureDef("des.pit_guide_radius_min_m", "m", "Minimum radius of the guided ramp"),
+    FigureDef("des.pit_guide_switchbacks", "-", "Switchbacks of the guided ramp"),
+    FigureDef("des.pit_guide_landings", "-", "Landings of the guided ramp"),
+    FigureDef("des.pit_guide_turnouts", "-", "Turnouts of the guided ramp"),
+    FigureDef("des.pit_guide_deviation_m", "m", "Largest deviation of the guided ramp from its guide"),
+    FigureDef("des.pit_guide_setback_m", "m", "Largest setback of the crown of the pit by the guided ramp"),
+    FigureDef("des.pit_guide_cut_m3", "m3", "Extra cut of the guided ramp"),
+    FigureDef("des.pit_guide_left_m3", "m3", "Volume left by the guided ramp"),
+    FigureDef("des.pit_guide_hump_m3", "m3", "Volume of the lowered hump of the guided ramp"),
+    FigureDef("des.pit_guide_fill_m3", "m3", "Fill of the guided ramp"),
+)
+"""Las cifras de cada rampa por guía de una corta (RF-032-19, RF-032-20; plan 032 §5.4 A10), con el ámbito ``{"pit": PIT-nnn, "ramp": código}``
+(:func:`pit_guide_figures`): la longitud del eje, la de los tramos con pendiente y la de los rellanos (intermedios y final), las cotas de arranque y de
+llegada (admiten negativos), la pendiente media y la máxima, el radio mínimo (las curvas y las revueltas; no existe sin ellas), cuántas revueltas,
+rellanos y apartaderos, el desvío máximo real del asiento respecto de la guía, el retranqueo máximo de la coronación y los cuatro volúmenes: el
+desmonte de más, lo que se deja («dentro»), el caballón rebajado y el terraplén (con la tolerancia de D-8, el de los hallazgos). El volumen de la
+corta con las rampas es ``des.pit_cut_m3`` de la corta sobre su superficie con ellas; el reparto por banco de los volúmenes, el de
+``pit_guide_report.RampVolumes``."""
+
 # Las cifras del destino del estéril y de su estado por periodo (spec 031, T03; plan 031 §5.2.3; RF-031-19).
 DUMP_FIGURES: tuple[FigureDef, ...] = (
     FigureDef("des.dump_volume_m3", "m3", "Volume of the dump"),
@@ -1823,7 +1857,7 @@ PIT_RAMP_COMMAND = "geoblender.des_edit_pit_ramp"
 «Expandir banco…» ya es real desde T32b."""
 PIT_OPERATION_TYPES: tuple[OperationType, ...] = (
     OperationType(PIT, "Pit", (ENTITY_SURFACE_GRID, ENTITY_TABLE, PIT_POLYLINES_TABLE, PIT_SKYLINE_TABLE, PIT_RAMPS_TABLE,
-                               PIT_FINDINGS_TABLE, PIT_BENCHES_TABLE, ENTITY_REPORT_TABLE), (), (*PIT_FIGURES, *SUPPORT_FIGURES),
+                               PIT_FINDINGS_TABLE, PIT_BENCHES_TABLE, ENTITY_REPORT_TABLE), (), (*PIT_FIGURES, *PIT_GUIDE_FIGURES, *SUPPORT_FIGURES),
                   (PIT_COMMAND,)),
     OperationType(PIT_EXPAND, "Expand a bench", (PIT_EXPANDED_TABLE,), (), PIT_EXPAND_FIGURES, (PIT_EXPAND_COMMAND,)),
     OperationType(PIT_LAYER, "Layers of the pits", (PIT_LAYER_TABLE, PIT_SKY_LAYER_TABLE), (), (), (PIT_LAYER_COMMAND,),
@@ -4521,6 +4555,29 @@ def pit_figures(name: str, code: str, values: Mapping[str, float | None]) -> tup
     las demás, no, ni NaN ni infinitas, y los recuentos (bancos, partes, hallazgos) son enteros (``ValueError``)."""
     _typed_code(code, "pit", "una corta")
     return _entity_figures(PIT_FIGURES, "una corta", name, code, values)
+
+
+PIT_GUIDE_PIT_SCOPE_KEY = "pit"
+PIT_GUIDE_RAMP_SCOPE_KEY = "ramp"
+"""Las claves del ámbito de una cifra de una rampa por guía (plan 032 §5.2): el código de la corta (``PIT-001``) y el de la rampa (``rampa_1``)."""
+
+
+def pit_guide_figure_scope(pit_code: str, ramp_code: str) -> dict[str, str]:
+    """El ámbito de una cifra de la rampa por guía ``ramp_code`` de la corta ``pit_code`` (spec 032, T13; RF-032-19, 20): ``{"pit": "PIT-001",
+    "ramp": "rampa_1"}``. ``ValueError`` si ``pit_code`` no es el código de una corta o ``ramp_code`` no es ``[a-z][a-z0-9_]*`` (errores del
+    programa)."""
+    _typed_code(pit_code, "pit", "una corta")
+    if not is_code(ramp_code):
+        raise ValueError(f"el código de la rampa {ramp_code!r} no es [a-z][a-z0-9_]* (ADR-0027)")
+    return {PIT_GUIDE_PIT_SCOPE_KEY: pit_code, PIT_GUIDE_RAMP_SCOPE_KEY: ramp_code}
+
+
+def pit_guide_figures(pit_code: str, ramp_code: str, values: Mapping[str, float | None]) -> tuple[FigureSpec, ...]:
+    """Las cifras CALCULADO de la rampa por guía ``ramp_code`` de la corta ``pit_code`` (spec 032, T13; RF-032-19, RF-032-20; plan 032 §5.4 A10),
+    con el ámbito de :func:`pit_guide_figure_scope`, en el orden de :data:`PIT_GUIDE_FIGURES` y con su unidad: ``values`` da cada una por su clave
+    (las diecisiete, ninguna de más ni de menos; ``None`` la que no existe: sin curvas ni revueltas no hay radio mínimo, y no se registra). Las
+    cotas admiten negativos; las demás, no, ni NaN ni infinitas, y los recuentos son enteros (``ValueError``)."""
+    return _scoped_figures(PIT_GUIDE_FIGURES, "una rampa por guía", ramp_code, pit_guide_figure_scope(pit_code, ramp_code), values)
 
 
 # --- Las cifras del destino del estéril (spec 031, T03; RF-031-19) ---------------------------------------------------------------------

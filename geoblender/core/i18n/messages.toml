@@ -11972,6 +11972,57 @@ es = "Volumen de la banda de las rampas de la corta"
 ["Findings of the pit"]
 es = "Hallazgos de la corta"
 
+["Length of the axis of the guided ramp"]
+es = "Longitud del eje de la rampa por guía"
+
+["Length with gradient of the guided ramp"]
+es = "Longitud con pendiente de la rampa por guía"
+
+["Length of the landings of the guided ramp"]
+es = "Longitud de los rellanos de la rampa por guía"
+
+["Level of the guided ramp at its start"]
+es = "Cota de arranque de la rampa por guía"
+
+["Level of the guided ramp at its end"]
+es = "Cota de llegada de la rampa por guía"
+
+["Mean gradient of the guided ramp"]
+es = "Pendiente media de la rampa por guía"
+
+["Maximum gradient of the guided ramp"]
+es = "Pendiente máxima de la rampa por guía"
+
+["Minimum radius of the guided ramp"]
+es = "Radio mínimo de la rampa por guía"
+
+["Switchbacks of the guided ramp"]
+es = "Revueltas de la rampa por guía"
+
+["Landings of the guided ramp"]
+es = "Rellanos de la rampa por guía"
+
+["Turnouts of the guided ramp"]
+es = "Apartaderos de la rampa por guía"
+
+["Largest deviation of the guided ramp from its guide"]
+es = "Desvío máximo de la rampa por guía respecto de su guía"
+
+["Largest setback of the crown of the pit by the guided ramp"]
+es = "Retranqueo máximo de la coronación de la corta por la rampa por guía"
+
+["Extra cut of the guided ramp"]
+es = "Desmonte de más de la rampa por guía"
+
+["Volume left by the guided ramp"]
+es = "Volumen que deja la rampa por guía"
+
+["Volume of the lowered hump of the guided ramp"]
+es = "Volumen del caballón rebajado de la rampa por guía"
+
+["Fill of the guided ramp"]
+es = "Terraplén de la rampa por guía"
+
 ["Base bench profile of the pit of a sector"]
 es = "Perfil de banco base de la corta de un sector"
 
