@@ -1,0 +1,947 @@
+# Catálogo de comandos de Geoblender (spec 003). Lo que no tiene casa en un menú de la barra:
+# «Geoblender ▾» (la barra en modo Blender y el nivel E; BS §3 y §4), los comandos nativos
+# del acceso rápido y los auxiliares internos de la interfaz (kind = internal; BS §7.1).
+# Las claves son las de los comandos del catálogo (bl_idname o clase, con ?prop=valor si fijan
+# propiedades): cada sitio referencia el comando, nunca lo copia (RF-003-06, BS §7.1).
+
+[[menu]]
+id = "GEOBLENDER_MT_ui_geoblender"
+label.en = "Geoblender"
+label.es = "Geoblender"
+description.en = "All the Geoblender menus: in Blender mode and in the narrowest level of the bar"
+description.es = "Todos los menús de Geoblender: en modo Blender y en el nivel más estrecho de la barra"
+icon = "gb_logo"
+entry = "003"
+action = "S"
+frequency = 2
+
+# (sin rótulo) --------------------------------------------------------------------------
+[[menu.group]]
+
+[[menu.group.item]]
+mirror = "GEOBLENDER_MT_ui_project"
+
+[[menu.group.item]]
+mirror = "GEOBLENDER_MT_ui_topography"
+
+[[menu.group.item]]
+mirror = "GEOBLENDER_MT_ui_drillholes"
+
+[[menu.group.item]]
+mirror = "GEOBLENDER_MT_ui_geology"
+
+[[menu.group.item]]
+mirror = "GEOBLENDER_MT_ui_blocks"
+
+[[menu.group.item]]
+mirror = "GEOBLENDER_MT_ui_optimization"
+
+[[menu.group.item]]
+mirror = "GEOBLENDER_MT_ui_design"
+
+[[menu.group.item]]
+mirror = "GEOBLENDER_MT_ui_reclamation"
+
+[[menu.group.item]]
+mirror = "GEOBLENDER_MT_ui_volumetrics"
+
+[[menu.group.item]]
+mirror = "GEOBLENDER_MT_ui_scheduling"
+
+[[menu.group.item]]
+mirror = "GEOBLENDER_MT_ui_drawings"
+
+[[menu.group.item]]
+mirror = "GEOBLENDER_MT_ui_tools"
+
+[[menu.group.item]]
+mirror = "GEOBLENDER_MT_ui_help"
+
+[[command]]
+key = "ed.undo"
+label.en = "Undo"
+label.es = "Deshacer"
+description.en = "Undo the last change in Blender; it does not undo calculations already written to the project (Project ▸ Control ▸ Provenance and log ▸ Undo calculation)"
+description.es = "Deshace el último cambio en Blender; no deshace los cálculos ya escritos en el proyecto (Proyecto ▸ Control ▸ Procedencia y registro ▸ Deshacer cálculo)"
+entry = "Blender"
+action = "A"
+frequency = 3
+icon_fallback = "LOOP_BACK"
+
+[[command]]
+key = "ed.redo"
+label.en = "Redo"
+label.es = "Rehacer"
+description.en = "Redo what was undone in Blender"
+description.es = "Rehace lo deshecho en Blender"
+entry = "Blender"
+action = "A"
+frequency = 2
+icon_fallback = "LOOP_FORWARDS"
+
+[[command]]
+key = "geoblender.ui_call_pie"
+kind = "internal"
+label.en = "Pie menu"
+label.es = "Menú circular"
+description.en = "Open a Geoblender pie menu (only in Geoblender mode)"
+description.es = "Abre un menú circular de Geoblender (solo en modo Geoblender)"
+entry = "003"
+action = "A"
+frequency = 3
+
+[[command]]
+key = "geoblender.ui_call_panel"
+kind = "internal"
+label.en = "Floating panel"
+label.es = "Panel flotante"
+description.en = "Open a Geoblender panel at the cursor (only in Geoblender mode)"
+description.es = "Abre un panel de Geoblender junto al cursor (solo en modo Geoblender)"
+entry = "003"
+action = "A"
+frequency = 2
+
+[[command]]
+key = "geoblender.ui_call_context_menu"
+kind = "internal"
+label.en = "Menu of the active type"
+label.es = "Menú del tipo activo"
+description.en = "Open under the cursor the menu of the type of the active object"
+description.es = "Abre bajo el cursor el menú del tipo del objeto activo"
+entry = "003"
+action = "A"
+frequency = 2
+
+[[command]]
+key = "geoblender.ui_toggle_context_pin"
+kind = "internal"
+label.en = "Pin the context"
+label.es = "Fijar el contexto"
+description.en = "Keep the menu and the tab of the current item although the selection changes"
+description.es = "Mantiene el menú y la pestaña del elemento actual aunque cambie la selección"
+entry = "003"
+action = "T"
+frequency = 1
+icon_fallback = "UNPINNED"
+
+[[command]]
+key = "geoblender.ui_show_context_panel"
+kind = "internal"
+label.en = "Parameters…"
+label.es = "Parámetros…"
+description.en = "Parameters of the active item"
+description.es = "Parámetros del elemento activo"
+entry = "003"
+action = "P"
+frequency = 1
+
+[[command]]
+key = "geoblender.core_clear_notices"
+kind = "internal"
+label.en = "Dismiss notices"
+label.es = "Descartar avisos"
+description.en = "Dismiss the pending notices of the project"
+description.es = "Descarta los avisos pendientes del proyecto"
+entry = "002"
+action = "A"
+frequency = 1
+
+# Orden interna de los trabajos en segundo plano (spec 006, T57; RF-004-07): lleva al registro
+# de Blender lo que se dice desde un temporizador (la operación de un trabajo que no se hizo).
+
+[[command]]
+key = "geoblender.jobs_report"
+kind = "internal"
+label.en = "Report of a job"
+label.es = "Informe de un trabajo"
+description.en = "Show a message of a background job in Blender's reports"
+description.es = "Muestra un mensaje de un trabajo en segundo plano en el registro de Blender"
+entry = "004"
+action = "A"
+frequency = 0
+
+# Órdenes internas de la procedencia (spec 008, plan §5.3.2): las abren sus paneles
+# (parámetros, entradas, lo obsoleto) y sus avisos, no un menú de la barra.
+
+[[command]]
+key = "geoblender.core_set_parameter"
+kind = "internal"
+label.en = "Change parameter…"
+label.es = "Cambiar parámetro…"
+description.en = "Change the value, type, source or decider of a project parameter, with a reason; from a divergence notice, filled in with the calculated figure"
+description.es = "Cambia el valor, el tipo, el origen o el decisor de un parámetro del proyecto, con un motivo; desde un aviso de divergencia, sale relleno con la cifra calculada"
+entry = "008"
+action = "D"
+frequency = 2
+
+[[command]]
+key = "geoblender.core_confirm_parameter"
+kind = "internal"
+label.en = "Confirm parameter"
+label.es = "Confirmar parámetro"
+description.en = "Confirm a parameter marked «unconfirmed» or «review»"
+description.es = "Confirma un parámetro marcado «sin confirmar» o «revisar»"
+entry = "008"
+action = "A"
+frequency = 1
+
+[[command]]
+key = "geoblender.core_resolve_input"
+kind = "internal"
+label.en = "Decide on a changed input…"
+label.es = "Decidir sobre una entrada cambiada…"
+description.en = "Update the input from its source, keep the copy already imported or cancel"
+description.es = "Actualiza la entrada desde su fuente, mantiene la copia ya importada o cancela"
+entry = "008"
+action = "D"
+frequency = 2
+
+[[command]]
+key = "geoblender.core_discard_input"
+kind = "internal"
+label.en = "Discard input…"
+label.es = "Descartar entrada…"
+description.en = "Discard an input imported by mistake, with a reason: nothing is deleted and it stays in the register"
+description.es = "Descarta una entrada importada por error, con un motivo: no se borra nada y sigue en el registro"
+entry = "008"
+action = "D"
+frequency = 1
+
+[[command]]
+key = "geoblender.core_edit_input"
+kind = "internal"
+label.en = "Edit input…"
+label.es = "Editar entrada…"
+description.en = "Logical name and delivery data (date and who delivers it) of an input; its content does not change"
+description.es = "Nombre lógico y datos de entrega (fecha y quién la entrega) de una entrada; su contenido no cambia"
+entry = "008"
+action = "D"
+frequency = 1
+
+[[command]]
+key = "geoblender.core_resolve_dataset"
+kind = "internal"
+label.en = "Decide on a dataset edited outside…"
+label.es = "Decidir sobre un dato editado fuera…"
+description.en = "Accept the external edit with a reason, recompute or reimport a blocked or missing dataset; a damaged one can only be reimported"
+description.es = "Acepta con un motivo la edición externa, recalcula o reimporta un dato bloqueado o que falta; uno dañado solo se puede reimportar"
+entry = "008"
+action = "D"
+frequency = 1
+
+[[command]]
+key = "geoblender.core_accept_review"
+kind = "internal"
+label.en = "Accept as good…"
+label.es = "Dar por buena…"
+description.en = "Accept, with a reason, an operation that awaits manual review: what depends on it can then be recomputed"
+description.es = "Da por buena, con un motivo, una operación que espera revisión a mano: lo que depende de ella se puede recalcular después"
+entry = "008"
+action = "D"
+frequency = 1
+
+[[command]]
+key = "geoblender.core_resolve_unregistered"
+kind = "internal"
+label.en = "Unregistered layer or file…"
+label.es = "Capa o fichero sin registrar…"
+description.en = "Register as an input a layer created in the project from QGIS, or ignore it or a file left there by hand"
+description.es = "Registra como entrada una capa creada en el proyecto desde QGIS, o la ignora, o ignora un fichero dejado a mano"
+entry = "008"
+action = "D"
+frequency = 1
+
+[[command]]
+key = "geoblender.core_cancel_checks"
+kind = "internal"
+label.en = "Cancel the checks"
+label.es = "Cancelar las comprobaciones"
+description.en = "Stop the project checks and the hashes in progress"
+description.es = "Para las comprobaciones del proyecto y los hashes en curso"
+entry = "008"
+action = "A"
+frequency = 1
+
+# Órdenes internas de la vista regenerable (spec 010, plan §5.3.3, D-18): las abren el aviso de
+# una vista cargada sin su proyecto y el panel Proyecto, no un menú de la barra.
+
+[[command]]
+key = "geoblender.core_open_view_project"
+kind = "internal"
+label.en = "Open the project of this view"
+label.es = "Abrir el proyecto de esta vista"
+description.en = "Look for the project of the loaded view, where the view saved it or among the recent projects of this computer, and open it with its lock, read-only and migration rules"
+description.es = "Busca el proyecto de la vista cargada, donde lo guardó la vista o entre los proyectos recientes de este equipo, y lo abre con sus reglas de cerrojo, solo lectura y migración"
+entry = "010"
+action = "D"
+frequency = 1
+
+[[command]]
+key = "geoblender.core_locate_project"
+kind = "internal"
+label.en = "Locate the project…"
+label.es = "Localizar el proyecto…"
+description.en = "Choose the folder of the project of the loaded view when it is not found: only a project with the identity of the view is opened"
+description.es = "Elige la carpeta del proyecto de la vista cargada cuando no se encuentra: solo abre un proyecto con la identidad de la vista"
+entry = "010"
+action = "D"
+frequency = 1
+
+# Orden interna de las decisiones de la propiedad (spec 009, plan §5.3.5, D-38): la abre
+# «Registrar decisión…» de la ventana Encargos y decisiones de la propiedad, no un menú de la
+# barra.
+
+[[command]]
+key = "geoblender.core_add_decision"
+kind = "internal"
+label.en = "Register decision…"
+label.es = "Registrar decisión…"
+description.en = "Record a decision of the owner (who decides, when, what and its document or reference) and the parameters and versions it affects"
+description.es = "Registra una decisión de la propiedad (quién decide, cuándo, qué y su documento o referencia) y los parámetros y versiones a los que afecta"
+entry = "009"
+action = "D"
+frequency = 1
+
+# Órdenes internas de la cubicación (spec 011, plan §5.3.4, D-36): las abre la ventana de
+# Materiales y densidades… (T20) y el menú «Diferencia ▾» de una rejilla de diferencias
+# (T22: Exportar a GeoTIFF…), no un menú de la barra.
+
+[[command]]
+key = "geoblender.res_edit_column"
+kind = "internal"
+label.en = "Edit the materials column"
+label.es = "Editar la columna de materiales"
+description.en = "Add, remove or move a unit or a component of the materials column being edited (nothing is written until it is saved)"
+description.es = "Añade, quita o mueve una unidad o un componente de la columna de materiales en edición (no se escribe nada hasta guardarla)"
+entry = "011"
+action = "A"
+frequency = 2
+
+[[command]]
+key = "geoblender.res_save_materials"
+kind = "internal"
+label.en = "Save the column"
+label.es = "Guardar la columna"
+description.en = "Save the materials column being edited as the column of the project, with its record"
+description.es = "Guarda la columna de materiales en edición como la del proyecto, con su registro"
+entry = "011"
+action = "A"
+frequency = 2
+
+[[command]]
+key = "geoblender.res_apply_swell"
+kind = "internal"
+label.en = "Apply to all"
+label.es = "Aplicar a todas"
+description.en = "Give the swell factor K of this unit to every unit and component of the column, in one transaction"
+description.es = "Pone el esponjamiento K de esta unidad en todas las unidades y componentes de la columna, en una transacción"
+entry = "011"
+action = "D"
+frequency = 1
+
+[[command]]
+key = "geoblender.res_set_percentages"
+kind = "internal"
+label.en = "Percentages…"
+label.es = "Porcentajes…"
+description.en = "Percentages of the components of a compound unit, declared together: they must add up to 100 %"
+description.es = "Porcentajes de los componentes de una unidad compuesta, declarados juntos: tienen que sumar 100 %"
+entry = "011"
+action = "D"
+frequency = 1
+
+[[command]]
+key = "geoblender.res_export_difference"
+kind = "internal"
+label.en = "Export to GeoTIFF…"
+label.es = "Exportar a GeoTIFF…"
+description.en = "Write the registered difference grid as a deliverable GeoTIFF (it is not an operation: also from a superseded version and, outside the project, in read-only)"
+description.es = "Escribe la rejilla de diferencias registrada como GeoTIFF entregable (no es una operación: también de una versión superada y, fuera del proyecto, en solo lectura)"
+entry = "011"
+action = "D"
+frequency = 2
+
+# La ventana de la cubicación y su exportación (T25; plan §5.3.4, D-29, D-37): las abren N ▸
+# Proyecto ▸ Cubicaciones y la propia ventana, no un menú de la barra.
+
+[[command]]
+key = "geoblender.res_show_volumetrics"
+kind = "internal"
+label.en = "Cubications window"
+label.es = "Ventana de las cubicaciones"
+description.en = "Open the window of the cubications of the active version with the table of the chosen one (it reads what is registered: also in read-only and from a superseded version)"
+description.es = "Abre la ventana de las cubicaciones de la versión activa con la tabla de la elegida (lee lo registrado: también en solo lectura y de una versión superada)"
+entry = "011"
+action = "P"
+frequency = 2
+
+[[command]]
+key = "geoblender.res_export_csv"
+kind = "internal"
+label.en = "Export CSV…"
+label.es = "Exportar CSV…"
+description.en = "Write the registered cubication as a CSV for Excel in Spanish (it is not an operation: also from a superseded version and, outside the project, in read-only)"
+description.es = "Escribe la cubicación registrada como CSV para Excel en español (no es una operación: también de una versión superada y, fuera del proyecto, en solo lectura)"
+entry = "011"
+action = "D"
+frequency = 2
+
+# Órdenes internas de los límites y las restricciones (spec 012, plan §5.3.4, D-38): las abre la
+# ventana de Límites… (T22), no un menú de la barra.
+
+[[command]]
+key = "geoblender.core_declare_limits"
+kind = "internal"
+label.en = "Declare the limits"
+label.es = "Declarar los límites"
+description.en = "Declare the legal limit and the action perimeter from polygon layers of the project, with their reason, decider, date and inward setback"
+description.es = "Declara el límite legal y el perímetro de actuación desde capas de polígonos del proyecto, con su motivo, su decisor, su fecha y su resguardo hacia dentro"
+entry = "012"
+action = "A"
+frequency = 2
+
+[[command]]
+key = "geoblender.core_go_to_place"
+kind = "internal"
+label.en = "Go to"
+label.es = "Ir a"
+description.en = "Frame the 3D View on a place of the report (absolute coordinates)"
+description.es = "Encuadra la Vista 3D en un lugar del informe (coordenadas absolutas)"
+entry = "012"
+action = "A"
+frequency = 1
+
+# Órdenes internas de las restricciones (spec 012, T23, plan §5.3.4, D-31): las abre la ventana de
+# Restricciones…, no un menú de la barra.
+
+[[command]]
+key = "geoblender.core_create_constraints"
+kind = "internal"
+label.en = "From a layer…"
+label.es = "Desde una capa…"
+description.en = "Create constraints from a layer of the project: a type for all of its entities or the field that gives it, with their name, reason, decider, date and setbacks"
+description.es = "Crea restricciones desde una capa del proyecto: un tipo para todas sus entidades o el campo que lo da, con su nombre, su motivo, su decisor, su fecha y sus resguardos"
+entry = "012"
+action = "D"
+frequency = 2
+
+[[command]]
+key = "geoblender.core_complete_constraint"
+kind = "internal"
+label.en = "Complete…"
+label.es = "Completar…"
+description.en = "Complete or edit a constraint: its type, name, reason, decider, date and the setbacks it lacks (a constraint drawn in QGIS receives its code)"
+description.es = "Completa o edita una restricción: su tipo, su nombre, su motivo, su decisor, su fecha y los resguardos que le faltan (una dibujada en QGIS recibe su código)"
+entry = "012"
+action = "D"
+frequency = 2
+
+[[command]]
+key = "geoblender.gis_export_constraint_masks"
+kind = "internal"
+label.en = "Export the masks…"
+label.es = "Exportar las máscaras…"
+description.en = "Write the class grid of the masks of the active version as a deliverable GeoTIFF with its legend (it is not an operation: also from a superseded version and, outside the project, in read-only)"
+description.es = "Escribe la rejilla de clases de las máscaras de la versión activa como un GeoTIFF entregable con su leyenda (no es una operación: también desde una versión superada y, fuera del proyecto, en solo lectura)"
+entry = "012"
+action = "D"
+frequency = 1
+
+# Órdenes internas de la búsqueda de intocables (spec 012, T24, plan §5.3.4): las abre la ventana
+# de Buscar elementos intocables por sector…, no un menú de la barra.
+
+[[command]]
+key = "geoblender.core_declare_sectors"
+kind = "internal"
+label.en = "Declare the sectors"
+label.es = "Declarar los sectores"
+description.en = "Declare the search sectors from a layer of polygons of the project and the field that names them, or use the action perimeter as the only sector"
+description.es = "Declara los sectores de búsqueda desde una capa de polígonos del proyecto y el campo que los nombra, o usa el perímetro de actuación como único sector"
+entry = "012"
+action = "A"
+frequency = 2
+
+[[command]]
+key = "geoblender.core_search_untouchables"
+kind = "internal"
+label.en = "Search"
+label.es = "Buscar"
+description.en = "Search the untouchable elements within the search distance of the chosen sector, in the chosen layers, in steps"
+description.es = "Busca los elementos intocables a la distancia de búsqueda del sector elegido, en las capas elegidas, por pasos"
+entry = "012"
+action = "A"
+frequency = 3
+
+[[command]]
+key = "geoblender.core_convert_hit"
+kind = "internal"
+label.en = "Convert into untouchable…"
+label.es = "Convertir en intocable…"
+description.en = "Create an untouchable constraint from the entity found, with its setback and its reason"
+description.es = "Crea una restricción intocable desde la entidad hallada, con su resguardo y su motivo"
+entry = "012"
+action = "D"
+frequency = 2
+
+[[command]]
+key = "geoblender.core_discard_hit"
+kind = "internal"
+label.en = "Discard…"
+label.es = "Descartar…"
+description.en = "Discard the entity found with a reason: it stays in the record of the search"
+description.es = "Descarta la entidad hallada con un motivo: queda en la constancia de la búsqueda"
+entry = "012"
+action = "D"
+frequency = 2
+
+[[command]]
+key = "geoblender.core_close_search"
+kind = "internal"
+label.en = "Close the search"
+label.es = "Cerrar la búsqueda"
+description.en = "Record the search of the sector as in force, with what was found, converted and discarded, who closed it and when"
+description.es = "Registra la búsqueda del sector como vigente, con lo hallado, lo convertido y lo descartado, quién la cierra y cuándo"
+entry = "012"
+action = "A"
+frequency = 2
+
+[[command]]
+key = "geoblender.core_save_client_marks"
+kind = "internal"
+label.en = "Save the marks"
+label.es = "Guardar las marcas"
+description.en = "Save the entities of a layer of the project as client intentions, with their role, date, document and decision: they never enter a mask"
+description.es = "Guarda las entidades de una capa del proyecto como intenciones del cliente, con su papel, fecha, documento y decisión: nunca entran en una máscara"
+entry = "012"
+action = "A"
+frequency = 2
+
+[[command]]
+key = "geoblender.core_convert_intention"
+kind = "internal"
+label.en = "Convert into constraint…"
+label.es = "Convertir en restricción…"
+description.en = "Create a constraint from a client intention, with the type, reason and decider that are declared: the intention does not change"
+description.es = "Crea una restricción desde una intención del cliente, con el tipo, el motivo y el decisor que se declaran: la intención no cambia"
+entry = "012"
+action = "D"
+frequency = 2
+
+# Diseño (spec 013, T22): la interna de «Perfiles de banco…» (de la «013» desde la T26).
+[[command]]
+key = "geoblender.des_save_bench_profile"
+kind = "internal"
+label.en = "Save profile…"
+label.es = "Guardar perfil…"
+description.en = "Create a bench profile, complete the values it lacks or rename it"
+description.es = "Crea un perfil de banco, completa los valores que le faltan o lo renombra"
+entry = "013"
+action = "P"
+frequency = 3
+
+# Diseño (spec 013, T23): la interna de «Sectores de diseño…» (de la «013» desde la T26).
+[[command]]
+key = "geoblender.des_set_sector_slope"
+kind = "internal"
+label.en = "Set the sector slope…"
+label.es = "Fijar el talud del sector…"
+description.en = "Set the maximum general slope that a sector imposes on the design"
+description.es = "Fija el talud general máximo que un sector impone al diseño"
+entry = "013"
+action = "P"
+frequency = 3
+
+# Diseño (spec 013, T28): la interna que exporta una rejilla del diseño; el botón está en la barra N
+# «Diseño», con el objeto de la rejilla activo.
+[[command]]
+key = "geoblender.des_export_design_grid"
+kind = "internal"
+label.en = "Export grid to GeoTIFF…"
+label.es = "Exportar rejilla a GeoTIFF…"
+description.en = "Write a registered grid of the design (envelope, design surface or berm elevations) as a deliverable GeoTIFF (it is not an operation: also from a superseded version and, outside the project, in read-only)"
+description.es = "Escribe una rejilla registrada del diseño (envolvente, superficie de diseño o cotas de berma) como GeoTIFF entregable (no es una operación: también de una versión superada y, fuera del proyecto, en solo lectura)"
+entry = "013"
+action = "D"
+frequency = 2
+
+# Diseño (spec 013, T44): la interna de «Declarar de nuevo desde una capa…» de «Sectores de diseño…»:
+# lanza la declaración de la 012 (geoblender.core_declare_sectors) y vuelve a leer la ventana.
+[[command]]
+key = "geoblender.des_declare_sectors"
+kind = "internal"
+label.en = "Declare the sectors again"
+label.es = "Declarar de nuevo los sectores"
+description.en = "Declare the sectors again from the layer of polygons of the window and read the design sectors again"
+description.es = "Declara de nuevo los sectores desde la capa de polígonos de la ventana y vuelve a leer los sectores de diseño"
+entry = "013"
+action = "A"
+frequency = 2
+
+# Entidades de diseño (spec 015, T25; RF-015-17): descartar una entidad y dar por bueno lo que perdió su apoyo. Internas: están en
+# el menú «Entidad ▾» (T31; RF-015-28).
+[[command]]
+key = "geoblender.des_entity_discard"
+kind = "internal"
+label.en = "Discard…"
+label.es = "Descartar…"
+description.en = "Discard a design entity: it stays in the project as a record, nothing is deleted, and what rests on it is left as «support removed»"
+description.es = "Descarta una entidad de diseño: queda en el proyecto como registro, no se borra nada y lo que se apoya en ella queda como «apoyo retirado»"
+entry = "015"
+action = "D"
+frequency = 1
+
+[[command]]
+key = "geoblender.des_entity_release_support"
+kind = "internal"
+label.en = "Release the support…"
+label.es = "Soltar el apoyo…"
+description.en = "Give as good what lost its support because an entity was discarded: it is repeated without that support, with a reason that is recorded"
+description.es = "Da por bueno lo que perdió su apoyo porque se descartó una entidad: se repite sin ese apoyo, con un motivo que queda registrado"
+entry = "015"
+action = "D"
+frequency = 1
+
+# Lo que sigue a cambiar un parámetro de una entidad (spec 015, T43; RF-015-10, RF-015-27; hallazgos E-2 y E-4): interna, sin menú;
+# la lanza «Cambiar parámetro…» con el cambio ya escrito.
+[[command]]
+key = "geoblender.des_entity_refresh"
+kind = "internal"
+label.en = "Update the entity constraints and layer"
+label.es = "Poner al día las restricciones y la capa de las entidades"
+description.en = "Bring up to date the constraints declared by the design entities, the masks and the entity layer of the active version after one of them changed"
+description.es = "Pone al día las restricciones que declaran las entidades de diseño, las máscaras y la capa de entidades de la versión activa tras cambiar una"
+entry = "015"
+action = "A"
+frequency = 1
+
+# Traer las entidades de otra versión (spec 015, T26; RF-015-18): interna, en el menú «Entidad ▾» (T31).
+[[command]]
+key = "geoblender.des_entity_bring"
+kind = "internal"
+label.en = "Bring the entities of…"
+label.es = "Traer las entidades de…"
+description.en = "Bring the entities of another version to the active one, without their results: they are left as «not calculated»"
+description.es = "Trae las entidades de otra versión a la activa, sin sus resultados: quedan «sin calcular»"
+entry = "015"
+action = "D"
+frequency = 1
+
+# La vista previa de una entidad (spec 015, T29; RF-015-26): interna, en el menú «Entidad ▾» (T31). El botón «Vista previa» del
+# diálogo de «Plataforma…» es la misma orden de la plataforma con la propiedad oculta ``preview``.
+[[command]]
+key = "geoblender.des_entity_preview"
+kind = "internal"
+label.en = "Preview of the entity"
+label.es = "Vista previa de la entidad"
+description.en = "Show, before calculating, the footprint of a platform, its axis with its sense, the levels at its ends, what rests on it and the constraints it will declare; the marks of a detection of stockpiles; the crown zone of a buttress; the origin, the destination and the corridor of a road, or its axis with its gradients"
+description.es = "Enseña, antes de calcular, la huella de una plataforma, su eje con su sentido, las cotas en sus extremos, lo que se le apoya y las restricciones que declarará; las marcas de una detección de acopios; la zona de coronación de un contrafuerte; el origen, el destino y el pasillo de una pista, o su eje con sus pendientes"
+entry = "015"
+action = "T"
+frequency = 2
+
+# El menú «Entidad ▾» (spec 015, T31; RF-015-28, RF-015-05; D-14): lo que se apoya en la entidad y insertar antes o después de otra.
+[[command]]
+key = "geoblender.des_entity_dependents"
+kind = "internal"
+label.en = "What rests on it"
+label.es = "Lo que se apoya en ella"
+description.en = "Show the single list of what rests on the entity or starts from its surface, with the volume that rests on it, and what the entity rests on"
+description.es = "Enseña la lista única de lo que se apoya en la entidad o parte de su superficie, con el volumen que se le apoya, y en qué se apoya ella"
+entry = "015"
+action = "P"
+frequency = 2
+
+# Calcular una entidad traída o heredada «sin calcular» (spec 015, T41; RF-015-18; hallazgo C-12): interna, en el menú «Entidad ▾».
+[[command]]
+key = "geoblender.des_entity_calculate"
+kind = "internal"
+label.en = "Calculate…"
+label.es = "Calcular…"
+description.en = "Calculate a design entity that has no result yet, brought from another version or inherited: with the parameters it has in the version, and what rests on it is detected again"
+description.es = "Calcula una entidad de diseño que aún no tiene resultado, traída de otra versión o heredada: con los parámetros que ya tiene en la versión, y se detecta de nuevo lo que se apoya en ella"
+entry = "015"
+action = "D"
+frequency = 1
+
+[[command]]
+key = "geoblender.des_entity_insert"
+kind = "internal"
+label.en = "Insert before or after…"
+label.es = "Insertar antes o después de…"
+description.en = "Insert a new platform before or after another entity of its chain: the one that follows starts from the new one and is left out of date with what follows it"
+description.es = "Inserta una plataforma nueva antes o después de otra entidad de su cadena: la que la sigue pasa a partir de la nueva y queda obsoleta con lo que la sigue"
+entry = "015"
+action = "D"
+frequency = 1
+
+# Las órdenes de acopios de la 016 (T20, T25 y T35; HU-016-1, HU-016-2): internas, las lanza «Acopio (detectar, retirar)…» (menú Diseño ▸
+# Pistas y entidades ▸ Entidades) y el menú «Entidad ▾»; son de la entrada 016, que las entrega con ese menú (T35).
+[[command]]
+key = "geoblender.des_detect_stockpiles"
+kind = "internal"
+label.en = "Detect stockpiles…"
+label.es = "Detectar acopios…"
+description.en = "Detect the stockpiles of a layer of marks on a surface of the project or of the active version: plane, footprint and volume of each one, and the candidates without a mark if you ask for them"
+description.es = "Detecta los acopios de una capa de marcas sobre una superficie del proyecto o de la versión activa: plano, huella y volumen de cada uno, y los candidatos sin marca si se piden"
+entry = "016"
+action = "D"
+frequency = 2
+
+[[command]]
+key = "geoblender.des_stockpile_candidates"
+kind = "internal"
+label.en = "Candidates of the stockpiles…"
+label.es = "Candidatos de los acopios…"
+description.en = "List the candidates of a detection of stockpiles with their footprint, area and volume, and convert each one into a stockpile or discard it with a reason; the detection is then recomputed"
+description.es = "Lista los candidatos de una detección de acopios con su huella, área y volumen, y convierte cada uno en acopio o lo descarta con un motivo; después se recalcula la detección"
+entry = "016"
+action = "D"
+frequency = 1
+
+[[command]]
+key = "geoblender.des_remove_stockpile"
+kind = "internal"
+label.en = "Remove a stockpile…"
+label.es = "Retirar un acopio…"
+description.en = "Remove a stockpile detected in the active version: its footprint goes down to its base, joined with the ground by a transition, and what rests on it is listed before calculating"
+description.es = "Retira un acopio detectado en la versión activa: deja su huella en su base, unida al terreno por una transición, y enseña antes de calcular lo que se le apoya"
+entry = "016"
+action = "D"
+frequency = 1
+
+# Las órdenes de pistas y rampas de la 017 (T29 a T33; HU-017-1 a HU-017-4; RF-017-07, RF-017-29): «Pista…», «Proponer el trazado…», «Accesibilidad de las pistas…», «Perfil de pista…» y «Exportar pista…» tienen
+# su casa en Diseño ▸ Pistas y entidades (07_design.toml, entrada 017: sustituyen a las tres provisionales de R-40, D-20); lo único que queda aquí es la interna de la ventana del perfil de pista.
+# Las internas de las ventanas de «Roseta de taludes…» y «Rampa…» de la 018 (T32; RF-018-07, RF-018-15): sus órdenes tienen su casa en Diseño ▸ Corta por bancos (07_design.toml).
+[[command]]
+key = "geoblender.des_save_pit_rose"
+kind = "internal"
+label.en = "Save slope rose…"
+label.es = "Guardar roseta de taludes…"
+description.en = "Create a slope rose, complete the ranges it lacks or rename it"
+description.es = "Crea una roseta de taludes, completa los rangos que le faltan o la renombra"
+entry = "018"
+action = "P"
+frequency = 1
+
+[[command]]
+key = "geoblender.des_save_pit_ramp"
+kind = "internal"
+label.en = "Save ramp…"
+label.es = "Guardar rampa…"
+description.en = "Create a ramp definition, complete the values it lacks or rename it"
+description.es = "Crea una definición de rampa, completa los valores que le faltan o la renombra"
+entry = "018"
+action = "P"
+frequency = 1
+
+[[command]]
+key = "geoblender.des_save_road_profile"
+kind = "internal"
+label.en = "Save road profile…"
+label.es = "Guardar perfil de pista…"
+description.en = "Create a road profile, complete the values it lacks or rename it"
+description.es = "Crea un perfil de pista, completa los valores que le faltan o lo renombra"
+entry = "017"
+action = "P"
+frequency = 1
+
+[[command]]
+key = "geoblender.ui_appearance_reset"
+kind = "internal"
+label.en = "Reset appearance"
+label.es = "Restablecer el aspecto"
+description.en = "Restore the default appearance of the element (or of a property). Only the appearance table of the project is written: the data, its versions and its provenance do not change"
+description.es = "Devuelve el aspecto predefinido al elemento (o a una propiedad). Solo se escribe la tabla de aspecto del proyecto: el dato, sus versiones y su procedencia no cambian"
+entry = "003"
+action = "A"
+frequency = 3
+
+[[command]]
+key = "geoblender.ui_appearance_flush"
+kind = "internal"
+label.en = "Save the pending appearance"
+label.es = "Guardar el aspecto pendiente"
+description.en = "Write now the appearance changes still waiting (they are written 0.5 s after the last change). Only the appearance table of the project is written"
+description.es = "Escribe ahora los cambios de aspecto que esperan (se escriben 0,5 s después del último cambio). Solo se escribe la tabla de aspecto del proyecto"
+entry = "003"
+action = "A"
+frequency = 3
+
+[[command]]
+key = "geoblender.ui_show_element"
+kind = "internal"
+label.en = "Show the element sheet"
+label.es = "Mostrar la ficha del elemento"
+description.en = "Show the sheet of the active element in the Properties editor (Object tab). Nothing is written"
+description.es = "Muestra la ficha del elemento activo en el editor de Propiedades (pestaña Objeto). No se escribe nada"
+entry = "003"
+action = "A"
+frequency = 3
+
+# Las órdenes internas del plan de avances (spec 022, T42; plan 022 §5.3.3 y §5.5): las lanzan los botones del panel «Plan de avances» (N ▸ Planificación; «Plan de avances…» lo abre), no un menú de la barra.
+[[command]]
+key = "geoblender.res_edit_plan_plan"
+kind = "internal"
+label.en = "Advances plan"
+label.es = "Plan de avances"
+description.en = "Create an advances plan or rename it: its code never changes"
+description.es = "Crea un plan de avances o lo renombra: su código no cambia nunca"
+entry = "R-50"
+action = "P"
+frequency = 1
+
+[[command]]
+key = "geoblender.res_edit_plan_period"
+kind = "internal"
+label.en = "Period"
+label.es = "Periodo"
+description.en = "Create a period of the advances plan or change it: its name, how it is defined and the share of each front in it"
+description.es = "Crea un periodo del plan de avances o lo cambia: su nombre, cómo se define y el reparto de cada frente en él"
+entry = "R-50"
+action = "P"
+frequency = 1
+
+[[command]]
+key = "geoblender.res_edit_plan_front"
+kind = "internal"
+label.en = "Mining front"
+label.es = "Frente"
+description.en = "Create a front of the advances plan or change it: its phases, how it advances, its start layer, its bench profile and its final surface"
+description.es = "Crea un frente del plan de avances o lo cambia: sus fases, cómo avanza, su capa de arranque, su perfil de banco y su superficie final"
+entry = "R-50"
+action = "P"
+frequency = 1
+
+[[command]]
+key = "geoblender.res_edit_plan_fill"
+kind = "internal"
+label.en = "Fill or dump"
+label.es = "Relleno o escombrera"
+description.en = "Declare a fill of the hole or a dump of the advances plan for a period: the surface it leaves at the end of the period"
+description.es = "Declara un relleno del hueco o una escombrera del plan de avances para un periodo: la superficie que deja al acabar el periodo"
+entry = "R-50"
+action = "P"
+frequency = 1
+
+[[command]]
+key = "geoblender.res_edit_plan_production"
+kind = "internal"
+label.en = "Production and restoration"
+label.es = "Producción y restauración"
+description.en = "Production of the advances plan (start date, magnitude and yearly production) or its restoration (lag, transition angle and turning radius)"
+description.es = "Producción del plan de avances (fecha de inicio, magnitud y producción por año) o su restauración (retraso, ángulo de transición y radio de revuelta)"
+entry = "R-50"
+action = "P"
+frequency = 1
+
+[[command]]
+key = "geoblender.res_remove_plan_item"
+kind = "internal"
+label.en = "Remove from the plan"
+label.es = "Quitar del plan"
+description.en = "Remove a plan, a period, a front, a fill or a dump from the advances plan (it cannot be undone with Ctrl+Z)"
+description.es = "Quita un plan, un periodo, un frente, un relleno o una escombrera del plan de avances (no se puede deshacer con Ctrl+Z)"
+entry = "R-50"
+action = "D"
+frequency = 1
+
+# La ventana de hallazgos de las fases y de los avances (spec 022, T44; RF-022-30): la abren el resumen de un cálculo, la ficha de una fase o de un avance y el panel del plan, no un menú de la barra.
+[[command]]
+key = "geoblender.res_show_plan_findings"
+kind = "internal"
+label.en = "Plan findings…"
+label.es = "Hallazgos del plan…"
+description.en = "Show the findings of the phases or of the advances, each one with «Go to»: it corrects and writes nothing"
+description.es = "Muestra los hallazgos de las fases o de los avances, cada uno con «Ir a»: no corrige ni escribe nada"
+entry = "R-50"
+action = "D"
+frequency = 1
+
+# Las órdenes internas del panel «Rellenos y escombreras» (spec 031, T30; plan 031 §5.3.3 y §5.5): las lanzan los botones del panel (N ▸ Planificación; «Gestor de rellenos…» lo abre), no un menú de la barra.
+[[command]]
+key = "geoblender.des_edit_dump"
+kind = "internal"
+label.en = "Waste dump"
+label.es = "Destino del estéril"
+description.en = "Change a value of a waste dump of the active version: its priority, its closing, its spill or its caps, with its type, its source and its reason"
+description.es = "Cambia un valor de un destino del estéril de la versión activa: su prioridad, su cierre, su derrame o sus topes, con su tipo, su origen y su motivo"
+entry = "031"
+action = "P"
+frequency = 1
+
+[[command]]
+key = "geoblender.res_edit_balance_plan"
+kind = "internal"
+label.en = "Balance plan"
+label.es = "Plan del balance"
+description.en = "Create a plan of the earthworks balance or rename it: its code never changes"
+description.es = "Crea un plan del balance de tierras o lo renombra: su código no cambia nunca"
+entry = "031"
+action = "P"
+frequency = 1
+
+[[command]]
+key = "geoblender.res_edit_balance_period"
+kind = "internal"
+label.en = "Period"
+label.es = "Periodo"
+description.en = "Create a period of the balance plan or change it: its name and where the waste of the period comes from"
+description.es = "Crea un periodo del plan del balance o lo cambia: su nombre y de dónde sale el estéril del periodo"
+entry = "031"
+action = "P"
+frequency = 1
+
+[[command]]
+key = "geoblender.res_edit_balance_opening"
+kind = "internal"
+label.en = "Open dumps"
+label.es = "Destinos abiertos"
+description.en = "Choose the dumps that are open in a period of the balance plan: a closed dump receives no waste in it"
+description.es = "Elige los destinos abiertos en un periodo del plan del balance: un destino cerrado no recibe estéril en él"
+entry = "031"
+action = "P"
+frequency = 1
+
+[[command]]
+key = "geoblender.res_edit_balance_adjustment"
+kind = "internal"
+label.en = "Surplus and re-excavation"
+label.es = "Excedentes y re-excavación"
+description.en = "Declare the surplus of the compensations and the internal re-excavation of a period of the balance plan, in cubic metres"
+description.es = "Declara los excedentes de las compensaciones y la re-excavación interna de un periodo del plan del balance, en metros cúbicos"
+entry = "031"
+action = "P"
+frequency = 1
+
+[[command]]
+key = "geoblender.res_edit_balance_use"
+kind = "internal"
+label.en = "Fill of another entity"
+label.es = "Relleno de otra entidad"
+description.en = "Choose the period in which what another entity of fill places counts in the balance plan"
+description.es = "Elige el periodo en que cuenta, en el plan del balance, lo que coloca otra entidad de relleno"
+entry = "031"
+action = "P"
+frequency = 1
+
+[[command]]
+key = "geoblender.res_remove_balance_item"
+kind = "internal"
+label.en = "Remove from the balance plan"
+label.es = "Quitar del plan del balance"
+description.en = "Remove a balance plan or one of its periods (it cannot be undone with Ctrl+Z)"
+description.es = "Quita un plan del balance o uno de sus periodos (no se puede deshacer con Ctrl+Z)"
+entry = "031"
+action = "D"
+frequency = 1
+
+[[command]]
+key = "geoblender.res_export_balance_csv"
+kind = "internal"
+label.en = "Export the balance…"
+label.es = "Exportar el balance…"
+description.en = "Write the registered earthworks balance as a CSV for Excel in Spanish (it is not an operation: also from a superseded version and, outside the project, in read-only)"
+description.es = "Escribe el balance de tierras registrado como CSV para Excel en español (no es una operación: también de una versión superada y, fuera del proyecto, en solo lectura)"
+entry = "031"
+action = "D"
+frequency = 1

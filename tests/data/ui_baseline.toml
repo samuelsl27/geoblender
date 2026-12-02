@@ -1,0 +1,131 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Lista base de la interfaz (spec 019, P-3): lo existente que aún no cumple cada regla de UI.
+# Solo puede BAJAR: una entrada ya corregida y no quitada hace fallar la prueba; la vacía la spec 020.
+
+[strings]
+# UI-08, RF-019-16: «idioma:texto -> regla» (tests/unit/test_ui_strings.py).
+entries = [
+    "en:Each table of the column mapping (mapping_json) says its file and its role: {item} -> stable-name",
+    "en:Nothing has been computed in «{name}»: confirm the seeds outside the crown and the zones to hold to compute with them (from a script, with confirm_outside=True) -> stable-name",
+    "en:The column mapping (mapping_json) is not JSON -> stable-name",
+    "en:Types that can be selected in the view; it writes Object.hide_select -> stable-name",
+    "es:Cada tabla de la correspondencia de columnas (mapping_json) dice su fichero y su papel: {item} -> stable-name",
+    "es:La correspondencia de columnas (mapping_json) no es JSON -> stable-name",
+    "es:No se ha calculado nada en «{name}»: confirme las semillas fuera de la coronación y de las zonas a sostener para calcular con ellas (desde un guion, con confirm_outside=True) -> stable-name",
+    "es:Tipos que se pueden seleccionar en la vista; escribe Object.hide_select -> stable-name",
+]
+
+[formats]
+# UI-07, RF-019-17: números formateados a mano en bl/ («fichero: expresión») y textos con la marca decimal, la
+# unidad o los decimales de otra forma que la de core.magnitudes («idioma:texto -> regla»); tests/unit/test_ui_formats.py.
+entries = [
+    "bl/ops/core.py: {project.grid_step_m:.1f}",
+    "bl/ops/core.py: {step:.1f}",
+    "bl/ops/core.py: {value:.3f}",
+    "bl/ops/des_pit.py: {float(value):,.2f}",
+    "bl/ops/gis.py: {float(value):.6f}",
+    "bl/ops/versions.py: {size / factor:.1f}",
+    "en:The azimuth is not between 0° and 360°: correct it (degrees from north, clockwise). -> unit-glued",
+    "en:The inclination is not between −90° and 90°: correct it (degrees from the horizontal, negative downwards). -> unit-glued",
+    "es:El azimut no está entre 0° y 360°: corríjalo (grados desde el norte, en el sentido de las agujas del reloj). -> unit-glued",
+    "es:La inclinación no está entre −90° y 90°: corríjala (grados desde la horizontal, negativa hacia abajo). -> unit-glued",
+]
+
+[dialogs]
+# UI-01, RF-019-20: diálogos que no caben en 1920 × 1001 a alguna de las tres escalas (1,0, 1,25 y 1,5556) según el modelo de
+# tests/support/dialog_height.py, «fichero::clase -> height | width | unmeasured»; tests/blender/test_ui_dialogs.py. Es la lista
+# real de la spec 020 (R-10). Recuento por fichero: bl/ops/core_constraints.py 2, bl/ops/des.py 4, bl/ops/des_pit.py 1,
+# bl/ops/ui.py 3 (10 de 91 diálogos medidos; medidos sin proyecto y con las listas vacías: es un mínimo).
+entries = [
+    "bl/ops/core_constraints.py::GEOBLENDER_OT_core_complete_constraint -> height",
+    "bl/ops/core_constraints.py::GEOBLENDER_OT_core_create_constraints -> height",
+    "bl/ops/des.py::GEOBLENDER_OT_des_create_road -> height",
+    "bl/ops/des.py::GEOBLENDER_OT_des_design_quarry -> height",
+    "bl/ops/des.py::GEOBLENDER_OT_des_detect_stockpiles -> height",
+    "bl/ops/des.py::GEOBLENDER_OT_des_propose_road -> height",
+    "bl/ops/des_pit.py::GEOBLENDER_OT_des_create_pit -> height",
+    "bl/ops/ui.py::GEOBLENDER_OT_ui_show_aliases -> height",
+    "bl/ops/ui.py::GEOBLENDER_OT_ui_show_glossary -> height",
+    "bl/ops/ui.py::GEOBLENDER_OT_ui_show_shortcuts -> height",
+]
+
+[labels]
+# UI-28, RF-019-21: etiquetas de diálogos que no caben en el ancho de su diálogo a alguna de las tres escalas (1,0, 1,25 y
+# 1,5556) y se cortarían con «…», «fichero::clase -> idioma:texto (60 caracteres)»; tests/blender/test_ui_labels_cut.py.
+# Recuento por fichero: bl/ops/core.py 2, bl/ops/des.py 2, bl/ops/jobs.py 2, bl/ops/ui.py 4 (10 entradas: 5 etiquetas × es y en;
+# medidas sin proyecto: es un mínimo). Se arreglan con labels.draw_wrapped en la spec 020.
+entries = [
+    "bl/ops/core.py::GEOBLENDER_OT_core_transform_coordinates -> en:One point per line, or points separated by «;»: X Y or X Y Z…",
+    "bl/ops/core.py::GEOBLENDER_OT_core_transform_coordinates -> es:Un punto por línea, o puntos separados por «;»: X Y o X Y Z …",
+    "bl/ops/des.py::GEOBLENDER_OT_des_entity_calculate -> en:Calculating shows its summary and registers nothing: only «C…",
+    "bl/ops/des.py::GEOBLENDER_OT_des_entity_calculate -> es:Calcular enseña su resumen y no registra nada: solo «Crear» …",
+    "bl/ops/jobs.py::GEOBLENDER_OT_jobs_setup_runtime -> en:Folder: <ruta>",
+    "bl/ops/jobs.py::GEOBLENDER_OT_jobs_setup_runtime -> es:Carpeta: <ruta>",
+    "bl/ops/ui.py::GEOBLENDER_OT_ui_run_diagnostics -> en:There is no read-only folder: neither the variable GEOBLENDE…",
+    "bl/ops/ui.py::GEOBLENDER_OT_ui_run_diagnostics -> es:No hay ninguna carpeta de solo lectura: ni la variable GEOBL…",
+    "bl/ops/ui.py::GEOBLENDER_OT_ui_show_about -> en:Contiene datos del EPSG Geodetic Parameter Dataset, propieda…",
+    "bl/ops/ui.py::GEOBLENDER_OT_ui_show_about -> es:Contiene datos del EPSG Geodetic Parameter Dataset, propieda…",
+]
+
+[contrast]
+# UI-30, RF-019-22: colores propios (el predefinido es el valor actual de cada cargador, T02) que no llegan a 3:1 con el fondo
+# de la vista de un tema de Blender, «nombre color@tema» (tests/unit/test_ui_contrast.py). Solo baja; la spec 020 decide si se ajustan.
+entries = [
+    "constraint:action_perimeter #1E963C@dark",
+    "constraint:action_perimeter #1E963C@light",
+    "constraint:exclusion #8C1464@dark",
+    "constraint:exclusion #8C1464@light",
+    "constraint:fill_only #2878DC@dark",
+    "constraint:fill_only #2878DC@light",
+    "constraint:legal_limit #143C96@dark",
+    "constraint:legal_limit #143C96@light",
+    "constraint:no_cut #E68214@light",
+    "constraint:no_fill #6EA028@light",
+    "constraint:requires_access #3CA0AA@light",
+    "constraint:restoration_only #7850AA@dark",
+    "constraint:restoration_only #7850AA@light",
+    "constraint:setback #C8B428@light",
+    "constraint:untouchable #C81414@dark",
+    "constraint:untouchable #C81414@light",
+    "constraint:untyped #828282@dark",
+    "constraint:untyped #828282@light",
+    "entity:body #4D8CD9@light",
+    "entity:buttress #8066CC@dark",
+    "entity:buttress #8066CC@light",
+    "entity:other #999999@light",
+    "entity:pit #9E6B47@dark",
+    "entity:pit #9E6B47@light",
+    "entity:platform #1AA68C@light",
+    "entity:removal #CC4D40@dark",
+    "entity:removal #CC4D40@light",
+    "entity:stockpile #D98C1A@light",
+    "kind:BREAKLINES #CC79A7@light",
+    "kind:CLIENT_INTENTION #B340E6@dark",
+    "kind:CLIENT_INTENTION #B340E6@light",
+    "kind:CONSTRAINT #828282@dark",
+    "kind:CONSTRAINT #828282@light",
+    "kind:CONTOURS #E69F00@light",
+    "kind:DESIGN #009E73@light",
+    "kind:DESIGN_ENTITY #999999@light",
+    "kind:DRILLHOLES #808080@dark",
+    "kind:DRILLHOLES #808080@light",
+    "kind:DTM #56B4E9@light",
+    "kind:POINTS #D55E00@dark",
+    "kind:POINTS #D55E00@light",
+    "kind:TIN #0072B2@dark",
+    "kind:TIN #0072B2@light",
+    "legend:des_views.CLASS_LEGEND:0 #808080@dark",
+    "legend:des_views.CLASS_LEGEND:0 #808080@light",
+    "legend:des_views.CLASS_LEGEND:1 #E64D05@dark",
+    "legend:des_views.CLASS_LEGEND:1 #E64D05@light",
+    "legend:des_views.CLASS_LEGEND:2 #0D8C1A@dark",
+    "legend:des_views.CLASS_LEGEND:2 #0D8C1A@light",
+    "legend:res_views._GRAY:0 #808080@dark",
+    "legend:res_views._GRAY:0 #808080@light",
+    "ramp:0 #2C7BB6@dark",
+    "ramp:0 #2C7BB6@light",
+    "ramp:1 #3FA34D@light",
+    "ramp:3 #F28C28@light",
+    "ramp:4 #D7263D@dark",
+    "ramp:4 #D7263D@light",
+]

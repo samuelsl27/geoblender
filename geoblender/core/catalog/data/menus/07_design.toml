@@ -1,0 +1,451 @@
+# Catálogo de comandos de Geoblender (spec 003). BS: docs/arquitectura/interfaz/barra-superior.md
+# Paso 7 de 11: Diseño (BS §8.7).
+# Cada comando se define una sola vez, en su casa: key (bl_idname o clase; con ?prop=valor si
+# fija propiedades), label y description en inglés (el msgid) y en español, entry (spec o R-id),
+# action (A, D, P, H, S, T), background (·2p) y frequency (0 ○ … 3 ●●●). ref = acceso cruzado ↗;
+# mirror = el mismo comando sin la marca. El módulo sale del identificador (ADR-0011). doc_id: con
+# qué identificadores lista BS §8 un submenú de variantes; dynamic: su contenido se calcula al
+# dibujarlo (proyectos recientes, versiones).
+
+[[menu]]
+id = "GEOBLENDER_MT_ui_design"
+label.en = "Design"
+label.es = "Diseño"
+description.en = "Limits and constraints, bench profiles, quarry or pit, haul roads and entities"
+description.es = "Límites y restricciones, perfiles de banco, cantera o corta, pistas y entidades"
+stage.en = "Mine design"
+stage.es = "Diseño de la explotación"
+step = 7
+branch = "design"
+icon = "gb_menu_design"
+icon_fallback = "IPO_CONSTANT"
+
+# Límites y restricciones ---------------------------------------------------------------
+[[menu.group]]
+label.en = "Limits and constraints"
+label.es = "Límites y restricciones"
+
+[[menu.group.item]]
+key = "geoblender.core_edit_limits"
+label.en = "Limits…"
+label.es = "Límites…"
+description.en = "Concession, perimeter of the works and fill-only strip"
+description.es = "Concesión, perímetro de actuación y franja de solo relleno"
+entry = "012"
+action = "P"
+frequency = 2
+
+[[menu.group.item]]
+key = "geoblender.core_edit_constraints"
+label.en = "Constraints…"
+label.es = "Restricciones…"
+description.en = "Untouchable, no cut, no fill, buffer and the other constraints of the design"
+description.es = "Intocable, sin corte, sin relleno, resguardo y las demás restricciones del diseño"
+entry = "012"
+action = "P"
+frequency = 3
+
+[[menu.group.item]]
+key = "geoblender.core_find_untouchables"
+label.en = "Find untouchable elements by sector…"
+label.es = "Buscar elementos intocables por sector…"
+description.en = "Mandatory search of the untouchable elements before designing"
+description.es = "Búsqueda obligatoria de los elementos intocables antes de diseñar"
+entry = "012"
+action = "D"
+frequency = 3
+aliases = ["intocables", "untouchables"]
+
+[[menu.group.item]]
+key = "geoblender.core_edit_client_marks"
+label.en = "Client intentions…"
+label.es = "Intenciones del cliente…"
+description.en = "Layers of the client with their role; they never become limits on their own"
+description.es = "Capas del cliente con su papel; nunca pasan solas a ser límites"
+entry = "012"
+action = "P"
+frequency = 2
+
+[[menu.group.item]]
+key = "geoblender.core_edit_mining_grid"
+label.en = "Mining grid squares…"
+label.es = "Cuadrículas mineras…"
+description.en = "Mining grid squares of the mining rights"
+description.es = "Cuadrículas mineras de los derechos mineros"
+entry = "R-32"
+action = "D"
+frequency = 1
+
+[[menu.group.item]]
+key = "geoblender.core_toggle_constraints_overlay"
+label.en = "Show constraints and limits"
+label.es = "Ver restricciones y límites"
+description.en = "Untouchables, limits and buffers over the view while designing"
+description.es = "Intocables, límites y resguardos superpuestos a la vista mientras se diseña"
+entry = "012"
+action = "T"
+frequency = 3
+icon = "gb_qat_constraints"
+icon_fallback = "MOD_MASK"
+
+[[menu.group.item]]
+key = "geoblender.gis_compile_constraints"
+label.en = "Compile the masks"
+label.es = "Compilar las máscaras"
+description.en = "Compile the constraints into the masks the design operators read"
+description.es = "Compila las restricciones en las máscaras que leen los operadores de diseño"
+entry = "012"
+action = "A"
+frequency = 2
+
+[[menu.group.item]]
+key = "geoblender.res_verify_constraints"
+label.en = "Verify a design by zone…"
+label.es = "Verificar un diseño por recinto…"
+description.en = "Cut and fill of a design surface inside each constraint zone, in cubic metres"
+description.es = "Corte y relleno de una superficie de diseño dentro de cada recinto, en metros cúbicos"
+entry = "012"
+action = "D"
+frequency = 3
+
+# Parámetros ----------------------------------------------------------------------------
+[[menu.group]]
+label.en = "Parameters"
+label.es = "Parámetros"
+
+[[menu.group.item]]
+key = "geoblender.des_edit_bench_profiles"
+label.en = "Bench profiles…"
+label.es = "Perfiles de banco…"
+description.en = "Bench profiles such as BANCO_8_65_5 or FINAL_4_32_5"
+description.es = "Perfiles de banco como BANCO_8_65_5 o FINAL_4_32_5"
+entry = "013"
+action = "P"
+frequency = 3
+
+[[menu.group.item]]
+key = "geoblender.des_edit_design_sectors"
+label.en = "Design sectors…"
+label.es = "Sectores de diseño…"
+description.en = "Sectors with their own bench profile"
+description.es = "Sectores con su propio perfil de banco"
+entry = "013"
+action = "P"
+frequency = 2
+
+[[menu.group.item]]
+key = "geoblender.des_toggle_preview"
+label.en = "Preview of seeds, domains and constraints"
+label.es = "Vista previa de semillas, dominios y restricciones"
+description.en = "Show the seeds, domains and constraints before computing"
+description.es = "Muestra las semillas, los dominios y las restricciones antes de calcular"
+entry = "013"
+action = "T"
+frequency = 3
+
+# Cantera -------------------------------------------------------------------------------
+[[menu.group]]
+label.en = "Quarry"
+label.es = "Cantera"
+
+[[menu.group.item]]
+key = "geoblender.des_compute_envelope"
+label.en = "Envelopes and benching…"
+label.es = "Envolventes y escalonado…"
+description.en = "Envelope of the excavation and its benching"
+description.es = "Envolvente de la excavación y su escalonado"
+entry = "013"
+action = "D"
+background = true
+frequency = 2
+
+[[menu.group.item]]
+key = "geoblender.des_create_limit_from_perimeter"
+label.en = "Limit from the perimeter…"
+label.es = "Límite desde el perímetro…"
+description.en = "Excavation boundary of the version: the cut admitted by its masks"
+description.es = "Recinto excavable de la versión: el corte admitido por sus máscaras"
+entry = "014"
+action = "D"
+frequency = 3
+
+[[menu.group.item]]
+key = "geoblender.des_design_quarry"
+label.en = "Quarry with two surfaces…"
+label.es = "Cantera con dos superficies…"
+description.en = "Exploitation surface and final surface of the quarry"
+description.es = "Superficie de explotación y superficie final de la cantera"
+entry = "014"
+action = "D"
+background = true
+frequency = 3
+
+[[menu.group.item]]
+key = "geoblender.des_refit_to_limit"
+label.en = "Refit the design to a new limit…"
+label.es = "Ajustar el diseño a un límite nuevo…"
+description.en = "Refit an existing design to a redrawn limit"
+description.es = "Ajusta un diseño existente a un límite redibujado"
+entry = "014"
+action = "D"
+frequency = 2
+
+[[menu.group.item]]
+key = "geoblender.des_design_fill_only"
+label.en = "Fill only…"
+label.es = "Solo relleno…"
+description.en = "Design with zero cut: fill only"
+description.es = "Diseño con corte nulo: solo relleno"
+entry = "014"
+action = "D"
+frequency = 1
+
+# Corta ---------------------------------------------------------------------------------
+[[menu.group]]
+label.en = "Pit"
+label.es = "Corta"
+
+[[menu.group.item]]
+key = "GEOBLENDER_MT_des_pit"
+label.en = "Pit by benches"
+label.es = "Corta por bancos"
+description.en = "New pit, benches, ramps, daylight and design surface"
+description.es = "Corta nueva, bancos, rampas, línea de cielo y superficie de diseño"
+entry = ""
+action = "S"
+frequency = 1
+
+[[menu.group.item.item]]
+key = "geoblender.des_create_pit"
+label.en = "New pit…"
+label.es = "Nueva corta…"
+description.en = "Pit from the floor, the limit or the crest"
+description.es = "Corta desde el fondo, el límite o la cresta"
+entry = "018"
+action = "D"
+frequency = 1
+
+[[menu.group.item.item]]
+key = "geoblender.des_expand_bench"
+label.en = "Expand bench…"
+label.es = "Expandir banco…"
+description.en = "Expand one bench of a pit into the next one with its profile, as a layer of 3D lines that you can edit in QGIS"
+description.es = "Expande un banco de una corta al siguiente con su perfil, como una capa de líneas con Z que se edita en QGIS"
+entry = "018"
+action = "D"
+frequency = 1
+
+[[menu.group.item.item]]
+key = "geoblender.des_edit_pit_ramp"
+label.en = "Ramp…"
+label.es = "Rampa…"
+description.en = "Ramp definitions of the pit (spiral or zigzag), with their values, their source and the length they need per bench"
+description.es = "Definiciones de rampa de la corta (espiral o zigzag), con sus valores, su fuente y la longitud que piden por banco"
+entry = "018"
+action = "P"
+frequency = 1
+
+[[menu.group.item.item]]
+key = "geoblender.des_edit_pit_rose"
+label.en = "Slope rose…"
+label.es = "Roseta de taludes…"
+description.en = "Slope roses of the pit: the azimuth ranges with their face angle and berm, their source and the advance and overall slope derived from them"
+description.es = "Rosetas de taludes de la corta: los rangos de azimut con su ángulo de cara y su berma, su fuente y el avance y el talud general que se derivan de ellos"
+entry = "018"
+action = "P"
+frequency = 1
+
+[[menu.group.item.item]]
+key = "geoblender.des_pit_skyline"
+label.en = "Skyline…"
+label.es = "Línea de cielo…"
+description.en = "Figures of the skyline of a pit (where it comes out at the ground: parts, length, area, levels and distance to the legal limit and to the perimeter of the works) and its layer for QGIS"
+description.es = "Cifras de la línea de cielo de una corta (donde sale a superficie: partes, longitud, área, cotas y distancia al límite legal y al perímetro de actuación) y su capa para QGIS"
+entry = "018"
+action = "D"
+frequency = 1
+
+[[menu.group.item.item]]
+key = "geoblender.des_pit_surface"
+label.en = "Surface and solid…"
+label.es = "Superficie y sólido…"
+description.en = "The TIN and the solid of the excavation of a pit as views, and its surface to GeoTIFF and its findings to CSV, with the warning before creating too many triangles"
+description.es = "El TIN y el sólido de excavación de una corta como vistas, y su superficie a GeoTIFF y sus hallazgos a CSV, con el aviso antes de crear demasiados triángulos"
+entry = "018"
+action = "D"
+frequency = 1
+
+[[menu.group.item.item]]
+separator = true
+
+[[menu.group.item.item]]
+key = "geoblender.des_design_pit_from_shell"
+label.en = "Pit design from the shell…"
+label.es = "Diseño de corta desde la concha…"
+description.en = "Pit design that follows the chosen shell"
+description.es = "Diseño de corta que sigue la concha elegida"
+entry = "R-49"
+action = "D"
+frequency = 0
+
+[[menu.group.item.item]]
+key = "geoblender.des_compare_with_shell"
+label.en = "Design against the shell"
+label.es = "Diseño frente a la concha"
+description.en = "Tonnes and value of the design against the shell"
+description.es = "Toneladas y valor del diseño frente a la concha"
+entry = "R-49"
+action = "P"
+frequency = 0
+
+# Pistas y entidades --------------------------------------------------------------------
+[[menu.group]]
+label.en = "Haul roads and entities"
+label.es = "Pistas y entidades"
+
+[[menu.group.item]]
+key = "geoblender.des_create_road"
+label.en = "Road…"
+label.es = "Pista…"
+description.en = "Haul road of the active version: its axis, its level profile and its section engraved on its start surface, from an origin to a destination, over an axis or over a 3D axis"
+description.es = "Pista de la versión activa: su eje, su rasante y su sección grabada en su superficie de partida, de un origen a un destino, sobre un eje o sobre un eje 3D"
+entry = "017"
+action = "D"
+frequency = 2
+jargon = [["RecMin", "Pista"]]
+
+[[menu.group.item]]
+key = "geoblender.des_propose_road"
+label.en = "Propose the route…"
+label.es = "Proponer el trazado…"
+description.en = "Proposal of the route of a haul road of the active version, from an origin to a destination: its axis and its level profile as a layer of 3D lines that you can edit in QGIS; it changes no surface and is not an entity"
+description.es = "Propuesta del trazado de una pista de la versión activa, de un origen a un destino: su eje y su rasante como una capa de líneas 3D que puede editar en QGIS; no cambia ninguna superficie y no es una entidad"
+entry = "017"
+action = "D"
+frequency = 2
+
+[[menu.group.item]]
+key = "geoblender.des_road_access"
+label.en = "Accessibility of the roads…"
+label.es = "Accesibilidad de las pistas…"
+description.en = "Accessibility of the haul roads on a surface of the project or of the active version: what can be reached on foot from the entry points, the reachable elevations and which berm stretches, platforms and zones that require access are communicated"
+description.es = "Accesibilidad de las pistas sobre una superficie del proyecto o de la versión activa: qué se alcanza a pie desde los puntos de entrada, las cotas alcanzables y qué tramos de berma, plataformas y zonas «requiere acceso» quedan comunicados"
+entry = "017"
+action = "D"
+frequency = 1
+
+[[menu.group.item]]
+key = "geoblender.des_edit_road_profile"
+label.en = "Road profile…"
+label.es = "Perfil de pista…"
+description.en = "Road profiles such as PISTA_PRINCIPAL, with their values, their source and the widths derived from them"
+description.es = "Perfiles de pista como PISTA_PRINCIPAL, con sus valores, su fuente y las anchuras que se derivan de ellos"
+entry = "017"
+action = "P"
+frequency = 2
+
+[[menu.group.item]]
+key = "geoblender.des_export_road"
+label.en = "Export road…"
+label.es = "Exportar pista…"
+description.en = "Write the surface of a road or what an accessibility reaches as a deliverable GeoTIFF, or the level profile of a road as a CSV (it is not an operation: it writes nothing in the project, also from a superseded version and, outside the project, in read-only)"
+description.es = "Escribe la superficie de una pista o lo que alcanza una accesibilidad como GeoTIFF entregable, o la rasante de una pista como CSV (no es una operación: no escribe nada en el proyecto, también de una versión superada y, fuera del proyecto, en solo lectura)"
+entry = "017"
+action = "D"
+frequency = 1
+
+[[menu.group.item]]
+key = "GEOBLENDER_MT_des_entities"
+label.en = "Entities"
+label.es = "Entidades"
+description.en = "Platform, stockpile, buttress, pond and channel"
+description.es = "Plataforma, acopio, contrafuerte, balsa y canal"
+entry = ""
+action = "S"
+frequency = 2
+
+[[menu.group.item.item]]
+key = "geoblender.des_create_platform"
+label.en = "Platform…"
+label.es = "Plataforma…"
+description.en = "Calculate and create a platform from a layer: footprint, level and edge, with a preview"
+description.es = "Calcula y crea una plataforma desde una capa: huella, rasante y borde, con vista previa"
+entry = "015"
+action = "D"
+frequency = 2
+
+[[menu.group.item.item]]
+key = "geoblender.des_edit_stockpile"
+label.en = "Stockpile (detect, remove)…"
+label.es = "Acopio (detectar, retirar)…"
+description.en = "Detect the stockpiles of a layer of marks or remove one already detected: it opens the order you choose"
+description.es = "Detecta los acopios de una capa de marcas o retira uno ya detectado: abre la orden que se elija"
+entry = "016"
+action = "D"
+frequency = 2
+
+[[menu.group.item.item]]
+key = "geoblender.des_add_buttress"
+label.en = "Buttress…"
+label.es = "Contrafuerte…"
+description.en = "Buttress at the toe of a slope"
+description.es = "Contrafuerte al pie de un talud"
+entry = "016"
+action = "D"
+frequency = 1
+
+[[menu.group.item.item]]
+key = "geoblender.des_create_body"
+label.en = "Supported body…"
+label.es = "Cuerpo apoyado…"
+description.en = "Create a body from its footprint and its thickness data, resting on a known surface or under a known roof: the thickness is interpolated and the other surface is derived from it"
+description.es = "Crea un cuerpo desde su huella y sus datos de espesor, apoyado en una superficie conocida o bajo un techo conocido: se interpola el espesor y la otra superficie sale de él"
+entry = "016"
+action = "D"
+frequency = 1
+
+[[menu.group.item.item]]
+key = "geoblender.des_draw_pond"
+label.en = "Pond or lake"
+label.es = "Balsa o lago"
+description.en = "Draw a pond or a lake"
+description.es = "Dibuja una balsa o un lago"
+entry = "R-37"
+action = "H"
+frequency = 2
+
+[[menu.group.item.item]]
+key = "geoblender.des_draw_channel"
+label.en = "Channel"
+label.es = "Canal"
+description.en = "Draw a channel with its section"
+description.es = "Dibuja un canal con su sección"
+entry = "R-37"
+action = "H"
+frequency = 1
+
+# Comprobar -----------------------------------------------------------------------------
+[[menu.group]]
+label.en = "Check"
+label.es = "Comprobar"
+
+[[menu.group.item]]
+key = "geoblender.des_check_rules"
+label.en = "Check the design…"
+label.es = "Comprobar el diseño…"
+description.en = "Mining regulations (ITC 07.1.03), widths and grades"
+description.es = "Normativa minera (ITC 07.1.03), anchos y pendientes"
+entry = "R-44"
+action = "P"
+frequency = 3
+
+[[menu.group.item]]
+key = "geoblender.des_sweep_parameters"
+label.en = "Parameter sweep…"
+label.es = "Barrido de parámetros…"
+description.en = "Scenarios with several values of the parameters"
+description.es = "Escenarios con varios valores de los parámetros"
+entry = "R-45"
+action = "D"
+background = true
+frequency = 1

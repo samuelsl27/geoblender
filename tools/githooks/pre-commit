@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Gancho «pre-commit» de Geoblender: busca datos de clientes en lo preparado, con sus nombres (constitución, principio 7).
+# Falla cerrado. Se instala con tools/install_hooks.py; no se llama a mano.
+top=$(git rev-parse --show-toplevel) || exit 1
+python=$(git config --get geoblender.python)
+if [ -z "$python" ]; then
+    python="C:/Program Files/Blender Foundation/Blender 5.2/5.2/python/bin/python.exe"
+fi
+if [ ! -f "$python" ]; then
+    echo "BLOQUEADO: no está el Python de Blender; ejecute tools/install_hooks.py" >&2
+    exit 1
+fi
+exec "$python" -E -s -B -X utf8 "$top/tools/githook.py" pre-commit "$@"

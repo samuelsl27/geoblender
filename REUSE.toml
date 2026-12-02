@@ -1,0 +1,22 @@
+version = 1
+
+[[annotations]]
+path = ["assets/**", "geoblender/resources/**", "packaging/app_template/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 IMGA"
+SPDX-License-Identifier = "CC0-1.0"
+
+# Datos de terceros sin modificar (ADR-0019): una anotación propia por carpeta.
+# Catálogo de CRS de la spec 002 (T02, D-8): extracto del EPSG Dataset de IOGP.
+[[annotations]]
+path = ["geoblender/thirdparty/epsg/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "IOGP (International Association of Oil and Gas Producers), EPSG Geodetic Parameter Dataset"
+SPDX-License-Identifier = "LicenseRef-EPSG-terms-of-use"
+
+# Rejillas del IGN de la spec 006 (T11, D-3): distribuidas por PROJ-data, sin modificar.
+[[annotations]]
+path = ["geoblender/thirdparty/proj/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "Instituto Geográfico Nacional (www.ign.es), distribuidas por PROJ-data"
+SPDX-License-Identifier = "CC-BY-4.0"
