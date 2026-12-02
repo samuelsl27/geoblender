@@ -10,7 +10,7 @@ estas cifras (si su tarea no completa el CE, lo pasa a la pieza que aún falte; 
 | CE | Pieza | Tarea |
 | --- | --- | --- |
 | CE-032-01, el eje | ``design.pit_guide_axis.seat`` | T04 (hecha: compara) |
-| CE-032-01, entronques y caras | ``design.pit_guide_insert.insert_steps`` | T09 |
+| CE-032-01, entronques y caras | ``design.pit_guide_insert.insert_steps`` | T09 (hecha: compara sobre una banda dada; de principio a fin, con la convergencia de la DIFF-032c) |
 | CE-032-02 | ``design.pit_guide_axis.seat`` | T04 (hecha: compara) |
 | CE-032-03, revuelta, rellano y apartadero | ``design.pit_guide_axis.band_of`` | T08 (hecha: compara) |
 | CE-032-03, desmonte del apartadero | ``design.pit_guide_report.figures`` | T13 |
@@ -26,6 +26,7 @@ from fractions import Fraction
 
 import numpy as np
 
+from tests.support import pit_guide_cells as cells
 from tests.support import pit_guide_hand as hand
 from tests.support.package import import_geoblender
 
@@ -227,9 +228,59 @@ class AxisOnTheFaceTest(unittest.TestCase):
         self.assertLess(float(np.max(np.abs(found.z - seat.z))), 0.03)
 
     def test_engine_insertion(self) -> None:
-        """RF-032-09, RF-032-10, CE-032-01: cada berma que cruza la rampa entronca a su cota y ninguna cara pasa de α más la tolerancia.
-        Rojo hasta la T09."""
-        assert_engine_missing(self, "design.pit_guide_insert", "insert_steps", "T09")
+        """RF-032-09, RF-032-10, CE-032-01: la inserción «ampliar» del motor sobre **una banda dada** que cruza la berma de 410 m: la
+        del eje asentado a mano de este caso entre 60 y 140 m de eje (de 406 a 414 m; las piezas de ``hand.axis_pieces``, W = 8 m), en
+        celdas de 0,5 m sobre la cara exacta de la corta. **Cada celda** (una de cada nueve, por el coste del oráculo) está a ≤ ``tan α·√2·dx``
+        de la inserción continua del oráculo (``pit_guide_cells.continuous_insertion``: el escalón de la 013 del cono de ``hand.inserted``
+        por cada tramo entre bermas, sin bajar de la cara de α desde la banda; medido: 0,90 m, porque la cara del motor arranca en el centro
+        de la celda de la banda y no en el borde del polígono); **ninguna cara** de lo que cambia pasa de α (salvo redondeo); la berma de
+        410 m **entronca** con la rampa donde su rasante está a esa cota (a menos de ``g·dx·√2``) y sigue entera con su ancho (sin un círculo
+        de ``B/2 − dx``, una sola pieza a menos de ``B/2 + dx`` del entronque); fuera de la ventana nada cambia; y el desmonte de más se queda
+        corto un 2,9 % frente al continuo en esas celdas (media celda por la altura de la pared: la cifra es para la sesión principal).
+
+        **No es aún CE-032-01 de principio a fin** (guía → asiento → curvas → rasante → banda → inserción): el eje asentado en la cara
+        escalonada salta cada berma y no admite las curvas de la 017 (N-9, ``BermJumpTest``); esa comparación llega con la convergencia de la
+        DIFF-032c, que asienta en la cara general."""
+        insert = import_geoblender("design.pit_guide_insert")
+        grid_mod = import_geoblender("gis.grid")
+        seat = self.seat
+        part = (seat.s >= 60.0) & (seat.s <= 140.0)
+        pieces = cells.split_at_levels(hand.axis_pieces(seat.axis[part], seat.z[part]), [410.0, 420.0])
+        dx = 0.5
+        grid = grid_mod.Grid(-90.0, 200.0, dx, dx, 540, 560)
+        xx, yy = grid.centers()
+        points = np.stack([xx, yy], axis=-1)
+        surface = self.pit.surface(points)
+        levels = cells.band_levels(pieces, points)
+        band = np.isfinite(levels)
+        found = insert.insert(surface, grid, levels, rows=slice(0, grid.nrows), cols=slice(0, grid.ncols), mode="widen",
+                              height_m=hand.HEIGHT_M, tan_face=hand.TAN_FACE, berm_m=hand.BERM_M, anchor_m=hand.FLOOR_Z_M)
+        self.assertLess(float(levels[band].min()), 410.0)
+        self.assertGreater(float(levels[band].max()), 410.0)
+        sample = (slice(None, None, 3), slice(None, None, 3))
+        expected = cells.continuous_insertion(points[sample], pieces, self.pit.surface)
+        self.assertLess(float(np.max(np.abs(found.surface[sample] - expected))), hand.TAN_FACE * math.sqrt(2.0) * dx)
+        self.assertLessEqual(cells.steepest(found.surface, dx, found.surface != surface), hand.TAN_FACE * (1.0 + 1e-12))
+        berm = (np.abs(found.surface - 410.0) <= 1e-9) & ~band
+        joint = band & (np.abs(levels - 410.0) <= float(hand.GRADIENT) * dx * math.sqrt(2.0))
+        whole = cells.components(berm | joint)
+        self.assertGreater(int(np.count_nonzero(berm & (whole == whole[tuple(np.argwhere(joint)[0])]))), 0.995 * int(berm.sum()))
+        labels = cells.components(berm)
+        sizes = np.bincount(labels.ravel())[1:]
+        joints = points[joint]
+        for number in np.nonzero(sizes > 0.01 * sizes.sum())[0]:
+            piece = labels == number + 1
+            self.assertTrue(bool(np.any(cells.grown(piece) & joint)))
+            core = cells.eroded(piece, (hand.BERM_M / 2 - dx) / dx)
+            near = points[core]
+            self.assertEqual(int(cells.components(core).max()), 1)
+            gap = float(np.min(np.hypot(near[:, None, 0] - joints[None, :, 0], near[:, None, 1] - joints[None, :, 1])))
+            self.assertLess(gap, hand.BERM_M / 2 + dx)
+        outside = np.ones(surface.shape, dtype=bool)
+        outside[found.rows, found.cols] = False
+        self.assertTrue(np.array_equal(found.surface[outside], surface[outside]))
+        shortfall = float(np.sum(surface[sample] - found.surface[sample])) / float(np.sum(surface[sample] - expected)) - 1.0
+        self.assertAlmostEqual(shortfall, -0.029, delta=0.003)
 
 
 class ShiftedGuideTest(unittest.TestCase):
