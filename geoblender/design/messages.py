@@ -3949,6 +3949,34 @@ CATALOG: tuple[Message, ...] = (
         "Rampa «{profile}»: en «{field}» la cota tope {value} m está por encima de la cresta más alta de la corta, {crest} m, y la rampa "
         "no llegaría a la superficie por la corta: baje la tope a {crest} m o menos; no se calcula nada con esta rampa.",
     ),
+    # El asiento del eje en la cara (spec 032, T04; RF-032-04, CE-032-02; plan 032 A2; UI-09): el desvío, la cara y la iteración. -----------
+    Message(
+        "des.pit_guide_deviation",
+        "Ramp «{profile}»: «{field}» = {value} m: the ramp does not sit on the face: at station {station} of the guide ({sigma} m from "
+        "its start, x = {x} m, y = {y} m) the axis at level {z} m would have to move {needed} m away from the guide; move the guide "
+        "or raise the deviation to {needed} m or more; nothing is calculated with this ramp.",
+        "Rampa «{profile}»: «{field}» = {value} m: la rampa no se asienta en la cara: en la estación {station} de la guía (a {sigma} m "
+        "de su comienzo, x = {x} m, y = {y} m) el eje a la cota {z} m tendría que apartarse {needed} m de la guía; mueva la guía o "
+        "aumente el desvío a {needed} m o más; no se calcula nada con esta rampa.",
+    ),
+    Message(
+        "des.pit_guide_no_contour",
+        "Ramp «{profile}»: «{field}» = {value} m: the ramp does not sit on the face: at station {station} of the guide ({sigma} m from "
+        "its start, x = {x} m, y = {y} m) the face of the pit does not reach level {z} m within {reach} m of the guide; draw the guide "
+        "over the face, near the contour of its level; nothing is calculated with this ramp.",
+        "Rampa «{profile}»: «{field}» = {value} m: la rampa no se asienta en la cara: en la estación {station} de la guía (a {sigma} m "
+        "de su comienzo, x = {x} m, y = {y} m) la cara de la corta no llega a la cota {z} m a menos de {reach} m de la guía; dibuje la "
+        "guía sobre la cara, cerca de la curva de nivel de su cota; no se calcula nada con esta rampa.",
+    ),
+    Message(
+        "des.pit_guide_seat_diverges",
+        "Ramp «{profile}»: «{field}» = {value}: the axis of the ramp, from x = {x} m, y = {y} m, does not settle on the face in "
+        "{iterations} rounds (the last one still moved it {moved} m, more than {tolerance} m); simplify the guide where it crosses "
+        "the berms or draw it closer to the face; nothing is calculated with this ramp.",
+        "Rampa «{profile}»: «{field}» = {value}: el eje de la rampa, desde x = {x} m, y = {y} m, no se asienta en la cara en "
+        "{iterations} vueltas (la última aún lo movió {moved} m, más de {tolerance} m); simplifique la guía donde cruza las bermas o "
+        "dibújela más cerca de la cara; no se calcula nada con esta rampa.",
+    ),
     Message(
         "des.pit_rose_gap",
         "Slope rose «{profile}»: there is a gap between {from_deg}° and {to_deg}°; the ranges must cover 0° to 360° without gaps.",

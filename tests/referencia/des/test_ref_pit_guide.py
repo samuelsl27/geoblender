@@ -9,9 +9,9 @@ estas cifras (si su tarea no completa el CE, lo pasa a la pieza que aún falte; 
 
 | CE | Pieza | Tarea |
 | --- | --- | --- |
-| CE-032-01, el eje | ``design.pit_guide_axis.seat`` | T04 |
+| CE-032-01, el eje | ``design.pit_guide_axis.seat`` | T04 (hecha: compara) |
 | CE-032-01, entronques y caras | ``design.pit_guide_insert.insert_steps`` | T09 |
-| CE-032-02 | ``design.pit_guide_axis.seat`` | T04 |
+| CE-032-02 | ``design.pit_guide_axis.seat`` | T04 (hecha: compara) |
 | CE-032-03, revuelta, rellano y apartadero | ``design.pit_guide_axis.band_of`` | T08 (con la T07) |
 | CE-032-03, desmonte del apartadero | ``design.pit_guide_report.figures`` | T13 |
 | CE-032-04 | ``design.pit_guide_report.check`` | T12 |
@@ -31,6 +31,8 @@ from tests.support.package import import_geoblender
 
 TOL_M = 1e-9
 SQRT3 = math.sqrt(3.0)
+MM = 1e-3
+"""La tolerancia del eje del motor frente al de a mano (RF-032-04, CE-032-01 y 02): 1 mm en planta y en cota."""
 
 
 def assert_engine_missing(test: unittest.TestCase, module: str, name: str, task: str) -> None:
@@ -43,6 +45,24 @@ def assert_engine_missing(test: unittest.TestCase, module: str, name: str, task:
         return
     test.assertFalse(hasattr(found, name), f"«{module}.{name}» ya existe: la {task} sustituye este cable por la comparación del motor "
                                             "con el oráculo a mano (tests/support/pit_guide_hand.py)")
+
+
+def engine_seat(guide: object = hand.CE01_GUIDE, face: object = None, *, deviation_m: float = hand.CE01_DEVIATION_M) -> object:
+    """El asiento del motor (``design.pit_guide_axis.seat``) con los datos de CE-032-01: la cara exacta de su corta (la del oráculo) salvo que
+    se dé otra, rasante al 10 % de 400 a 440 m, «ampliar», W = 8 m, margen 0,5 m y estaciones cada 5 m."""
+    pit_guide = import_geoblender("design.pit_guide")
+    axis = import_geoblender("design.pit_guide_axis")
+    points = np.array(guide, dtype=np.float64)
+    points.flags.writeable = False
+    found = pit_guide.Guide("CE-032-01", 1, points, tuple(range(1, len(points) + 1)), hand.FLOOR_Z_M, hand.CE01_TOP_Z_M, "ce_032_01")
+    return axis.seat(found, hand.ce01_pit().surface if face is None else face, gradient_pct=float(hand.GRADIENT) * 100.0,
+                     deviation_m=deviation_m, margin_m=hand.MARGIN_M, half_width_m=hand.WIDTH_M / 2, mode="widen", station_m=hand.STATION_M)
+
+
+def largest(a: np.ndarray, b: np.ndarray) -> float:
+    """La mayor distancia (m) entre dos arrays de puntos ``(n, 2)`` o la mayor diferencia entre dos de números ``(n,)``."""
+    d = np.asarray(a, dtype=np.float64) - np.asarray(b, dtype=np.float64)
+    return float(np.max(np.abs(d) if d.ndim == 1 else np.hypot(d[:, 0], d[:, 1])))
 
 
 def segments_cross(a: np.ndarray, b: np.ndarray, c: np.ndarray, d: np.ndarray) -> bool:
@@ -113,8 +133,39 @@ class AxisOnTheFaceTest(unittest.TestCase):
                 self.assertGreater(float(distance[i + 1] - distance[i]), hand.BERM_M)
 
     def test_engine_axis(self) -> None:
-        """RF-032-04, CE-032-01: el eje del motor a ≤ 1 mm del de a mano en planta y en cota. Rojo hasta la T04."""
-        assert_engine_missing(self, "design.pit_guide_axis", "seat", "T04")
+        """RF-032-04, CE-032-01: el eje del motor, sobre la cara exacta de la corta, a ≤ 1 mm del de a mano en planta y en cota, con las mismas
+        81 estaciones, el mismo lado de la roca, el mismo desvío real (7,0687 m) y la misma longitud (414,617 m); y lo mismo el borde, la curva
+        de nivel y el desvío por estación."""
+        found = engine_seat()
+        seat = self.seat
+        self.assertEqual((len(found.s), found.rock), (81, "right"))
+        self.assertLessEqual(found.iterations, 10)
+        for name in ("sigma", "guide", "normal", "contour", "edge", "axis", "offset", "s", "z"):
+            with self.subTest(campo=name):
+                self.assertLess(largest(getattr(found, name), getattr(seat, name)), MM)
+        self.assertAlmostEqual(found.deviation_m, seat.deviation_m, delta=MM)
+        self.assertAlmostEqual(found.length_m, seat.length_m, delta=MM)
+
+    def test_engine_axis_on_the_project_grid(self) -> None:
+        """RF-032-04, CE-032-01, N-4: sobre la cara **de la rejilla** (0,5 m, interpolación bilineal entre centros de celda), el eje se aparta
+        del de a mano lo que la rejilla redondea las aristas de la cara: ≤ 2 cm (medido: 1,28 cm) en las estaciones cuya rasante está a más de
+        una celda en altura (``dx·tan α``) de la cota de una berma, y ≤ ``√2·dx`` (medido: 0,64 m) en las 17 de 81 que no: allí el asiento salta
+        la berma (del pie de un banco al del de encima) y la rejilla no sabe dónde está el pie dentro de la celda. **No es el 1 mm de
+        CE-032-01**, que se cumple con la cara exacta (prueba anterior); la cifra es para la sesión principal y Samuel."""
+        grid_mod = import_geoblender("gis.grid")
+        axis = import_geoblender("design.pit_guide_axis")
+        step = 0.5
+        grid = grid_mod.Grid(-80.0, 200.0, step, step, 440, 500)
+        xx, yy = grid.centers()
+        found = engine_seat(face=axis.grid_face(self.pit.surface(np.stack([xx, yy], axis=-1)), grid))
+        seat = self.seat
+        apart = np.hypot(*(found.axis - seat.axis).T)
+        from_berm = np.abs((seat.z - hand.FLOOR_Z_M + hand.HEIGHT_M / 2) % hand.HEIGHT_M - hand.HEIGHT_M / 2)
+        near = from_berm < step * hand.TAN_FACE
+        self.assertEqual(int(np.count_nonzero(near)), 17)
+        self.assertLess(float(apart[~near].max()), 0.02)
+        self.assertLess(float(apart[near].max()), math.sqrt(2.0) * step)
+        self.assertLess(float(np.max(np.abs(found.z - seat.z))), 0.03)
 
     def test_engine_insertion(self) -> None:
         """RF-032-09, RF-032-10, CE-032-01: cada berma que cruza la rampa entronca a su cota y ninguna cara pasa de α más la tolerancia.
@@ -148,8 +199,23 @@ class ShiftedGuideTest(unittest.TestCase):
         self.assertAlmostEqual(caught.exception.needed_m, 13.3916, delta=1e-4)
 
     def test_engine(self) -> None:
-        """RF-032-04, CE-032-02: el motor da el mismo eje (≤ 1 mm) y el mismo rechazo con su lugar y su desvío. Rojo hasta la T04."""
-        assert_engine_missing(self, "design.pit_guide_axis", "seat", "T04")
+        """RF-032-04, CE-032-02: el motor da, con la guía desplazada 3 m, el mismo eje que sin desplazar y que el de a mano (≤ 1 mm en planta y
+        en cota); desplazada 12 m, el rechazo en la estación 10, (55, 6), con el desvío que haría falta, 13,3916 m (≤ 1 mm), y el máximo, 8 m."""
+        messages = import_geoblender("design.messages")
+        base = engine_seat(hand.ce02_guide(0.0))
+        moved = engine_seat(hand.ce02_guide(hand.CE02_SHIFT_OK_M))
+        by_hand = hand.ce01_seat(hand.ce02_guide(hand.CE02_SHIFT_OK_M))
+        for found in (base, moved):
+            self.assertLess(largest(found.axis, by_hand.axis), MM)
+            self.assertLess(largest(found.z, by_hand.z), MM)
+        self.assertLess(largest(moved.axis, base.axis), MM)
+        with self.assertRaises(messages.DesignError) as caught:
+            engine_seat(hand.ce02_guide(hand.CE02_SHIFT_FAR_M))
+        error = caught.exception
+        self.assertEqual(error.code, "des.pit_guide_deviation")
+        self.assertEqual(error.value, hand.CE01_DEVIATION_M)
+        self.assertEqual((error.values["station"], error.values["x"], error.values["y"]), (10, 55.0, 6.0))
+        self.assertAlmostEqual(error.values["needed"], 10.5 + 5.0 * hand.DRIFT_Q / SQRT3, delta=MM)
 
 
 class SwitchbackLandingTurnoutTest(unittest.TestCase):

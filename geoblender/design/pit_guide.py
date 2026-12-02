@@ -63,7 +63,8 @@ class Guide:
     """La guía de la rampa ``ramp`` (su nombre) leída y comprobada (RF-032-03): la línea ``fid`` de su capa, sus ``points`` en planta
     ``(k, 2)``, k ≥ 2, en absolutas float64 de solo lectura y sin vértices repetidos, el número en la capa (desde 1) de cada uno (``numbers``:
     el de las revueltas, H-5, aunque se haya quitado uno repetido delante), la cota de arranque ``start_m`` (la del fondo, si arranca de él) y la
-    tope ``top_m`` (m)."""
+    tope ``top_m`` (m); ``code``, el código de la rampa (el de sus claves ``des.pitramp.{q}.*``, para nombrar el campo en los rechazos de lo que
+    viene después: el asiento, T04)."""
 
     ramp: str
     fid: int
@@ -71,6 +72,7 @@ class Guide:
     numbers: tuple[int, ...]
     start_m: float
     top_m: float
+    code: str
 
     @property
     def length_m(self) -> float:
@@ -149,7 +151,7 @@ def read_guide(layer: FeatureLayer, feature: str, grid: Grid, pit_footprint: np.
     if top > float(crest_m) + LEVEL_TOL_M:
         raise reject.levels("des.pit_guide_top_above_crest", top, crest=float(crest_m))
     points.flags.writeable = False
-    return Guide(ramp, int(layer.fids[index]), points, numbers, start, top)
+    return Guide(ramp, int(layer.fids[index]), points, numbers, start, top, code)
 
 
 def _feature_index(layer: FeatureLayer, wanted: str, reject: _Rejector) -> int:
