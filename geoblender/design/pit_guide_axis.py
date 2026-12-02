@@ -80,6 +80,11 @@ banda con su valor exacto (``pit_guide_insert``): para eso :func:`band_cells` da
 la rasante en su estación, lineal a lo largo de cada lado; la de su apartadero en los vértices ensanchados de uno) y deja en su ventana el
 ancho de ese anillo (``pit_guide_insert.RING_CELLS``).
 
+**El lado del hueco** (``GuideBand.hollow``, ``BandCells.hollow``; A8, RF-032-12, T11). El caballón rebaja una franja del lado del hueco
+del borde de la banda: :func:`band_of` da, por tramo entre estaciones, qué borde mira al hueco (el contrario del de la roca de su tramo,
+``Seat.rocks``; en el arco de una revuelta, el que mira al hueco de los dos tramos que une: el exterior al empezar y el interior al acabar,
+nunca la cara de la roca del tramo de encima) y :func:`band_cells`, qué lados de su borde son de ese borde (no los extremos de la banda).
+
 Python puro (nivel 8): numpy y lo de ``design``.
 """
 
@@ -1108,8 +1113,12 @@ class GuideBand:
     apartadero o lo que el rellano final pasa de ``W``, del lado de la roca), de solo lectura; los bordes (``band``, ``pit_ramp.Band``: el
     eje y los bordes izquierdo y derecho con la cota de la rasante, horizontal en su anchura), el polígono (``polygon``, ``(m, 2)`` absoluto y
     abierto: ``pit_band.band_polygon`` sin margen, el borde izquierdo de ida y el derecho de vuelta), los apartaderos (``turnouts``,
-    :class:`PlacedTurnout`) y el rellano final (``final``, el :class:`PlacedLanding` de la rasante, con su ancho ``final_width_m``; ``None``
-    sin él)."""
+    :class:`PlacedTurnout`), el rellano final (``final``, el :class:`PlacedLanding` de la rasante, con su ancho ``final_width_m``; ``None``
+    sin él) y, por tramo entre dos estaciones seguidas, **el lado del hueco** (``hollow``, ``(n − 1, 2)`` de solo lectura, en el orden de
+    :data:`BAND_SIDES`: si el borde izquierdo y el derecho de ese tramo miran al hueco; A8, RF-032-12): en los tramos del eje, el contrario
+    del de la roca (``Seat.rocks``); en el arco de una revuelta, el borde que mira al hueco de los dos tramos que une (su normal hacia fuera,
+    con producto escalar positivo con la suma de las normales hacia el hueco del final del tramo de llegada y del comienzo del de salida: el
+    exterior al empezar, el interior al acabar, y nunca la cara de la roca); ninguno en los tramos de longitud nula (los cambios de ancho)."""
 
     code: str
     name: str
@@ -1125,6 +1134,7 @@ class GuideBand:
     turnouts: tuple[PlacedTurnout, ...]
     final: PlacedLanding | None
     final_width_m: float | None
+    hollow: np.ndarray
 
     @property
     def length_m(self) -> float:
@@ -1142,8 +1152,10 @@ class BandCells:
     """Las celdas de la banda en una rejilla (A5): la ventana de la rejilla que la contiene (``rows`` y ``cols``) y, en ella, las celdas con
     el centro dentro del polígono de la banda (``inside``, D-16 de la 013), la abscisa del eje de su punto más próximo (``abscissa``, m), su
     cota (``level``, m: la de la rasante en esa abscisa o, en un apartadero, la suya) y el número del apartadero (``turnout``; 0 fuera de
-    ellos), ``NaN`` (y 0) fuera de la banda; y el borde de la banda con su cota (``rings``: el polígono ``(m, 3)``, absoluto y abierto, con
-    la cota de cada vértice, de solo lectura), el que la inserción usa para su anillo. Arrays nuevos."""
+    ellos), ``NaN`` (y 0) fuera de la banda; el borde de la banda con su cota (``rings``: el polígono ``(m, 3)``, absoluto y abierto, con
+    la cota de cada vértice, de solo lectura), el que la inserción usa para su anillo; y, por vértice de cada anillo, si el lado que empieza
+    en él es del **borde del hueco** (``hollow``, ``(m,)`` de solo lectura; ``GuideBand.hollow``; los extremos de la banda no lo son), el
+    que usa el caballón (A8). Arrays nuevos."""
 
     rows: slice
     cols: slice
@@ -1152,6 +1164,7 @@ class BandCells:
     level: np.ndarray
     turnout: np.ndarray
     rings: tuple[np.ndarray, ...]
+    hollow: tuple[np.ndarray, ...]
 
     @property
     def count(self) -> int:
@@ -1262,6 +1275,7 @@ def band_of(axis: GuideAxis, *, half_width_m: float, rocks: Sequence[str], turno
     z = levels.at(stations)
     normal = np.column_stack([-np.cos(azimuth), np.sin(azimuth)])
     left, right = points + sides[:, :1] * normal, points - sides[:, 1:] * normal
+    hollow = _hollow_sides(axis, rocks, stations, points, left, right)
     band = Band(half, _frozen(np.column_stack([points, z])), _frozen(np.column_stack([left, z])), _frozen(np.column_stack([right, z])))
     with np.errstate(invalid="ignore", divide="ignore"):  # las estaciones repetidas: band_polygon solo usa la dirección de los extremos
         outline = band_polygon(band, 0.0)
@@ -1273,14 +1287,46 @@ def band_of(axis: GuideAxis, *, half_width_m: float, rocks: Sequence[str], turno
         ring = np.vstack([at + half * across, (at + (half + width) * across)[::-1]])
         found_turnouts.append(PlacedTurnout(number, start, size, width, level, BAND_SIDES[side], _frozen(ring)))
     return GuideBand(axis.code, axis.name, half, levels, _frozen(stations), _frozen(points), _frozen(z), _frozen(sides[:, 0]),
-                     _frozen(sides[:, 1]), band, _frozen(outline), tuple(found_turnouts), final, final_width)
+                     _frozen(sides[:, 1]), band, _frozen(outline), tuple(found_turnouts), final, final_width, _frozen(hollow))
 
 
-def _band_edges(band: GuideBand) -> np.ndarray:
+def _hollow_normal(sample: Callable[[np.ndarray], tuple[np.ndarray, np.ndarray]], s: float, rock: str) -> np.ndarray:
+    """La normal unitaria hacia el hueco del eje en la abscisa ``s`` con la roca a ``rock``."""
+    azimuth = float(sample(np.array([s]))[1][0])
+    left = np.array([-math.cos(azimuth), math.sin(azimuth)])
+    return left if rock == "right" else -left
+
+
+def _hollow_sides(axis: GuideAxis, rocks: Sequence[str], stations: np.ndarray, points: np.ndarray, left: np.ndarray, right: np.ndarray
+                  ) -> np.ndarray:
+    """``GuideBand.hollow``: por tramo entre dos estaciones, si su borde izquierdo y su derecho son del hueco (A8)."""
+    found = np.zeros((len(stations) - 1, 2), dtype=bool)
+    middle = (stations[:-1] + stations[1:]) / 2.0
+    real = np.diff(stations) > _BAND_TOL_M
+    turns = axis.turns
+    run = np.searchsorted(np.array([turn.end_m for turn in turns]), middle, side="right")
+    for k, rock in enumerate(rocks):
+        found[real & (run == k), BAND_SIDES.index(rock) ^ 1] = True
+    if turns:
+        sample = _whole(axis.curved, turns)[3]
+        centre = (points[:-1] + points[1:]) / 2.0
+        outward = np.stack([(left[:-1] + left[1:]) / 2.0 - centre, (right[:-1] + right[1:]) / 2.0 - centre], axis=1)
+        for j, turn in enumerate(turns):
+            arriving = _hollow_normal(sample, turn.start_m, rocks[j])
+            towards = arriving + _hollow_normal(sample, turn.end_m, rocks[j + 1])
+            if math.hypot(*towards) <= 1e-9:  # dos tramos con el hueco en sentidos opuestos: el de llegada
+                towards = arriving
+            mine = real & (middle > turn.start_m) & (middle < turn.end_m)
+            found[mine] = (outward[mine] @ towards) > 0.0
+    return found
+
+
+def _band_edges(band: GuideBand) -> tuple[np.ndarray, np.ndarray]:
     """El polígono de la banda ``(m, 3)`` (el borde izquierdo de ida y el derecho de vuelta sin vértices repetidos, como ``polygon``) con la
     cota de cada vértice:
     la de la rasante en su estación y, en los vértices **ensanchados** de un apartadero (más allá de ``W/2`` y sobre su anillo, a
-    :data:`_TURNOUT_TOL_M`), la del apartadero, que es horizontal. De solo lectura."""
+    :data:`_TURNOUT_TOL_M`), la del apartadero, que es horizontal; y, por vértice, si el lado que empieza en él es del borde del hueco
+    (``GuideBand.hollow``; los dos extremos de la banda no lo son). De solo lectura."""
     left, right = np.asarray(band.band.left, dtype=np.float64), np.asarray(band.band.right, dtype=np.float64)
     edges = np.vstack([left, right[::-1]])
     widened = np.concatenate([np.asarray(band.left_m), np.asarray(band.right_m)[::-1]]) > band.half_width_m + _BAND_TOL_M
@@ -1292,9 +1338,19 @@ def _band_edges(band: GuideBand) -> np.ndarray:
         u = np.clip(np.sum(rel * e[None], axis=-1) / np.sum(e * e, axis=-1)[None], 0.0, 1.0)
         on_ring = np.min(np.hypot(*(rel - u[..., None] * e[None]).transpose(2, 0, 1)), axis=1) <= _TURNOUT_TOL_M
         edges[widened & on_ring, 2] = item.level_m
-    edges = edges[np.hypot(*(edges[:, :2] - np.roll(edges[:, :2], 1, axis=0)).T) > _BAND_TOL_M]  # sin los repetidos, como ``polygon``
+    hollow = np.asarray(band.hollow)
+    flags = np.concatenate([hollow[:, 0], [False], hollow[::-1, 1], [False]])
+    kept = np.hypot(*(edges[:, :2] - np.roll(edges[:, :2], 1, axis=0)).T) > _BAND_TOL_M  # sin los repetidos, como ``polygon``
+    previous = None
+    for k in range(len(edges)):
+        if kept[k]:
+            previous = k
+        elif previous is not None:
+            flags[previous] = flags[k]  # el lado que sale del vértice que se queda es el que salía del repetido
+    edges, flags = edges[kept], flags[kept]
     edges.flags.writeable = False
-    return edges
+    flags.flags.writeable = False
+    return edges, flags
 
 
 def band_cells(band: GuideBand, grid: Grid) -> BandCells:
@@ -1302,8 +1358,8 @@ def band_cells(band: GuideBand, grid: Grid) -> BandCells:
     que lo contiene, con la abscisa de su punto más próximo del eje (``quarry.axis_abscissa``, la regla de los corredores de la 014, sobre
     el eje por las estaciones de la banda y llevada de la longitud de esa poligonal a la abscisa del eje) y la cota de la rasante en ella
     (``LevelLine.at``, con sus acuerdos); en las de un apartadero, su cota y su número. La ventana deja fuera del polígono el ancho del anillo
-    de la inserción (``pit_guide_insert.RING_CELLS`` celdas y una más) y ``rings`` lleva el borde con su cota (:func:`_band_edges`). Una banda
-    fuera de la rejilla no tiene celdas."""
+    de la inserción (``pit_guide_insert.RING_CELLS`` celdas y una más), ``rings`` lleva el borde con su cota y ``hollow``, sus lados del
+    borde del hueco (:func:`_band_edges`). Una banda fuera de la rejilla no tiene celdas."""
     polygon = np.asarray(band.polygon, dtype=np.float64)
     units = to_cell_units([polygon], grid)[0]
     pad = int(math.ceil(RING_CELLS)) + 1
@@ -1316,9 +1372,10 @@ def band_cells(band: GuideBand, grid: Grid) -> BandCells:
     level = np.full(shape, np.nan)
     abscissa = np.full(shape, np.nan)
     turnout = np.zeros(shape, dtype=np.int64)
-    rings = (_band_edges(band),)
+    edges, flags = _band_edges(band)
+    rings, hollow = (edges,), (flags,)
     if 0 in shape:
-        return BandCells(rows, cols, np.zeros(shape, dtype=bool), abscissa, level, turnout, rings)
+        return BandCells(rows, cols, np.zeros(shape, dtype=bool), abscissa, level, turnout, rings, hollow)
     shift = np.array([c0, r0], dtype=np.float64)
     inside = cells_inside([units - shift], *shape)
     points = np.asarray(band.points, dtype=np.float64)
@@ -1334,4 +1391,4 @@ def band_cells(band: GuideBand, grid: Grid) -> BandCells:
         mine = cells_inside([to_cell_units([item.ring], grid)[0] - shift], *shape) & inside & (turnout == 0)
         level[mine] = item.level_m
         turnout[mine] = item.number
-    return BandCells(rows, cols, inside, abscissa, level, turnout, rings)
+    return BandCells(rows, cols, inside, abscissa, level, turnout, rings, hollow)

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""La inserción de la rampa por guía en una superficie de la rejilla (spec 032, T09 y T10; HU-032-2; RF-032-09, RF-032-10, RF-032-11;
-plan 032 §5.4 A6 y A7; S-5).
+"""La inserción de la rampa por guía en una superficie de la rejilla (spec 032, T09, T10 y T11; HU-032-2; RF-032-09 a RF-032-12;
+plan 032 §5.4 A6, A7 y A8; S-5).
 
 Es una de las piezas de ``design`` que ``reserves`` podrá llamar (S-5: el frente de un avance, T20): **solo habla de arrays y de
 números** (la superficie, las cotas de la banda y de su anillo en su ventana de la rejilla, el terreno de partida, la altura de banco, la
@@ -68,8 +68,18 @@ del terreno no es material que se deja, sino terraplén, que comprueba la T12).
 celdas de la banda, las de **desmonte de más** (fuera de la banda, ``S' < S``), las de la banda **por encima** de la superficie (las que
 comprueba el terraplén de A9, T12) y, en «dentro», las que **suben** (``S' > S``) con el volumen que se deja. Una celda sin dato (``NaN``)
 sigue sin dato: ni la rampa ni la envolvente lo inventan; en «dentro», donde el terreno no tiene dato, la superficie no sube. Ninguna entrada
-se modifica. Por pasos de ``budget_s`` como mucho (:func:`insert_steps`, ``Progress``) y de una vez (:func:`insert`). El caballón (A8) es
-de la T11.
+se modifica. Por pasos de ``budget_s`` como mucho (:func:`insert_steps`, ``Progress``) y de una vez (:func:`insert`).
+
+**El caballón** (A8, RF-032-12; T11). Con ``hump_m`` = ``d`` > 0, en la **franja del lado del hueco** —las celdas de fuera de la banda a
+``d`` como mucho del borde de la banda que mira al hueco (``hollow``: por vértice de cada anillo de ``rings``, si el lado que empieza en
+él es de ese borde; el de ``pit_guide_axis.band_cells``), cuyo punto más próximo del borde está en uno de esos lados (no en los extremos de
+la banda ni en el borde de la roca: allí la cara de la corta sube y no se toca) y que quedan fuera del polígono— lo que la inserción deja
+**por encima de la rasante** (la del punto más próximo de ese borde, lineal en cada lado) baja a ella: así no queda un caballón colgado
+entre la banda y el hueco (en «ampliar», el que deja el margen: la cara de la envolvente sube desde el borde de la banda y la de la corta
+baja hacia el hueco desde la curva de nivel de la rasante). Lo de más allá de ``d`` no se toca. Su volumen sale **aparte**: ``hump`` (las
+celdas que bajan), ``hump_top`` (la cota de la que baja cada una) y ``hump_m3`` (``Σ (S'_inserción − z)·dx²``); ``cut``, ``fill``, ``left``
+y ``left_m3`` son los de la inserción sin el caballón, de modo que lo que baja la superficie de partida es el desmonte de más, menos lo que
+se deja, más el caballón. Con ``d`` = 0 (por defecto), nada.
 
 Python puro (nivel 8), con numpy.
 """
@@ -102,6 +112,9 @@ RING_CELLS = 2.0
 """El ancho del anillo (celdas): las celdas de fuera de la banda a esta distancia de su borde como mucho (la de su centro) son semillas con
 su valor exacto. Medido frente a la inserción continua del oráculo de las pruebas: con una, el desmonte de más (o lo dejado) queda a un
 0,09 % en celdas de 1 m; con dos, a menos del 0,06 % en celdas de 1, 0,5 y 0,25 m, también donde la banda cruza la cota de una berma."""
+TIE_M = 1e-9
+"""Lo que tiene que estar más cerca una celda del borde del hueco que del resto del borde para ser de la franja del caballón (m): frente a
+la esquina con un extremo de la banda, las dos distancias son la misma."""
 BAND_CELLS = 262_144
 """Las celdas de una banda de filas del escalonado y la composición (un paso): unos pocos milisegundos de numpy."""
 
@@ -163,8 +176,10 @@ class Inserted:
     ventana ``rows`` × ``cols`` de la rejilla y, en ella (máscaras de su forma, de solo lectura), ``band`` (las celdas de la banda, a la
     cota de su rasante), ``cut`` (fuera de la banda, las que bajan: el desmonte de más, ``S' < S``), ``fill`` (las de la banda por encima
     de la superficie de partida, ``z > S``) y ``left`` (en «dentro», las que suben, ``S' > S``: la rampa va sobre material que se deja;
-    ninguna en «ampliar»); el modo, el alcance (``reach_m``, m) con el que se calculó la ventana y el volumen que se deja (``left_m3``, m³:
-    ``Σ (mín(S', T) − S)·dx²`` en ``left``; 0 en «ampliar»)."""
+    ninguna en «ampliar»), todas de la inserción sin el caballón; ``hump`` (las que el caballón baja a la rasante, A8) y ``hump_top`` (la
+    cota de la que baja cada una, m; ``NaN`` en las demás); el modo, el alcance (``reach_m``, m) con el que se calculó la ventana, el volumen
+    que se deja (``left_m3``, m³: ``Σ (mín(S', T) − S)·dx²`` en ``left``; 0 en «ampliar») y el del caballón (``hump_m3``, m³: ``Σ
+    (hump_top − z)·dx²``; 0 sin él)."""
 
     surface: np.ndarray
     rows: slice
@@ -176,14 +191,17 @@ class Inserted:
     mode: str
     reach_m: float
     left_m3: float
+    hump: np.ndarray
+    hump_top: np.ndarray
+    hump_m3: float
 
     def __post_init__(self) -> None:
-        for name in ("surface", "band", "cut", "fill", "left"):
+        for name in ("surface", "band", "cut", "fill", "left", "hump", "hump_top"):
             getattr(self, name).flags.writeable = False
 
 
 def _check(surface: np.ndarray, grid: Grid, levels: np.ndarray, rows: slice, cols: slice, mode: str, rings: tuple[np.ndarray, ...],
-           terrain: np.ndarray | None) -> tuple[slice, slice]:
+           terrain: np.ndarray | None, hollow: tuple[np.ndarray, ...], hump_m: float) -> tuple[slice, slice]:
     if surface.shape != grid.shape:
         raise ValueError(f"la superficie {surface.shape} no es de la forma de la rejilla {grid.shape}")
     if grid.dx != grid.dy:
@@ -201,12 +219,17 @@ def _check(surface: np.ndarray, grid: Grid, levels: np.ndarray, rows: slice, col
         raise ValueError(f"el terreno de partida {terrain.shape} no es de la forma de la rejilla {grid.shape}")
     if mode == "inside" and terrain is None:
         raise ValueError("la inserción «dentro» necesita el terreno de partida: nada sube por encima de él")
+    if hollow and (len(hollow) != len(rings) or any(flags.shape != (len(ring),) for flags, ring in zip(hollow, rings))):
+        raise ValueError(f"el lado del hueco del borde es uno por vértice de cada anillo ({len(rings)} anillos), no {[f.shape for f in hollow]}")
+    if hump_m > 0.0 and not (rings and hollow):
+        raise ValueError("el caballón necesita el borde de la banda (rings) y su lado del hueco (hollow)")
     return slice(r0, r1), slice(c0, c1)
 
 
 def _empty(surface: np.ndarray, mode: str) -> Inserted:
     nothing = np.zeros((0, 0), dtype=bool)
-    return Inserted(surface.copy(), slice(0, 0), slice(0, 0), nothing, nothing.copy(), nothing.copy(), nothing.copy(), mode, 0.0, 0.0)
+    return Inserted(surface.copy(), slice(0, 0), slice(0, 0), nothing, nothing.copy(), nothing.copy(), nothing.copy(), mode, 0.0, 0.0,
+                    nothing.copy(), np.zeros((0, 0)), 0.0)
 
 
 def _envelope(seed: np.ndarray, window: Grid, tangent: float, direction: Direction, name: str, budget_s: float
@@ -296,9 +319,51 @@ def _ring(rings: tuple[np.ndarray, ...], band: np.ndarray, grid: Grid, rows: sli
     return stairs, faces
 
 
+def _strip(rings: tuple[np.ndarray, ...], hollow: tuple[np.ndarray, ...], band: np.ndarray, window: Grid, distance: float) -> np.ndarray:
+    """La franja del caballón en la ventana ``window`` (A8): la cota de la rasante del punto más próximo del borde del hueco en las celdas de
+    fuera de ``band`` y del polígono a ``distance`` como mucho de él cuyo punto más próximo del borde entero está en un lado del hueco (a
+    :data:`TIE_M`: una celda frente a una esquina con un extremo no lo es); ``NaN`` en las demás. Lado a lado, en la caja de cada lado
+    ampliada ``distance``, en el marco local de la ventana."""
+    shape = band.shape
+    near_hollow = np.full(shape, np.inf)
+    near_other = np.full(shape, np.inf)
+    level = np.full(shape, np.nan)
+    origin = np.array([window.west, window.north])
+    for ring, flags in zip(rings, hollow):
+        local = ring[:, :2] - origin
+        x_ring, y_ring = local[:, 0], local[:, 1]
+        counter = float(np.dot(x_ring, np.roll(y_ring, -1)) - np.dot(y_ring, np.roll(x_ring, -1))) > 0.0
+        outward = 1.0 if counter else -1.0  # fuera del polígono: a la derecha de cada lado si es antihorario, a la izquierda si no
+        for (ax, ay), (bx, by), za, zb, flag in zip(local, np.roll(local, -1, axis=0), ring[:, 2], np.roll(ring[:, 2], -1), flags):
+            lo_c = max(int(math.floor((min(ax, bx) - distance) / window.dx - 0.5)), 0)
+            hi_c = min(int(math.ceil((max(ax, bx) + distance) / window.dx - 0.5)) + 1, shape[1])
+            lo_r = max(int(math.floor((-max(ay, by) - distance) / window.dy - 0.5)), 0)
+            hi_r = min(int(math.ceil((-min(ay, by) + distance) / window.dy - 0.5)) + 1, shape[0])
+            if lo_c >= hi_c or lo_r >= hi_r:
+                continue
+            x = ((np.arange(lo_c, hi_c, dtype=np.float64) + 0.5) * window.dx)[None, :] - ax
+            y = (-(np.arange(lo_r, hi_r, dtype=np.float64) + 0.5) * window.dy)[:, None] - ay
+            length = math.hypot(bx - ax, by - ay)
+            ex, ey = ((bx - ax) / length, (by - ay) / length) if length > 0.0 else (1.0, 0.0)
+            along = x * ex + y * ey
+            across = x * ey - y * ex  # > 0 a la derecha del lado
+            u = np.clip(along, 0.0, length)
+            gap = np.hypot(u - along, across)
+            here = (slice(lo_r, hi_r), slice(lo_c, hi_c))
+            if flag:
+                better = (gap < near_hollow[here]) & (outward * across > 0.0)
+                near_hollow[here] = np.where(better, gap, near_hollow[here])
+                rise = (zb - za) / length if length > 0.0 else 0.0
+                level[here] = np.where(better, za + rise * u, level[here])
+            else:
+                np.minimum(near_other[here], gap, out=near_other[here])
+    strip = ~band & (near_hollow <= distance) & (near_hollow < near_other - TIE_M)
+    return np.where(strip, level, np.nan)
+
+
 def _units(surface: np.ndarray, grid: Grid, levels: np.ndarray, rows: slice, cols: slice, *, mode: str, height_m: float,
            tan_face: float, berm_m: float, anchor_m: float, rings: tuple[np.ndarray, ...], terrain: np.ndarray | None,
-           name: str, budget_s: float) -> Generator[None, None, Inserted]:
+           hollow: tuple[np.ndarray, ...], hump_m: float, name: str, budget_s: float) -> Generator[None, None, Inserted]:
     """Las unidades de :func:`insert_steps`. «Dentro» es «ampliar» con las cotas cambiadas de signo (``sign = −1``): la superficie, las
     cotas de la banda y de su borde y el ancla; las distancias no cambian."""
     yield None
@@ -328,6 +393,14 @@ def _units(surface: np.ndarray, grid: Grid, levels: np.ndarray, rows: slice, col
     r_hi, c_hi = (int(v) for v in where.max(axis=0))
     w_rows = slice(max(rows.start + r_lo - pad, 0), min(rows.start + r_hi + pad + 1, grid.nrows))
     w_cols = slice(max(cols.start + c_lo - pad, 0), min(cols.start + c_hi + pad + 1, grid.ncols))
+    if hump_m > 0.0:  # la franja del caballón, en la ventana aunque la envolvente no llegue a ella
+        corners = np.vstack([ring[:, :2] for ring in rings])
+        x_lo, y_lo = corners.min(axis=0) - hump_m
+        x_hi, y_hi = corners.max(axis=0) + hump_m
+        w_rows = slice(max(min(w_rows.start, int(math.floor((grid.north - y_hi) / grid.dy)) - 1), 0),
+                       min(max(w_rows.stop, int(math.ceil((grid.north - y_lo) / grid.dy)) + 1), grid.nrows))
+        w_cols = slice(max(min(w_cols.start, int(math.floor((x_lo - grid.west) / grid.dx)) - 1), 0),
+                       min(max(w_cols.stop, int(math.ceil((x_hi - grid.west) / grid.dx)) + 1), grid.ncols))
     shape = (w_rows.stop - w_rows.start, w_cols.stop - w_cols.start)
     seed = _placed(seeds_local, rows, cols, w_rows, w_cols, np.inf)
     band = _placed(band_local, rows, cols, w_rows, w_cols, False)
@@ -336,6 +409,8 @@ def _units(surface: np.ndarray, grid: Grid, levels: np.ndarray, rows: slice, col
     window = Grid(grid.west + w_cols.start * grid.dx, grid.north - w_rows.start * grid.dy, grid.dx, grid.dy, shape[1], shape[0])
     envelope = yield from _envelope(seed, window, t, Direction.UP, name, budget_s)  # con su signo: en «dentro», la descendente
     below = yield from _envelope(face_seed, window, tan_face, Direction.DOWN, name, budget_s)
+    strip = _strip(rings, hollow, band, window, hump_m) if hump_m > 0.0 else None
+    yield None
     found = surface.copy()
     base = surface[w_rows, w_cols]
     out = found[w_rows, w_cols]
@@ -344,6 +419,9 @@ def _units(surface: np.ndarray, grid: Grid, levels: np.ndarray, rows: slice, col
     fill = np.zeros(shape, dtype=bool)
     left = np.zeros(shape, dtype=bool)
     left_m3 = 0.0
+    hump = np.zeros(shape, dtype=bool)
+    hump_top = np.full(shape, np.nan)
+    hump_m3 = 0.0
     band_rows = max(1, BAND_CELLS // max(1, shape[1]))
     for top in range(0, shape[0], band_rows):
         part = slice(top, min(top + band_rows, shape[0]))
@@ -365,46 +443,61 @@ def _units(surface: np.ndarray, grid: Grid, levels: np.ndarray, rows: slice, col
                 left[part] = up
                 assert ground is not None  # _check lo exige en «dentro»
                 left_m3 += float(np.sum(np.maximum(np.fmin(moved, ground[part])[up] - here[up], 0.0)))
+            if strip is not None:  # el caballón (A8): lo que queda por encima de la rasante en la franja baja a ella
+                target = strip[part]
+                high = np.isfinite(target) & (moved > target)
+                hump[part] = high
+                hump_top[part][high] = moved[high]
+                hump_m3 += float(np.sum(moved[high] - target[high]))
+                moved[high] = target[high]
         out[part] = moved
         yield None
-    return Inserted(found, w_rows, w_cols, band, cut, fill, left, mode, reach, left_m3 * grid.dx * grid.dy)
+    area = grid.dx * grid.dy
+    return Inserted(found, w_rows, w_cols, band, cut, fill, left, mode, reach, left_m3 * area, hump, hump_top, hump_m3 * area)
 
 
 def insert_steps(surface: np.ndarray, grid: Grid, levels: np.ndarray, *, rows: slice, cols: slice, mode: str, height_m: float,
                  tan_face: float, berm_m: float, anchor_m: float, rings: Sequence[np.ndarray] = (), terrain: np.ndarray | None = None,
-                 name: str = "", budget_s: float = STEP_BUDGET_S) -> Iterator[Progress]:
+                 hollow: Sequence[np.ndarray] = (), hump_m: float = 0.0, name: str = "", budget_s: float = STEP_BUDGET_S
+                 ) -> Iterator[Progress]:
     """Inserta una rampa por guía en la superficie ``surface`` (m, float64, de la forma de ``grid``, ``NaN`` sin dato) por pasos de
     ``budget_s`` como mucho (plan A6 y A7; véase el módulo): ``levels`` son las cotas de la rasante de las celdas de la banda (m; ``NaN``
     fuera de ella) en la ventana ``rows`` × ``cols`` de la rejilla (la de ``pit_guide_axis.band_cells``, que deja sitio al anillo);
     ``rings``, el borde de la banda con su cota (anillos ``(k, 3)`` absolutos, ``BandCells.rings``; sin él, sin anillo: la cara arranca en
     el centro de la celda de la banda); ``terrain``, el terreno de partida (m, de la forma de ``grid``; lo necesita «dentro» y «ampliar» no
     lo usa); ``mode``, uno de :data:`MODES`; ``height_m`` (``h``), ``tan_face`` (``tan α``), ``berm_m`` (``B``) y ``anchor_m`` (``z₀``),
-    el perfil de banco y el ancla de la corta (las mismas cotas de berma que la superficie). El último ``Progress`` (fase
+    el perfil de banco y el ancla de la corta (las mismas cotas de berma que la superficie); ``hump_m``, la distancia del caballón (m, A8;
+    0 sin él) y ``hollow``, por vértice de cada anillo de ``rings``, si el lado que empieza en él es del borde del hueco
+    (``BandCells.hollow``; lo necesita el caballón). El último ``Progress`` (fase
     «pit_guide_insert») lleva en ``result`` el :class:`Inserted`. Cerrar el generador a mitad no deja nada; las entradas no se modifican.
 
     Una forma que no casa, celdas no cuadradas, un modo desconocido, un borde que no es ``(k, 3)`` finito con ``k ≥ 2``, «dentro» sin
-    terreno o un dato del perfil que no es un número finito positivo (la berma, no negativo) son errores del programa (``ValueError``) al
-    llamar. La envolvente comprueba su punto fijo (RF-013-15) y lanza su ``DesignError`` si falla, con ``name`` como nombre."""
+    terreno, un dato del perfil que no es un número finito positivo (la berma y el caballón, no negativo), un lado del hueco que no es uno
+    por vértice de cada anillo o un caballón sin borde o sin su lado del hueco son errores del programa (``ValueError``) al llamar. La envolvente comprueba su punto fijo (RF-013-15) y lanza su ``DesignError`` si falla, con ``name`` como nombre."""
     cells = np.asarray(surface, dtype=np.float64)
     cotas = np.asarray(levels, dtype=np.float64)
     edges = tuple(np.asarray(ring, dtype=np.float64) for ring in rings)
     ground = None if terrain is None else np.asarray(terrain, dtype=np.float64)
-    rows, cols = _check(cells, grid, cotas, rows, cols, mode, edges, ground)
+    sides = tuple(np.asarray(flags, dtype=bool) for flags in hollow)
+    hump = _positive(hump_m, "la distancia del caballón", zero=True)
+    rows, cols = _check(cells, grid, cotas, rows, cols, mode, edges, ground, sides, hump)
     _positive(height_m, "la altura de banco")
     _positive(tan_face, "la tangente de la cara")
     _positive(berm_m, "la berma", zero=True)
     _finite(anchor_m, "el ancla")
     work = _units(cells, grid, cotas, rows, cols, mode=mode, height_m=float(height_m), tan_face=float(tan_face), berm_m=float(berm_m),
-                  anchor_m=float(anchor_m), rings=edges, terrain=ground, name=name, budget_s=budget_s)
+                  anchor_m=float(anchor_m), rings=edges, terrain=ground, hollow=sides, hump_m=hump, name=name, budget_s=budget_s)
     return pace_progress(work, budget_s, phase=_PHASE, running=_RUNNING, finished=_FINISHED)
 
 
 def insert(surface: np.ndarray, grid: Grid, levels: np.ndarray, *, rows: slice, cols: slice, mode: str, height_m: float, tan_face: float,
-           berm_m: float, anchor_m: float, rings: Sequence[np.ndarray] = (), terrain: np.ndarray | None = None, name: str = "") -> Inserted:
+           berm_m: float, anchor_m: float, rings: Sequence[np.ndarray] = (), terrain: np.ndarray | None = None,
+           hollow: Sequence[np.ndarray] = (), hump_m: float = 0.0, name: str = "") -> Inserted:
     """:func:`insert_steps` de una vez: el :class:`Inserted`."""
     result = None
     for progress in insert_steps(surface, grid, levels, rows=rows, cols=cols, mode=mode, height_m=height_m, tan_face=tan_face,
-                                 berm_m=berm_m, anchor_m=anchor_m, rings=rings, terrain=terrain, name=name):
+                                 berm_m=berm_m, anchor_m=anchor_m, rings=rings, terrain=terrain, hollow=hollow, hump_m=hump_m,
+                                 name=name):
         result = progress.result
     assert isinstance(result, Inserted)
     return result
