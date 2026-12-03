@@ -36,8 +36,9 @@ import numpy as np
 from ..core.provenance.figures import FigureSpec
 from ..gis.grid import Grid
 from ..gis.messages import format_value
+from ..gis.vector import FeatureLayer
 from .model import BenchProfile, _name_or_none, _real_or_none, _text
-from .params import PIT_RAMP_TYPES, PIT_RANGES, PitParam, ValueRange, entity_params_of
+from .params import PIT_RAMP_GUIDE, PIT_RAMP_TYPES, PIT_RANGES, PitParam, ValueRange, entity_params_of
 from .pit_ramp_def import PitRampDef
 from .pit_rose import RoseRange
 from .preview import Notice
@@ -64,6 +65,7 @@ __all__ = [
     "BenchFigures",
     "Corner",
     "FixedBench",
+    "GuideRamp",
     "Finding",
     "FindingKind",
     "LayerFields",
@@ -472,6 +474,32 @@ class FixedBench:
 
 
 @dataclass(frozen=True, slots=True, eq=False)
+class GuideRamp:
+    """Una rampa por guía de la corta (spec 032, T14; RF-032-02; plan 032 §5.2), ya leída: su definición (``ramp``, de tipo ``guide``) y la
+    capa de líneas de su guía (``layer``, la del proyecto o la congelada; **una entrada**: no se modifica) con su nombre (``layer_name``). La
+    guía se elige en ella por el elemento de la definición (``pit_ramp_def.guide_values``) y la lee el cálculo (``pit_guide.read_guide``).
+    :class:`TypeError` o :class:`ValueError` si no es una rampa por guía o la capa no es una capa de entidades (errores del programa)."""
+
+    ramp: PitRampDef
+    layer: FeatureLayer
+    layer_name: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.ramp, PitRampDef):
+            raise TypeError(f"la definición de una rampa por guía es PitRampDef, no {self.ramp!r}")
+        if self.ramp.type != PIT_RAMP_GUIDE:
+            raise ValueError(f"la rampa {self.ramp.code!r} es de tipo {self.ramp.type!r}, no una rampa por guía")
+        if not isinstance(self.layer, FeatureLayer):
+            raise TypeError(f"la guía de una rampa por guía está en una capa de entidades (FeatureLayer), no {self.layer!r}")
+        object.__setattr__(self, "layer_name", _label(self.layer_name, "la capa de la guía"))
+
+    @property
+    def code(self) -> str:
+        """El código de la definición de la rampa."""
+        return self.ramp.code
+
+
+@dataclass(frozen=True, slots=True, eq=False)
 class RampStart:
     """El punto de inicio de una rampa de la corta ya resuelto (RF-018-15; T21b): el ``ramp`` (su código) y **o** el ``point`` ``(x, y)`` absoluto de una
     capa de puntos (``layer`` y ``name``: de dónde salió) **o** el ``bench`` sobre cuya polilínea parte (``fondo`` es el banco 0; la rampa lo sitúa
@@ -534,6 +562,7 @@ class PitJob:
     perimeter: Parts | None = None
     legal: Parts | None = None
     ramp_starts: tuple[RampStart, ...] = ()
+    guides: tuple[GuideRamp, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.request, PitRequest):
@@ -568,6 +597,11 @@ class PitJob:
             if ramp.road_profile not in known:
                 raise ValueError(f"la rampa «{ramp.code}» cita el perfil de pista «{ramp.road_profile}», que la corta no lleva")
         object.__setattr__(self, "ramp_starts", _tuple_of(self.ramp_starts, RampStart, "los inicios de las rampas de una corta"))
+        object.__setattr__(self, "guides", _tuple_of(self.guides, GuideRamp, "las rampas por guía de una corta"))
+        _unique([*(item.code for item in self.ramps), *(item.code for item in self.guides)], "el código de una rampa de la corta")
+        for guide in self.guides:
+            if guide.ramp.road_profile not in known:
+                raise ValueError(f"la rampa «{guide.code}» cita el perfil de pista «{guide.ramp.road_profile}», que la corta no lleva")
         codes = {item.code for item in self.ramps}
         for item in self.ramp_starts:
             if item.ramp not in codes:
@@ -675,13 +709,18 @@ class RampPath:
     """El eje y la banda de una rampa (RF-018-16, RF-018-17; ``des_prl_``): el ``code`` de su definición, el ``bench`` en que
     empieza (el de arriba) y su ``axis`` ``(k, 3)`` con la Z (por estaciones, absolutas, de solo lectura), con el semiancho de la banda
     en cada estación (``half_width_m``, m, ``(k,)``). ``ramp_type`` es el tipo de su definición (``spiral``, ``zigzag`` o ``guide``,
-    :data:`~design.params.PIT_RAMP_TYPES`; spec 032, plan §5.1) o ``None`` si no lo dice (las de la 018)."""
+    :data:`~design.params.PIT_RAMP_TYPES`; spec 032, plan §5.1) o ``None`` si no lo dice (las de la 018). **La banda asimétrica** de la rampa
+    por guía (spec 032, T14): el semiancho a la izquierda y a la derecha del sentido del eje en cada estación (``left_m`` y ``right_m``, m,
+    ``(k,)``; los dos o ninguno), con ``half_width_m`` su media (la mitad del ancho); las de la 018 no los llevan (su banda es simétrica). Las
+    estaciones de una rampa por guía pueden repetirse donde el ancho cambia de golpe (con el de antes y el de después)."""
 
     code: str
     bench: int
     axis: np.ndarray
     half_width_m: np.ndarray
     ramp_type: str | None = None
+    left_m: np.ndarray | None = None
+    right_m: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         if self.ramp_type is not None and self.ramp_type not in PIT_RAMP_TYPES:
@@ -693,6 +732,14 @@ class RampPath:
         object.__setattr__(self, "half_width_m", _readonly(self.half_width_m, (axis.shape[0],), np.float64, "el semiancho de la banda"))
         if not bool((self.half_width_m >= 0.0).all()):
             raise ValueError("el semiancho de la banda de una rampa no es negativo")
+        if (self.left_m is None) != (self.right_m is None):
+            raise ValueError("una banda asimétrica lleva los dos semianchos, el izquierdo y el derecho")
+        for name in ("left_m", "right_m"):
+            if getattr(self, name) is not None:
+                found = _readonly(getattr(self, name), (axis.shape[0],), np.float64, "un semiancho de la banda")
+                if not bool((found >= 0.0).all()):
+                    raise ValueError("un semiancho de la banda de una rampa no es negativo")
+                object.__setattr__(self, name, found)
 
     @property
     def length_m(self) -> float:

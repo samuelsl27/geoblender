@@ -1352,6 +1352,10 @@ class _FrozenPit:
     def point_layer(self, name: str) -> FeatureLayer:
         return self.frozen.features(name)
 
+    def guide_layer(self, name: str) -> FeatureLayer:
+        """La capa de la guía de una rampa por guía (spec 032, T14), congelada: una entrada de la operación con el papel de las capas de la corta."""
+        return self.frozen.features(name)
+
     def limits(self) -> tuple[Any, Any]:
         items = [item for item in self.frozen.request.inputs if item.role == provenance.PIT_LIMITS_ROLE]
         if not items:

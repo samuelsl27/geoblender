@@ -4114,6 +4114,20 @@ CATALOG: tuple[Message, ...] = (
         "comienzo ({area} m² y {volume} m³ de banda en él; x = {x} m, y = {y} m); mueva la guía; no se calcula nada con esta rampa.",
     ),
     Message(
+        "des.pit_guide_ramps_cross",
+        "Ramp «{profile}»: its band, from the guide in «{field}», touches the band of the guided ramp «{other}» of the same pit (x = {x} m, "
+        "y = {y} m); two ramps that cross or overlap are not calculated: move one of the guides; nothing is calculated with this pit.",
+        "Rampa «{profile}»: su banda, de la guía de «{field}», toca la de la rampa por guía «{other}» de la misma corta (x = {x} m, "
+        "y = {y} m); dos rampas que se cruzan o se solapan no se calculan: mueva una de las guías; no se calcula nada con esta corta.",
+    ),
+    Message(
+        "des.pit_guide_layer_unknown",
+        "Ramp «{profile}»: «{field}» = «{value}»: the project has no layer of entities called «{layer}»; choose a layer of lines of the "
+        "project or draw the guide; nothing is calculated with this ramp.",
+        "Rampa «{profile}»: «{field}» = «{value}»: el proyecto no tiene ninguna capa de entidades llamada «{layer}»; elija una capa de "
+        "líneas del proyecto o dibuje la guía; no se calcula nada con esta rampa.",
+    ),
+    Message(
         "des.pit_guide_band_noramp",
         "Ramp «{profile}»: the band of the guide in «{field}» crosses a zone without ramps along {value} m of the axis, from {station} m "
         "of its start ({area} m² and {volume} m³ of band in it; x = {x} m, y = {y} m); move the guide or the zone; nothing is calculated "

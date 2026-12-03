@@ -76,6 +76,7 @@ from . import (
     pipeline,
     pit_bench,
     pit_check013,
+    pit_guide_store,
     pit_ramp,
     pit_ramp_def,
     pit_report,
@@ -92,6 +93,7 @@ from .messages import DesignError
 from .model import BenchParam, BenchProfile
 from .params import (
     PERIMETER_SEGMENT,
+    PIT_RAMP_GUIDE,
     PITRAMP_GUIDE_ONLY,
     VERIFY_MIN_THICKNESS,
     PitParam,
@@ -111,6 +113,7 @@ from .params import (
 from .pit_bench import _LATTICE_TOL_M, _samples
 from .pit_model import (
     FixedBench,
+    GuideRamp,
     PitCode,
     PitJob,
     PitMode,
@@ -160,7 +163,7 @@ from .store import (
 from .surfaces import project_frame, read_surface_steps
 from .zones import polygons_cells
 
-__all__ = ["ensure_name_row", "entity_pit_request", "pit_parameters", "recompute_pit", "run_pit", "OFFSET_NOT_VERIFIED", "OTHERS_SEEN", "OTHER_DESIGN_DIFFERS", "PitReader", "PreparedPit", "ProjectReader", "compare_others", "compute", "compute_steps", "confirm_ramps", "create_pit", "create_pit_steps",
+__all__ = ["GUIDE_RAMPS", "RampsRead", "ensure_name_row", "entity_pit_request", "pit_parameters", "recompute_pit", "run_pit", "OFFSET_NOT_VERIFIED", "OTHERS_SEEN", "OTHER_DESIGN_DIFFERS", "PitReader", "PreparedPit", "ProjectReader", "compare_others", "compute", "compute_steps", "confirm_ramps", "create_pit", "create_pit_steps",
            "fixed_of", "frozen_job", "limits_of_shapes", "noramp_parts", "rose_numbers_of", "sources_hashes",
            "other_designs_steps", "pit_bench_rows", "pit_entity_rows", "pit_finding_rows", "pit_obsolete", "pit_operation_start", "pit_polyline_rows", "pit_ramp_rows", "pit_report_rows",
            "pit_skyline_rows", "pit_summary", "prepare_pit", "prepare_pit_units", "source_sha256", "summary_of"]
@@ -575,6 +578,8 @@ class PitReader(Protocol):
 
     def point_layer(self, name: str) -> FeatureLayer: ...
 
+    def guide_layer(self, name: str) -> FeatureLayer: ...
+
     def sectors(self) -> dict[str, Sector]: ...
 
     def limits(self) -> tuple[Parts | None, Parts | None]: ...
@@ -633,6 +638,10 @@ class ProjectReader:
         return road_profiles.road_profiles_from(self.values(keys), (wanted,), names)[wanted]
 
     def point_layer(self, name: str) -> FeatureLayer:
+        return _layer(self.project, name)
+
+    def guide_layer(self, name: str) -> FeatureLayer:
+        """La capa de líneas de la guía de una rampa por guía (spec 032, T14): una capa de entidades del proyecto (``ValueError`` si no lo es)."""
         return _layer(self.project, name)
 
     def sectors(self) -> dict[str, Sector]:
@@ -728,13 +737,45 @@ def _ramp_start(reader: PitReader, request: PitRequest, code: str, ramp: RampDef
     return RampStart(ramp.code, point=(x, y), layer=layer_name, name=point_name)
 
 
-def _ramps(reader: PitReader, request: PitRequest, code: str, grid: Grid
-           ) -> tuple[tuple[RampDef, ...], tuple[RoadProfile, ...], tuple[RampStart, ...], tuple[str, ...]]:
+@dataclass(frozen=True, slots=True)
+class RampsRead:
+    """Las rampas de una corta, leídas por :func:`_ramps`: las de la 018 (``ramps``: espiral y zig-zag, con su inicio, ``starts``), los perfiles de pista que usan todas
+    (``profiles``), las capas de puntos de inicio leídas (``points``), las **rampas por guía** (``guides``: :class:`~design.pit_model.GuideRamp`, con la capa de su guía; spec 032,
+    T14), los nombres de esas capas (``guide_layers``, sin repetir: entradas de la operación) y, de cada rampa por guía, los valores suyos que tienen valor (``guide_params``:
+    ``(código, nombres)``, lo que lee la operación: ``provenance.pit_params``)."""
+
+    ramps: tuple[RampDef, ...] = ()
+    profiles: tuple[RoadProfile, ...] = ()
+    starts: tuple[RampStart, ...] = ()
+    points: tuple[str, ...] = ()
+    guides: tuple[GuideRamp, ...] = ()
+    guide_layers: tuple[str, ...] = ()
+    guide_params: tuple[tuple[str, tuple[str, ...]], ...] = ()
+
+
+_GUIDE_COMMON = (PitRampParam.TYPE, PitRampParam.GRADIENT, PitRampParam.ROAD_PROFILE)
+"""Los valores de la 018 que lee también la rampa por guía: el tipo, la pendiente y el perfil de pista (el sentido, el inicio y la transición los da la guía)."""
+
+
+def _guide_layer(reader: PitReader, ramp: RampDef, name: str, request: PitRequest) -> FeatureLayer:
+    """La capa de la guía de la rampa por guía ``ramp`` (su nombre ``name``): ``des.pit_guide_layer_unknown`` si el proyecto no la tiene como capa de entidades."""
+    try:
+        return reader.guide_layer(name)
+    except (ValueError, GisError):
+        raise DesignError("des.pit_guide_layer_unknown", obj=f"Rampa «{ramp.name}» de la corta «{request.name}»", field=pitramp_key(ramp.code, PitRampParam.GUIDE),
+                          value=name, profile=ramp.name, layer=name) from None
+
+
+def _ramps(reader: PitReader, request: PitRequest, code: str, grid: Grid) -> RampsRead:
     """Las definiciones de rampa de la petición (``request.ramps``: sus códigos; RF-018-15), cada una con los valores que tiene en la versión comprobados con
     :func:`design.pit_ramp_def.check_ramp` (la pendiente de diseño no pasa de la máxima del perfil de pista que usa), los perfiles de pista que usan, su punto
-    de inicio resuelto (:func:`_ramp_start`) y las capas de puntos que leyó. ``des.pit_ramp_unknown`` si el proyecto no tiene una."""
+    de inicio resuelto (:func:`_ramp_start`) y las capas de puntos que leyó. ``des.pit_ramp_unknown`` si el proyecto no tiene una.
+
+    **La rampa por guía** (spec 032, T14; RF-032-02): se lee primero el tipo; la de tipo ``guide`` lee el tipo, la pendiente, el perfil de pista y sus valores
+    (``PITRAMP_GUIDE_ONLY``; no el sentido, el inicio ni la transición, que una rampa por guía no tiene), no tiene punto de inicio (la guía lo da) y lleva la capa de
+    su guía (:class:`~design.pit_model.GuideRamp`; ``des.pit_guide_layer_unknown`` si no está). La espiral y el zig-zag no leen los valores de la guía."""
     if not request.ramps:
-        return (), (), (), ()
+        return RampsRead()
     names = reader.ramp_names()
     for wanted in request.ramps:
         if wanted not in names:
@@ -743,8 +784,15 @@ def _ramps(reader: PitReader, request: PitRequest, code: str, grid: Grid
     profiles: dict[str, RoadProfile] = {}
     starts: list[RampStart] = []
     layers: dict[str, FeatureLayer] = {}
+    guides: list[GuideRamp] = []
+    guide_layers: dict[str, FeatureLayer] = {}
+    guide_params: list[tuple[str, tuple[str, ...]]] = []
     for wanted in dict.fromkeys(request.ramps):
-        read = [param for param in PitRampParam if param not in PITRAMP_GUIDE_ONLY]  # los de la rampa por guía los lee la T14 (spec 032)
+        kind = reader.values([pitramp_key(wanted, PitRampParam.TYPE)])[pitramp_key(wanted, PitRampParam.TYPE)]
+        if kind == PIT_RAMP_GUIDE:
+            read = [*_GUIDE_COMMON, *PITRAMP_GUIDE_ONLY]
+        else:
+            read = [param for param in PitRampParam if param not in PITRAMP_GUIDE_ONLY]
         resolved = reader.values([pitramp_key(wanted, param) for param in read])
         values = {param.value: resolved[pitramp_key(wanted, param)] for param in read}
         road = values.get(PitRampParam.ROAD_PROFILE.value)
@@ -753,9 +801,16 @@ def _ramps(reader: PitReader, request: PitRequest, code: str, grid: Grid
                                        road_profile_name="" if profile is None else profile.name)
         assert profile is not None
         profiles[profile.code] = profile
+        if ramp.type == PIT_RAMP_GUIDE:
+            layer_name = pit_ramp_def.guide_values(ramp).guide.layer
+            if layer_name not in guide_layers:
+                guide_layers[layer_name] = _guide_layer(reader, ramp, layer_name, request)
+            guides.append(GuideRamp(ramp, guide_layers[layer_name], layer_name))
+            guide_params.append((ramp.code, tuple(param.value for param in PITRAMP_GUIDE_ONLY if getattr(ramp, param.value) is not None)))
+            continue
         ramps.append(ramp)
         starts.append(_ramp_start(reader, request, code, ramp, grid, layers))
-    return tuple(ramps), tuple(profiles.values()), tuple(starts), tuple(layers)
+    return RampsRead(tuple(ramps), tuple(profiles.values()), tuple(starts), tuple(layers), tuple(guides), tuple(guide_layers), tuple(guide_params))
 
 
 # --- Los perfiles y los sectores -------------------------------------------------------------------------------------------
@@ -1024,7 +1079,8 @@ def prepare_pit_units(project: StoreProject, request: PitRequest, version: Versi
     yield
     n_berm = int(values[PitParam.N_BERM.value])
     rose, rose_by_sector, rose_counts = _roses(reader, request, chosen, sector_codes)
-    ramps, road_profile_list, ramp_starts, point_layers = _ramps(reader, request, chosen, grid)
+    read_ramps = _ramps(reader, request, chosen, grid)
+    ramps, road_profile_list, ramp_starts, point_layers = read_ramps.ramps, read_ramps.profiles, read_ramps.starts, read_ramps.points
     sectors = _sectors(reader, request, chosen, by_sector, sector_codes, base, rose_by_sector)
     if request.mode is PitMode.UP:
         _check_levels(sources, request, chosen, grid, start, profile_list[0], n_berm, _start_label(registry, start_ref, start_name))
@@ -1044,7 +1100,7 @@ def prepare_pit_units(project: StoreProject, request: PitRequest, version: Versi
     perimeter, legal = reader.limits()
     asked = replace(request, start=start_ref)
     job = PitJob(asked, chosen, grid, start, cut, fill, untouchable, tuple(sources), params, base, sectors, rose, ramps, road_profile_list, fixed, noramp,
-                 perimeter, legal, ramp_starts)
+                 perimeter, legal, ramp_starts, read_ramps.guides)
     sector_rows = [(segment, PitSectorParam.PROFILE, profile, None) for segment, profile in request.sector_profiles]
     sector_rows += [(segment, PitSectorParam.ROSE, rose_code, None) for segment, rose_code in request.sector_roses]
     sector_rows += [(segment, PitSectorParam.N_BERM, value, None) for segment, value in request.sector_n_berm]
@@ -1055,7 +1111,7 @@ def prepare_pit_units(project: StoreProject, request: PitRequest, version: Versi
     surfaces = tuple(dict.fromkeys(([] if support_name is None else [support_name]) + [found.surface for _target, found in declared]))
     named_sectors = bool(request.sector_profiles or request.sector_roses or request.sector_n_berm)
     inputs = provenance.pit_inputs(request.layer, start_name, masks.uses(), surfaces, fixed=None if request.fixed is None else request.fixed.layer,
-                                   noramp=None if request.noramp is None else request.noramp.layer, points=point_layers,
+                                   noramp=None if request.noramp is None else request.noramp.layer, points=point_layers, guides=read_ramps.guide_layers,
                                    limits=reader.limits_uid() if perimeter is not None or legal is not None else None,
                                    sectors=constraint_store.SECTOR_TABLE if named_sectors and constraint_store.SECTOR_TABLE in available_tables(project, version.uid) else None)
     inputs = (*inputs, *(use for use in (Use(found.table, provenance.SUPPORT_FOOTPRINT_ROLE) for _target, found in declared) if use not in inputs))
@@ -1065,9 +1121,12 @@ def prepare_pit_units(project: StoreProject, request: PitRequest, version: Versi
               if param.value in values]
     codes = tuple(item.code for item in profile_list)
     sector_keys = [pit_sector_key(chosen, param, segment) for segment, param, _value, _extra in sector_rows]
-    begun = _start(project, provenance.PIT, name, version, masks, provenance.pit_settings(request, chosen, {item.code: item.name for item in ramps}), inputs,
+    ramp_names = {item.code: item.name for item in (*ramps, *(guide.ramp for guide in read_ramps.guides))}
+    ramp_names = {code: ramp_names[code] for code in request.ramps if code in ramp_names}
+    begun = _start(project, provenance.PIT, name, version, masks, provenance.pit_settings(request, chosen, ramp_names), inputs,
                    provenance.pit_params(chosen, valued=valued, profiles=codes, sectors=sector_keys, supports=has_row, roses=rose_counts,
-                                         ramps=[(item.code, item.type == "zigzag") for item in ramps], road_profiles=[item.code for item in road_profile_list]),
+                                         ramps=[(item.code, item.type == "zigzag") for item in ramps], road_profiles=[item.code for item in road_profile_list],
+                                         guides=read_ramps.guide_params),
                    supersedes)
     begun = replace(begun, carry=False)
     yield
@@ -1107,7 +1166,8 @@ def frozen_job(reader: PitReader, request: PitRequest, code: str, grid: Grid, st
     profile_list = [item for item in (base, *by_sector.values()) if item is not None]
     values = pit_values(request, code, start_ref=request.start)
     rose, rose_by_sector, _counts = _roses(reader, request, code, sector_codes)
-    ramps, road_profile_list, ramp_starts, _point_layers = _ramps(reader, request, code, grid)
+    read_ramps = _ramps(reader, request, code, grid)
+    ramps, road_profile_list, ramp_starts = read_ramps.ramps, read_ramps.profiles, read_ramps.starts
     sectors = _sectors(reader, request, code, by_sector, sector_codes, base, rose_by_sector)
     all_roses = [item for ranges in (rose or (), *rose_by_sector.values()) for item in ranges]
     reach = _reach_m(request, profile_list, sources, start, all_roses, _ramp_width_m(road_profile_list)) if request.mode is PitMode.UP else 0.0
@@ -1115,7 +1175,7 @@ def frozen_job(reader: PitReader, request: PitRequest, code: str, grid: Grid, st
     cut, fill = admitted_pair(masks, (slice(0, grid.nrows), slice(0, grid.ncols)))
     perimeter, legal = reader.limits()
     job = PitJob(request, code, grid, start, cut, fill, untouchable_cells(masks), tuple(sources), PitParams.from_values(values), base, sectors, rose, ramps, road_profile_list, fixed, noramp,
-                 perimeter, legal, ramp_starts)
+                 perimeter, legal, ramp_starts, read_ramps.guides)
     return job, window, sources_hashes(sources, fixed)
 
 
@@ -1124,6 +1184,8 @@ def frozen_job(reader: PitReader, request: PitRequest, code: str, grid: Grid, st
 OFFSET_NOT_VERIFIED = "des.pit_offset_not_verified"
 """El código con que se rechaza un cálculo cuyo desfase no se pudo verificar (RF-018-10): ``PitCode.OFFSET_UNRELIABLE`` es su aviso."""
 _COMPUTE_PHASE = "pit_compute"
+GUIDE_RAMPS = "guide_ramps"
+"""La clave de ``PitOutcome.extra`` con las rampas por guía calculadas (spec 032, T14: ``pit_guide_store.GuidedRamp``, en su orden)."""
 
 
 def confirm_ramps(ramps: Sequence[Any], confirmed: Sequence[provenance.RampConfirmation] = ()
@@ -1171,43 +1233,67 @@ def compute_steps(job: PitJob, window: Window, common: Mapping[str, float], *, c
     de la preparación, de los que se lee la tolerancia de cara; ``crs`` y ``vertical``: los del proyecto). ``outcome.extra`` lleva el contraste
     (``contrast``), la superficie (``surface``: :class:`~design.pit_surface.PitSurface`), la línea de cielo (``sky``), las rampas comprobadas (``checked_ramps``),
     las pendientes medias confirmadas (``mean_confirmed``) y las que faltan por confirmar (``mean_pending``; no rechazan el cálculo: las pide «Crear»).
-    Cerrar el generador a mitad no deja nada. Los rechazos (``DesignError``) salen al avanzar."""
+    Cerrar el generador a mitad no deja nada. Los rechazos (``DesignError``) salen al avanzar.
+
+    **Las rampas por guía** (spec 032, T14; RF-032-02; plan 032 §5.3.2): con alguna (``job.guides``), un paso más, «Insertando las rampas por guía…», entre la
+    superficie y la línea de cielo (``pit_guide_store.guide_steps``): la línea de cielo, los hallazgos y las cifras ven la superficie con ellas; el contraste con
+    la 013, la de antes. El resultado lleva su eje y su banda en ``ramps`` (tras las de la 018), sus hallazgos tras los de la corta, sus cifras (con el ámbito
+    ``{"pit", "ramp"}``) tras las de la corta, los avisos de sus ejes, sus ejes en ``checked_ramps`` (su pendiente media se confirma como la de las demás) y,
+    en ``extra``, las rampas (:data:`GUIDE_RAMPS`) y la superficie sin ellas (``surface_without_guides``)."""
     try:
         face_tolerance = float(common[provenance.TOLERANCE_FACE])
     except KeyError as error:
         raise ValueError(f"falta la tolerancia de cara del proyecto ({provenance.TOLERANCE_FACE}) en los parámetros comunes") from error
     way = pit_bench.ascend_steps if job.mode is PitMode.UP else pit_bench.descend_steps
-    yield Progress(_COMPUTE_PHASE, 0, 6, "Calculando los bancos…")
+    total = 7 if job.guides else 6
+    yield Progress(_COMPUTE_PHASE, 0, total, "Calculando los bancos…")
     benches = yield from pipeline.forward(way(job, budget_s=budget_s))
     _reject_unreliable(job, benches)
     ramps = tuple(benches.ramps)
-    yield Progress(_COMPUTE_PHASE, 1, 6, "Calculando la superficie de la corta…")
+    yield Progress(_COMPUTE_PHASE, 1, total, "Calculando la superficie de la corta…")
     surface = yield from pipeline.forward(pit_surface.rasterize_steps(job, benches, ramps, crs=crs, vertical=vertical, budget_s=budget_s))
+    _check_window(surface, window)
+    before = surface
+    guided = pit_guide_store.GuidedPit(surface, surface)
+    if job.guides:
+        yield Progress(_COMPUTE_PHASE, 2, total, pit_guide_store.STEP_TEXT)
+        guided = yield from pit_guide_store.guide_steps(job, benches.polylines, surface, budget_s=budget_s)
+        surface = guided.surface
+        _check_window(surface, window)
+    shift = total - 6
+    rows, cols = window
+    yield Progress(_COMPUTE_PHASE, 2 + shift, total, "Calculando la línea de cielo…")
+    sky = yield from pipeline.forward(pace_progress(
+        pit_sky.skyline_steps(job.start, surface.stepped, job.grid, crs=crs, vertical=vertical, legal=job.legal, perimeter=job.perimeter),
+        budget_s, phase=_COMPUTE_PHASE, running="Calculando la línea de cielo…", finished="Línea de cielo calculada"))
+    yield Progress(_COMPUTE_PHASE, 3 + shift, total, "Buscando los hallazgos…")
+    found = yield from pipeline.forward(pace_progress(
+        pit_report.findings_units(job, benches.polylines, surface, face_tolerance_deg=face_tolerance, ramps=ramps, floor_width_m=benches.floor_width_m),
+        budget_s, phase=_COMPUTE_PHASE, running="Buscando los hallazgos…", finished="Hallazgos calculados"))
+    found = (*found, *guided.findings)
+    yield Progress(_COMPUTE_PHASE, 4 + shift, total, "Calculando las cifras…")
+    figures = pit_report.figures(job, benches.polylines, surface, crs=crs, vertical=vertical, skyline=sky, ramps=ramps, found=found)
+    yield Progress(_COMPUTE_PHASE, 5 + shift, total, "Contrastando con la 013…")
+    contrast = yield from pipeline.forward(pit_check013.contrast_steps(job, before, budget_s=budget_s))  # la 013 no sabe de rampas por guía
+    checked = (*ramps, *guided.axes)
+    covering, pending = confirm_ramps(checked, confirmed)
+    extra = MappingProxyType({
+        "contrast": contrast, "surface": surface, "sky": sky, "checked_ramps": checked, "mean_confirmed": covering, "mean_pending": pending,
+        "face_volume_m3": benches.face_volume_m3, "floor": (benches.floor_level_m, benches.floor_area_m2, benches.floor_width_m),
+        GUIDE_RAMPS: guided.ramps, "surface_without_guides": before})
+    return PitOutcome(
+        job.request.name, job.code, job.mode, window, surface.surface[rows, cols], surface.cut_cells[rows, cols], (*figures.specs, *guided.figures),
+        (*benches.notices, *guided.notices, *contrast.notices), benches.polylines, (*(item.path for item in ramps), *(item.path for item in guided.ramps)),
+        tuple(part.xyz for part in sky.parts), figures.benches, found, benches.stop, (), extra)
+
+
+def _check_window(surface: Any, window: Window) -> None:
+    """La ventana de trabajo contiene todo el movimiento de la corta (si no, es un error del programa: A0 la ensancha lo bastante)."""
     rows, cols = window
     outside = surface.cut_cells.copy()
     outside[rows, cols] = False
     if bool(outside.any()):
         raise ValueError("la ventana de trabajo no contiene todo el movimiento de la corta (error del programa)")
-    yield Progress(_COMPUTE_PHASE, 2, 6, "Calculando la línea de cielo…")
-    sky = yield from pipeline.forward(pace_progress(
-        pit_sky.skyline_steps(job.start, surface.stepped, job.grid, crs=crs, vertical=vertical, legal=job.legal, perimeter=job.perimeter),
-        budget_s, phase=_COMPUTE_PHASE, running="Calculando la línea de cielo…", finished="Línea de cielo calculada"))
-    yield Progress(_COMPUTE_PHASE, 3, 6, "Buscando los hallazgos…")
-    found = yield from pipeline.forward(pace_progress(
-        pit_report.findings_units(job, benches.polylines, surface, face_tolerance_deg=face_tolerance, ramps=ramps, floor_width_m=benches.floor_width_m),
-        budget_s, phase=_COMPUTE_PHASE, running="Buscando los hallazgos…", finished="Hallazgos calculados"))
-    yield Progress(_COMPUTE_PHASE, 4, 6, "Calculando las cifras…")
-    figures = pit_report.figures(job, benches.polylines, surface, crs=crs, vertical=vertical, skyline=sky, ramps=ramps, found=found)
-    yield Progress(_COMPUTE_PHASE, 5, 6, "Contrastando con la 013…")
-    contrast = yield from pipeline.forward(pit_check013.contrast_steps(job, surface, budget_s=budget_s))
-    covering, pending = confirm_ramps(ramps, confirmed)
-    extra = MappingProxyType({
-        "contrast": contrast, "surface": surface, "sky": sky, "checked_ramps": ramps, "mean_confirmed": covering, "mean_pending": pending,
-        "face_volume_m3": benches.face_volume_m3, "floor": (benches.floor_level_m, benches.floor_area_m2, benches.floor_width_m)})
-    return PitOutcome(
-        job.request.name, job.code, job.mode, window, surface.surface[rows, cols], surface.cut_cells[rows, cols], figures.specs,
-        (*benches.notices, *contrast.notices), benches.polylines, tuple(item.path for item in ramps), tuple(part.xyz for part in sky.parts),
-        figures.benches, found, benches.stop, (), extra)
 
 
 def compute(job: PitJob, window: Window, common: Mapping[str, float], *, crs: Any, vertical: Any,
@@ -1362,11 +1448,15 @@ def pit_skyline_rows(outcome: PitOutcome) -> list[LineRow]:
 
 
 def pit_ramp_rows(outcome: PitOutcome) -> list[Row]:
-    """Las filas de ``des_prl_`` (:data:`~.store.PIT_RAMP_COLUMNS`; RF-018-16): una por estación del eje de cada rampa, en el orden de las rampas, con su lugar absoluto, la cota y el semiancho de la banda."""
+    """Las filas de ``des_prl_`` (:data:`~.store.PIT_RAMP_COLUMNS`; RF-018-16): una por estación del eje de cada rampa, en el orden de las rampas, con su lugar absoluto, la cota y el semiancho de la banda.
+    **La banda asimétrica de una rampa por guía** (spec 032, T14): sus dos semianchos, el izquierdo y el derecho del sentido del eje (``left_m`` y ``right_m``), con su media en ``half_width_m``; vacíos en las
+    de la 018 (su banda es simétrica)."""
     rows: list[Row] = []
     for path in outcome.ramps:
-        for at, ((x, y, z), half) in enumerate(zip(path.axis.tolist(), path.half_width_m.tolist(), strict=True), start=1):
-            rows.append((path.code, path.bench, at, _real("x", x), _real("y", y), _real("level_m", z), _real("half_width_m", half)))
+        sides = [(None, None)] * len(path.axis) if path.left_m is None or path.right_m is None else [
+            (_real("left_m", left), _real("right_m", right)) for left, right in zip(path.left_m.tolist(), path.right_m.tolist(), strict=True)]
+        for at, ((x, y, z), half, side) in enumerate(zip(path.axis.tolist(), path.half_width_m.tolist(), sides, strict=True), start=1):
+            rows.append((path.code, path.bench, at, _real("x", x), _real("y", y), _real("level_m", z), _real("half_width_m", half), *side))
     return rows
 
 
@@ -1384,12 +1474,22 @@ def pit_bench_rows(outcome: PitOutcome) -> list[Row]:
 def pit_report_rows(outcome: PitOutcome) -> list[Row]:
     """Las filas de ``des_prp_`` (formato largo ``quantity, value, unit_code, note``; RF-018-31, RF-015-02) del resultado, en este orden: **las cifras** (su clave sin ``des.pit_``, su valor y su unidad), el criterio
     que paró la corta (``stop``) y **los avisos y notas** (``warning`` y ``note``, con su código y sus valores en JSON) **menos los de** ``entity_store._OUTSIDE_NOTICES`` (dependen de algo que la operación no
-    consume: el informe se reproduce sin el proyecto). Un valor que no es finito es un error del programa (``ValueError``). Solo depende del resultado."""
+    consume: el informe se reproduce sin el proyecto). Un valor que no es finito es un error del programa (``ValueError``). Solo depende del resultado.
+
+    **Las rampas por guía** (spec 032, T14; RF-032-20): sus cifras (``guide_*``) llevan en ``note`` el código de su rampa (dos rampas tienen las mismas claves) y, tras ellas, **sus
+    volúmenes por banco** (``guide_bench_cut_m3``, ``_left_m3``, ``_hump_m3`` y ``_fill_m3``, m³), uno por rampa, banco y tipo, con la rampa y la rodaja (``foot_m``, ``crest_m``) en ``note``
+    (JSON): lo que la corta guarda de ellos (``des_pbk_`` es el de la corta con las rampas)."""
     from .road_store import _notice_text
 
     rows: list[Row] = []
     for figure in outcome.figures:
-        rows.append((figure.key.removeprefix("des.pit_"), None if figure.value is None else _real(figure.key, figure.value), figure.unit, None))
+        ramp = dict(figure.scope or {}).get(provenance.PIT_GUIDE_RAMP_SCOPE_KEY)
+        rows.append((figure.key.removeprefix("des.pit_"), None if figure.value is None else _real(figure.key, figure.value), figure.unit, ramp))
+    for guided in outcome.extra.get(GUIDE_RAMPS, ()):
+        for bench in guided.figures.benches:
+            note = json.dumps({"ramp": guided.code, "foot_m": bench.foot_m, "crest_m": bench.crest_m}, sort_keys=True)
+            for kind in ("cut", "left", "hump", "fill"):
+                rows.append((f"guide_bench_{kind}_m3", _real(f"guide_bench_{kind}_m3", getattr(bench, f"{kind}_m3")), "m3", note))
     if outcome.stop is not None:
         rows.append(("stop", None, None, str(getattr(outcome.stop, "value", outcome.stop))))
     for notice in outcome.notices:

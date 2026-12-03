@@ -40,7 +40,8 @@ CALCULATION_MODULES: tuple[str, ...] = (
     "design.dump_store", "design.pit_rose", "design.pit_ramp_def", "design.pit_model", "design.road_axis", "design.road_gradient",
     "design.pit_ramp", "design.pit_bench_ramp", "gis.offset", "design.pit_offset", "design.pit_sky", "design.pit_band", "design.pit_surface",
     "design.pit_report", "design.road_section", "design.pit_bench", "design.pit_lines", "design.pit_layer", "design.pit_check013",
-    "design.road_engrave", "design.road_layer", "design.road_net", "design.road_route", "design.road_store", "design.pit_store",
+    "design.road_engrave", "design.road_layer", "design.road_net", "design.road_route", "design.road_store", "design.pit_guide", "design.pit_guide_insert",
+    "design.pit_guide_axis", "design.pit_guide_report", "design.pit_guide_store", "design.pit_store",
     "design.pit_expand", "design.removal", "design.stockpile_store", "design.supported_store", "design.steps",
 )
 """Lo que importar ``design.steps`` añade a lo que carga habilitar Geoblender, cada módulo detrás de los que importa (el último, ``design.steps``)."""
