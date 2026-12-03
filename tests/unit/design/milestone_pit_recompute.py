@@ -331,10 +331,12 @@ class FrozenReaderTest(RecomputeCase):
         mine = design_reproduce._FrozenPit(frozen)
         self.assertEqual(pit_store._roses(mine, asked, CODE, {}), pit_store._roses(reader, asked, CODE, {}))
         by_project, by_frozen = (pit_store._ramps(item, asked, CODE, checks.GRID) for item in (reader, mine))
-        self.assertEqual(by_project[0], by_frozen[0], "con el nombre libre de cada rampa")
-        plain = [[{key: value for key, value in dataclasses.asdict(item).items() if key not in ("name", "class_name")} for item in found[1]] for found in (by_project, by_frozen)]
+        self.assertEqual(by_project.ramps, by_frozen.ramps, "con el nombre libre de cada rampa")
+        plain = [[{key: value for key, value in dataclasses.asdict(item).items() if key not in ("name", "class_name")} for item in found.profiles]
+                 for found in (by_project, by_frozen)]
         self.assertEqual(plain[0], plain[1])
-        self.assertEqual(repr(by_project[2:]), repr(by_frozen[2:]), "el inicio de cada rampa y las capas de puntos que leyó")
+        rest = [repr((found.starts, found.points, found.guides, found.guide_layers, found.guide_params)) for found in (by_project, by_frozen)]
+        self.assertEqual(rest[0], rest[1], "el inicio de cada rampa, las capas de puntos que leyó y las rampas por guía (spec 032: ``RampsRead``)")
         self.assertEqual(pit_store._profiles(mine, asked, CODE, {})[0], pit_store._profiles(reader, asked, CODE, {})[0])
 
 
