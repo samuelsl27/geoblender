@@ -4639,11 +4639,13 @@ def pit_expand_figures(name: str, values: Mapping[str, float | None]) -> tuple[F
 
 
 _PIT_ALWAYS: tuple[PitParam, ...] = (PitParam.MODE, PitParam.LAYER, PitParam.START, PitParam.N_BERM, PitParam.CORNER, PitParam.ARC_TOL,
-                                     PitParam.SIMPLIFY)
+                                     PitParam.SIMPLIFY, PitParam.RAMPS)
 """Los valores de la corta que se leen siempre (spec 018, T21): el modo, la capa, la partida, los bancos por berma, la esquina y las dos
-tolerancias del desfase (HIPÓTESIS, sin valor por defecto: la preparación las pide)."""
+tolerancias del desfase (HIPÓTESIS, sin valor por defecto: la preparación las pide). Spec 032 (RF-032-02, RF-015-16): **también las rampas**
+(``ramps``), sin valor si la corta no tiene ninguna (la fila la escribe la corta al crearse: «ninguna», con la procedencia de la persona), de modo
+que añadirle la primera rampa (por guía o de la 018) la deja obsoleta con esa causa."""
 _PIT_OPTIONAL: tuple[PitParam, ...] = (
-    PitParam.FIXED_LAYER, PitParam.NORAMP_LAYER, PitParam.SUPPORT, PitParam.PROFILE, PitParam.ROSE, PitParam.RAMPS, PitParam.TOP_LEVEL,
+    PitParam.FIXED_LAYER, PitParam.NORAMP_LAYER, PitParam.SUPPORT, PitParam.PROFILE, PitParam.ROSE, PitParam.TOP_LEVEL,
     PitParam.BOTTOM_LEVEL, PitParam.MAX_BENCHES, PitParam.MIN_FLOOR_WIDTH, PitParam.CLOSE_RADIUS, PitParam.AZ_WINDOW)
 """Los valores de la corta que **solo se leen si tienen valor** (un parámetro sin valor ni valor por defecto es un rechazo de la 008)."""
 

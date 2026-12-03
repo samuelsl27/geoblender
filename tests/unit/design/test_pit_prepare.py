@@ -136,6 +136,22 @@ class ProvenanceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             provenance.pit_params("PLT-001")
 
+    def test_the_ramps_are_read_and_written_also_without_any(self) -> None:
+        """Regresión de RF-032-02 (y RF-018-15, RF-015-16): la operación de la corta lee **siempre** sus rampas (``des.pit.<e>.ramps``), también sin
+        ninguna, y la corta escribe esa fila al crearse (sin valor: «ninguna», elegido por la persona); así, añadirle la primera rampa (por guía o de la
+        018) cambia un parámetro que la operación leyó y la deja obsoleta con esa causa. Antes, una corta creada sin rampas no lo leía y no quedaba obsoleta."""
+        key = "des.pit.pit_001.ramps"
+        self.assertIn(key, provenance.pit_params(CODE))
+        with self.assertRaises(ValueError):
+            provenance.pit_params(CODE, valued=("ramps",))  # no es opcional: se lee siempre
+        for ramps, value in (((), None), (("rampa_1", "guia_1"), "rampa_1, guia_1")):
+            with self.subTest(rampas=ramps):
+                asked = request(ramps=ramps)
+                values = pit_store.pit_values(asked, CODE, start_ref="gis_dtm_x")
+                rows = {row.key: row for row in pit_store._rows(asked, CODE, values, ())}
+                self.assertIn(key, rows)
+                self.assertEqual((rows[key].value, rows[key].source_kind), (value, "person"))
+
     def test_the_rose_ramp_and_road_profile_parameters(self) -> None:
         """T21b, RF-018-07 y 15: los valores de cada rango de la roseta, los de cada rampa (el radio y la plataforma solo en el zig-zag) y los del perfil de
         pista (sin su clase) son parámetros que lee la operación; las capas de puntos de inicio, entradas."""

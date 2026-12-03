@@ -446,11 +446,12 @@ class EntityParamRow:
     de la capa), su clase (``source_kind``: ``person``; ``algorithm`` el valor por defecto de su
     definición) y el ``reason`` de la fila nueva. Siempre ADOPTADO; el decisor es quien la escribe
     (:func:`set_entity_params`). De **cualquier tipo** de entidad (spec 016, T04): ``des.<tipo>.{e}.<valor>``, con
-    ``param`` el valor de su familia (un :class:`~.params.PlatformParam` o, de otro tipo, su nombre)."""
+    ``param`` el valor de su familia (un :class:`~.params.PlatformParam` o, de otro tipo, su nombre). ``value`` ``None``: la fila sin
+    valor que la persona eligió así (las rampas de una corta sin ninguna; spec 032, RF-032-02)."""
 
     key: str
     param: PlatformParam | str
-    value: float | str | bool
+    value: float | str | bool | None
     source: str
     source_kind: str
     reason: str

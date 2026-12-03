@@ -932,12 +932,18 @@ def _default(param: PitParam) -> Any:
 def _rows(request: PitRequest, code: str, values: Mapping[str, Any], sector_rows: Sequence[tuple[str, PitSectorParam, str, object]]
           ) -> tuple[EntityParamRow, ...]:
     """Las filas de los parámetros de la entidad con su procedencia (RF-008-01): los valores por defecto (``corner``, ``n_berm``), con la de su
-    definición, los valores por sector (``sector_rows``: segmento, parámetro y valor) y el resto, lo que eligió la persona en el diálogo."""
+    definición, los valores por sector (``sector_rows``: segmento, parámetro y valor) y el resto, lo que eligió la persona en el diálogo. **Las rampas**
+    tienen fila siempre (spec 032, RF-032-02): sin ninguna, la fila sin valor («ninguna», elegido así al crearla), que la operación lee; añadir la primera la
+    cambia y deja la corta obsoleta con esa causa (RF-015-16)."""
     name = request.name
     rows: list[EntityParamRow] = []
     defaults = {PitParam.CORNER: request.corner is None, PitParam.N_BERM: request.n_berm is None}
     for param in PitParam:
         value = values.get(param.value)
+        if value is None and param is PitParam.RAMPS:
+            rows.append(EntityParamRow(entity_key(code, param), param.value, None, f"{_DIALOG}, entidad «{name}»", "person",
+                                       f"Sin rampas al crear la corta «{name}»"))
+            continue
         if value is None:
             continue
         if defaults.get(param):
@@ -1117,8 +1123,8 @@ def prepare_pit_units(project: StoreProject, request: PitRequest, version: Versi
     inputs = (*inputs, *(use for use in (Use(found.table, provenance.SUPPORT_FOOTPRINT_ROLE) for _target, found in declared) if use not in inputs))
     valued = [param.value for param in (PitParam.SUPPORT, PitParam.PROFILE, PitParam.TOP_LEVEL, PitParam.BOTTOM_LEVEL, PitParam.MAX_BENCHES,
                                         PitParam.MIN_FLOOR_WIDTH, PitParam.CLOSE_RADIUS, PitParam.AZ_WINDOW, PitParam.NORAMP_LAYER,
-                                        PitParam.FIXED_LAYER, PitParam.ROSE, PitParam.RAMPS)
-              if param.value in values]
+                                        PitParam.FIXED_LAYER, PitParam.ROSE)
+              if param.value in values]  # las rampas se leen siempre (RF-032-02: provenance._PIT_ALWAYS)
     codes = tuple(item.code for item in profile_list)
     sector_keys = [pit_sector_key(chosen, param, segment) for segment, param, _value, _extra in sector_rows]
     ramp_names = {item.code: item.name for item in (*ramps, *(guide.ramp for guide in read_ramps.guides))}

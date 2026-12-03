@@ -318,6 +318,75 @@ class PitReproduceTest(RecomputeCase):
         self.assertEqual(roles["PIT-005"].count(provenance.ENTITY_LAYER_ROLE), 2, "la capa de origen y la de los bancos fijados")
 
 
+RAMPS_KEY = "des.pit.pit_001.ramps"
+
+
+class FirstRampCase(RecomputeCase):
+    def ramps_read(self, uid: str) -> list[tuple[Any, ...]]:
+        """Lo que anotó la operación ``uid`` de las rampas de la corta (valor y «sin confirmar»)."""
+        return self.query("SELECT value, unconfirmed FROM gb_operation_param WHERE operation_uid = ? AND key = ?", uid, RAMPS_KEY)
+
+    def ramp_names(self, uid: str) -> dict[str, str]:
+        ((settings,),) = self.query("SELECT settings FROM gb_operation WHERE uid = ?", uid)
+        return dict(json.loads(settings).get("ramp_names", {}))
+
+
+class FirstRampTest(FirstRampCase):
+    """Regresión de RF-032-02 (y RF-018-15, RF-015-16, RF-008-26): una corta **creada sin rampas** escribe la fila de sus rampas sin valor («ninguna», de
+    la persona) y su operación la lee; añadirle la primera (aquí, una espiral de la 018; por guía, en el hito H2) la deja obsoleta con esa causa y «Recalcular
+    lo obsoleto» la rehace con la rampa. Antes, la operación no leía ``ramps`` si no tenía valor y la corta seguía al día."""
+
+    def test_adding_the_first_ramp_leaves_the_pit_stale(self) -> None:
+        old = self.create_pit(NAME)
+        record = core_params.ParameterStore(self.project).get(RAMPS_KEY, version=self.v1.uid)
+        self.assertIsNotNone(record, "la fila de las rampas, también sin ninguna")
+        self.assertEqual((record.value, record.unconfirmed, record.source_kind), (None, False, "person"))
+        self.assertEqual(self.ramps_read(old), [(None, 0)])
+        spiral = self.ramp_codes["Espiral"]
+        self.change(RAMPS_KEY, spiral)
+        self.assertIn(("parameter_changed", RAMPS_KEY), self.stale_causes(old), "RF-032-02: añadir la primera rampa deja la corta obsoleta")
+        self.clock.advance(minutes=1)
+        (made,) = self.recompute_all()
+        self.assertEqual(self.supersedes(made), [(old, "done")])
+        self.assertEqual(self.stale_causes(made), set())
+        self.assertEqual(list(self.ramp_names(made)), [spiral], "recalculada, con la rampa")
+
+
+class EarlierPitRampTest(FirstRampCase):
+    """RF-032-02 en un proyecto anterior: una corta creada sin rampas **antes** de leerlas siempre (sin su fila y sin leerla; se imita con la regla de
+    entonces) se recalcula igual (nada de ``des.input_changed``): la operación nueva lee las rampas de la fila «sin confirmar» del proyecto, sin valor, que
+    crea la 008 (RF-008-04), y añadirle la primera rampa (la fila de la versión, como «Rampa por guía…») la deja obsoleta con esa causa."""
+
+    def test_an_earlier_pit_without_ramps_is_recomputed_and_then_goes_stale(self) -> None:
+        always = tuple(item for item in provenance._PIT_ALWAYS if item is not design_params.PitParam.RAMPS)  # noqa: SLF001
+        rows = pit_store._rows  # noqa: SLF001
+
+        def earlier_rows(*arguments: Any) -> tuple[Any, ...]:
+            return tuple(row for row in rows(*arguments) if row.param != design_params.PitParam.RAMPS.value)
+
+        with mock.patch.object(provenance, "_PIT_ALWAYS", always), mock.patch.object(pit_store, "_rows", earlier_rows):
+            earlier = self.create_pit(NAME)
+        parameters = core_params.ParameterStore(self.project)
+        self.assertIsNone(parameters.get(RAMPS_KEY, version=self.v1.uid))
+        self.assertEqual(self.ramps_read(earlier), [])
+        self.clock.advance(minutes=1)
+        handle, work = store.recompute_run(self.request_for(earlier))
+        finish_steps(work)
+        old = str(handle.uid)
+        self.assertEqual(self.supersedes(old), [(earlier, "done")])
+        self.assertEqual(self.ramps_read(old), [(None, 1)], "la lee de la fila «sin confirmar» del proyecto, sin valor")
+        self.assertEqual(self.ramp_names(old), {})
+        spiral = self.ramp_codes["Espiral"]
+        self.clock.advance(minutes=1)
+        entity_store.set_entity_params(self.project, (entity_store.EntityParamRow(RAMPS_KEY, "ramps", spiral, "prueba de la primera rampa", "person",
+                                                                                  "Se añade la primera rampa"),), version=self.v1.uid, decided_by=BY)
+        self.assertIn(("parameter_changed", RAMPS_KEY), self.stale_causes(old))
+        self.clock.advance(minutes=1)
+        (made,) = self.recompute_all()
+        self.assertEqual(self.supersedes(made), [(old, "done")])
+        self.assertEqual(list(self.ramp_names(made)), [spiral])
+
+
 class FrozenReaderTest(RecomputeCase):
     """RF-018-25, RF-018-07, RF-018-15, DIFF-018g: lo que lee la reproducción de lo congelado (``_FrozenPit``) es lo que lee la preparación del proyecto (``ProjectReader``): las rosetas, las rampas con su
     perfil de pista y los perfiles de banco, y el nombre libre de las rampas, que anota la operación (DIFF-018h)."""
