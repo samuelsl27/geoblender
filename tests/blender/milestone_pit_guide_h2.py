@@ -482,7 +482,7 @@ class PitGuideH2Test(unittest.TestCase):
         self.assertEqual(self.ramp_order(typed), {"FINISHED"})
         self.made["code_a"] = code = self.ramp_code("RAMPA SUR")
         key = self.params.entity_key(PIT, self.params.PitParam.RAMPS)
-        self.assertEqual([json.loads(value) for (value,) in self.rows("SELECT value FROM gb_parameter WHERE key = ? ORDER BY rowid DESC LIMIT 1", key)], [code])
+        self.assertEqual([json.loads(value) for (value,) in self.rows("SELECT value FROM gb_parameter WHERE key = ? AND scope = 'version'", key)], [code])
         REPORT.append(f"c: RAMPA SUR ({code}) añadida a {PIT}: causas de obsoleta {sorted(self.stale(old))}")
         self.assertIn(("parameter_changed", key), self.stale(old), "RF-032-02: la corta creada sin rampa no queda obsoleta al añadirle una")
         self.recompute()
