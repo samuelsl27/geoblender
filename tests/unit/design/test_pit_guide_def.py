@@ -284,6 +284,19 @@ class GuideParamsTest(unittest.TestCase):
         self.assertEqual(found["deviation_m"].kind, "HIPÓTESIS")
         self.assertEqual(found["margin_m"].kind, "ADOPTADO")
 
+    def test_the_label_of_the_margin_holds_in_both_modes(self) -> None:
+        """RF-032-01, RF-032-04 (DIFF-032b): el margen va hacia la roca en «ampliar» y hacia el hueco en «dentro»; su nombre (el de la ficha y
+        la procedencia) no dice ningún sentido, en inglés ni en español, y tiene su traducción."""
+        i18n = import_geoblender("core.i18n")
+        found = {item.pattern.rsplit(".", 1)[1]: item.template for item in params.PITRAMP_FAMILIES}
+        label = found["margin_m"].label_msgid
+        spanish = i18n.translate("es", label)
+        self.assertNotEqual(spanish, label, "el nombre del margen tiene su traducción")
+        for text, words in ((label, ("rock", "hollow")), (spanish, ("roca", "hueco"))):
+            for word in words:
+                with self.subTest(text=text, word=word):
+                    self.assertNotIn(word, text.lower())
+
     def test_check_pitramp_value_gives_the_canonical_text(self) -> None:
         check_value = params.check_pitramp_value
         self.assertEqual(check_value("Rampa", "rampa_1", "levels", {"top": 440, "start": "floor"}), '{"start":"floor","top":440.0}')

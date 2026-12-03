@@ -11882,8 +11882,8 @@ es = "Cotas de arranque y tope de la rampa"
 ["Maximum deviation of the axis from the guide"]
 es = "Desvío máximo del eje respecto de la guía"
 
-["Margin of the edge of the ramp towards the rock"]
-es = "Margen del borde de la rampa hacia la roca"
+["Margin between the edge of the ramp and the line of the face"]
+es = "Margen entre el borde de la rampa y la línea de la cara"
 
 ["Mode of the ramp against the pit"]
 es = "Modo de la rampa frente a la corta"
