@@ -79,12 +79,17 @@ __all__ = [
     "PitSource",
     "Polyline",
     "PolylineKind",
+    "RAMP_STRETCHES",
     "RampDef",
     "RampPath",
     "RampStart",
     "RoseRange",
     "StopCriterion",
 ]
+
+RAMP_STRETCHES: tuple[str, ...] = ("switchback", "landing")
+"""Los tramos con nombre del eje de una rampa por guía (spec 032, T18; ``RampPath.stretches`` y la columna ``stretch`` de ``des_prl_``): la revuelta
+(``switchback``, de donde el eje deja el tramo de llegada a donde llega al de salida) y el rellano (``landing``, también el final)."""
 
 RampDef = PitRampDef
 """La definición de rampa de la corta (RF-018-15): la de :mod:`design.pit_ramp_def` (T04), con su nombre del plan."""
@@ -712,7 +717,9 @@ class RampPath:
     :data:`~design.params.PIT_RAMP_TYPES`; spec 032, plan §5.1) o ``None`` si no lo dice (las de la 018). **La banda asimétrica** de la rampa
     por guía (spec 032, T14): el semiancho a la izquierda y a la derecha del sentido del eje en cada estación (``left_m`` y ``right_m``, m,
     ``(k,)``; los dos o ninguno), con ``half_width_m`` su media (la mitad del ancho); las de la 018 no los llevan (su banda es simétrica). Las
-    estaciones de una rampa por guía pueden repetirse donde el ancho cambia de golpe (con el de antes y el de después)."""
+    estaciones de una rampa por guía pueden repetirse donde el ancho cambia de golpe (con el de antes y el de después). **Sus tramos** (spec 032,
+    T18; ``stretches``): por estación, el tramo con nombre (:data:`RAMP_STRETCHES`) **del trozo de eje que empieza en ella** (hasta la siguiente),
+    o ``None``; la última, ``None``. ``None`` entero en las de la 018."""
 
     code: str
     bench: int
@@ -721,6 +728,7 @@ class RampPath:
     ramp_type: str | None = None
     left_m: np.ndarray | None = None
     right_m: np.ndarray | None = None
+    stretches: tuple[str | None, ...] | None = None
 
     def __post_init__(self) -> None:
         if self.ramp_type is not None and self.ramp_type not in PIT_RAMP_TYPES:
@@ -740,6 +748,13 @@ class RampPath:
                 if not bool((found >= 0.0).all()):
                     raise ValueError("un semiancho de la banda de una rampa no es negativo")
                 object.__setattr__(self, name, found)
+        if self.stretches is not None:
+            found_stretches = tuple(self.stretches)
+            if len(found_stretches) != axis.shape[0] or any(item is not None and item not in RAMP_STRETCHES for item in found_stretches):
+                raise ValueError(f"los tramos de una rampa son uno por estación, cada uno de {', '.join(RAMP_STRETCHES)} o ninguno, no {found_stretches!r}")
+            if found_stretches[-1] is not None:
+                raise ValueError("la última estación de una rampa no empieza ningún tramo")
+            object.__setattr__(self, "stretches", found_stretches)
 
     @property
     def length_m(self) -> float:

@@ -14,6 +14,8 @@ lo que abre: ``docs/trampas.md`` §6):
   estados.
 - **La marca «no editable»** (RF-008-56, D-19): QGIS da por de solo lectura **todos** los campos (``fid`` y las columnas) y enseña la nota de la capa; la protección de la capa entera es el bloqueo de
   RF-008-56 (``qgis_editable`` falso en el dato).
+- **Las rampas por guía** (spec 032, T18; RF-032-23): la capa de prueba lleva también la banda, la revuelta y el rellano, cada uno en su regla; y otra capa de prueba (``des_pit_v98``), las filas que
+  ``pit_layer_rows`` saca de una rampa por guía (:class:`~design.pit_layer.RampBand`: su eje, el anillo de su banda, cerrado, una revuelta y un rellano), que QGIS abre como líneas con Z con su estilo.
 
 Sin QGIS (sin la variable, o sin su GDAL) la clase se omite con «[ENTORNO] qgis», que ``tools/check.py`` cuenta como «VERDE CON OMISIONES»; la T27 no se cierra sin una ejecución con QGIS anotada.
 """
@@ -38,11 +40,13 @@ from tests.unit.design.milestone_pit_prepare_checks import request
 from tests.unit.gis.masks.test_declared_blocked import core_operations_registered
 
 cstyles = import_geoblender("core.constraints.styles")
+entities = import_geoblender("design.entities")
 gpkg = import_geoblender("core.gpkg")
 pit_layer = import_geoblender("design.pit_layer")
 
 REAL_PIT, REAL_SKY = "des_pit_v01", "des_sky_v01"
 TEST_PIT, TEST_SKY = "des_pit_v99", "des_sky_v99"
+TEST_GUIDE = "des_pit_v98"
 ROWS = (
     ("PIT-001", "Corta 1", "current", "foot", 100.0),
     ("PIT-001", "Corta 1", "current", "crest", 110.0),
@@ -50,8 +54,26 @@ ROWS = (
     ("PIT-003", "Corta 3", "discarded", "foot", 130.0),
     ("PIT-004", "Corta 4", "support_removed", "crest", 140.0),
     ("PIT-005", "Corta 5", "current", "ramp", 150.0),
+    ("PIT-006", "Corta 6", "current", "band", 160.0),
+    ("PIT-007", "Corta 7", "discarded", "switchback", 170.0),
+    ("PIT-008", "Corta 8", "support_removed", "landing", 180.0),
 )
 """Las líneas de la capa de prueba: (código, nombre, estado, tipo, cota de inicio)."""
+KIND_LABELS = {"foot": "Pie", "crest": "Cresta", "ramp": "Rampa", "band": "Banda de rampa", "switchback": "Revuelta", "landing": "Rellano"}
+"""El nombre de la regla de cada tipo (el de ``core.constraints.styles.PIT_KIND_COLORS``)."""
+
+
+def guide_band() -> Any:
+    """Una rampa por guía de prueba: recta hacia el este a 401 m, una revuelta de 180° a la izquierda (radio de eje 20 m, estaciones cada 15°) que sube a 402 m y un rellano a 402 m de 20 m de vuelta
+    hacia el oeste, con semianchos de 4 m a la izquierda y 5 m a la derecha; los valores son **de prueba**."""
+    x0, y0 = 726_000.0, 4_401_000.0
+    straight = [[x0 + 10.0 * n, y0, 401.0] for n in range(3)]
+    angles = np.radians(np.arange(-90.0, 91.0, 15.0))[1:]
+    arc = [[x0 + 20.0 + 20.0 * np.cos(a), y0 + 20.0 + 20.0 * np.sin(a), 401.0 + (k + 1) / len(angles)] for k, a in enumerate(angles)]
+    back = [[x0 + 20.0 - 10.0 * n, y0 + 40.0, 402.0] for n in range(1, 3)]
+    points = np.array([*straight, *arc, *back], dtype=np.float64)
+    stretches = [None, None] + ["switchback"] * len(angles) + ["landing", "landing", None]
+    return pit_layer.RampBand("RMP-009", 1, points, np.full(len(points), 4.0), np.full(len(points), 5.0), tuple(stretches))
 
 
 @requires(qgis.QGIS, qgis.QGIS_HINT)
@@ -59,6 +81,7 @@ class QgisPitLayerReferenceTest(LayerCase):
     """V01 con una corta y sus capas de verdad, y unas de prueba en la copia, vistas con QGIS (véase el módulo)."""
 
     seen: ClassVar[dict[str, Any]]
+    guide_rows: ClassVar[tuple[Any, ...]]
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -74,7 +97,7 @@ class QgisPitLayerReferenceTest(LayerCase):
         target = copy / "project.gpkg"
         shutil.copyfile(cls.project.database_path, target)
         cls.write_test_layers(target)
-        result = started.finish(str(target), json.dumps([REAL_PIT, REAL_SKY, TEST_PIT, TEST_SKY]), REAL_PIT)
+        result = started.finish(str(target), json.dumps([REAL_PIT, REAL_SKY, TEST_PIT, TEST_SKY, TEST_GUIDE]), REAL_PIT)
         if result.returncode != 0:
             raise RuntimeError(f"PyQGIS no abrió las capas: {qgis.output_of(result)}")
         (line,) = [text for text in result.stdout.splitlines() if text.startswith("RESULT")]
@@ -90,12 +113,16 @@ class QgisPitLayerReferenceTest(LayerCase):
             points = np.array([[west, 4_400_000.0, z0], [west + 40.0, 4_400_020.0, z0], [west + 80.0, 4_400_000.0, z0]])
             lines.append(pit_layer.PitLayerRow(code, name, state, number + 1, kind, points, ordinal=number + 1, z_m=z0, length_m=95.0))
             sky.append(pit_layer.SkyLayerRow(code, name, state, number + 1, 95.0, points))
+        band = guide_band()
+        cls.guide_rows = pit_layer.pit_layer_rows([pit_layer.PitSource("PIT-009", "Corta 9", "corta_9", entities.EntityState.CURRENT, (), (),
+                                                                       ((band.ramp, band.bench, band.points),), (band,))])[0]
         db = gpkg.GpkgConnection.open_write(path)
         try:
             with db.transaction() as conn:
                 pit_layer.write_pit_layer(conn, TEST_PIT, lines, srs_id=srs)
                 pit_layer.write_sky_layer(conn, TEST_SKY, sky, srs_id=srs)
-                assert cstyles.insert_version_styles(conn, [TEST_PIT, TEST_SKY]) == (TEST_PIT, TEST_SKY)
+                pit_layer.write_pit_layer(conn, TEST_GUIDE, cls.guide_rows, srs_id=srs)
+                assert cstyles.insert_version_styles(conn, [TEST_PIT, TEST_SKY, TEST_GUIDE]) == (TEST_PIT, TEST_SKY, TEST_GUIDE)
         finally:
             db.close()
 
@@ -120,18 +147,17 @@ class QgisPitLayerReferenceTest(LayerCase):
             self.assertEqual(np.array(geometry["points"], dtype=np.float64).tobytes(), np.asarray(line.points, dtype=np.float64).tobytes())
 
     def test_b_the_real_layers_open_with_the_style_by_kind_and_every_field_read_only(self) -> None:
-        """RF-018-33, RF-012-20, RF-008-56, D-19: ``des_pit_v01`` se abre **con su estilo por defecto**: un renderizador por reglas con una categoría por tipo (pie, cresta, rampa y «otro tipo») en sus tres
-        estados (doce reglas) y cada polilínea cae en **una**, la de su tipo; ``des_sky_v01``, una categoría en sus tres estados; los campos (``fid`` y las columnas) son de solo lectura todos, las capas llevan su
+        """RF-018-33, RF-012-20, RF-008-56, D-19, RF-032-23: ``des_pit_v01`` se abre **con su estilo por defecto**: un renderizador por reglas con una categoría por tipo (pie, cresta, rampa, banda de rampa,
+        revuelta, rellano y «otro tipo») en sus tres estados (21 reglas) y cada polilínea cae en **una**, la de su tipo; ``des_sky_v01``, una categoría en sus tres estados; los campos (``fid`` y las columnas) son de solo lectura todos, las capas llevan su
         nota y los datos no son editables a mano."""
         info = self.layer(REAL_PIT)
-        self.assertEqual((info["renderer"], len(info["rules"])), ("RuleRenderer", 12))
+        self.assertEqual((info["renderer"], len(info["rules"])), ("RuleRenderer", 21))
         self.assertEqual(info["fields"], ["fid", *pit_layer.PIT_COLUMN_NAMES])
         self.assertTrue(all(info["read_only"]), dict(zip(info["fields"], info["read_only"], strict=True)))
         self.assertIn("no se edita a mano", info["notes"])
-        kinds = {"foot": "Pie", "crest": "Cresta", "ramp": "Rampa"}
         for attributes, matched in info["matches"]:
             by_name = dict(zip(info["fields"], attributes, strict=True))
-            self.assertEqual(matched, [kinds[by_name["kind"]]])
+            self.assertEqual(matched, [KIND_LABELS[by_name["kind"]]])
         sky = self.layer(REAL_SKY)
         self.assertEqual((sky["renderer"], len(sky["rules"]), sky["fields"]), ("RuleRenderer", 3, ["fid", *pit_layer.SKY_COLUMN_NAMES]))
         self.assertTrue(all(sky["read_only"]))
@@ -145,17 +171,19 @@ class QgisPitLayerReferenceTest(LayerCase):
         self.assertTrue(flag["applied"] and not flag["read_only"] and flag["editing"], flag)
 
     def test_c_each_line_falls_in_one_rule_by_kind_and_state(self) -> None:
-        """RF-018-33, RF-012-20: en la capa de prueba cada línea cae en **una** regla: de su tipo, la normal, la **atenuada** si está descartada o la **marcada** si perdió el apoyo; 3 tipos y «otro» ×
-        3 estados, sin solaparse; y los símbolos son líneas, el atenuado menos opaco, discontinuo y más fino, y el marcado, de trazo y punto y más grueso."""
+        """RF-018-33, RF-012-20, RF-032-23: en la capa de prueba cada línea cae en **una** regla: de su tipo, la normal, la **atenuada** si está descartada o la **marcada** si perdió el apoyo; 6 tipos y
+        «otro» × 3 estados, sin solaparse; y los símbolos son líneas, el atenuado menos opaco, discontinuo y más fino, y el marcado, de trazo y punto y más grueso."""
         info = self.layer(TEST_PIT)
-        self.assertEqual((info["renderer"], info["wkb"], len(info["rules"])), ("RuleRenderer", LINESTRING_Z, 12))
-        expected = {"PIT-001": [["Pie"], ["Cresta"]], "PIT-002": [["Rampa"]], "PIT-003": [["Pie descartada"]], "PIT-004": [["Cresta con el apoyo retirado"]], "PIT-005": [["Rampa"]]}
+        self.assertEqual((info["renderer"], info["wkb"], len(info["rules"])), ("RuleRenderer", LINESTRING_Z, 21))
+        expected = {"PIT-001": [["Pie"], ["Cresta"]], "PIT-002": [["Rampa"]], "PIT-003": [["Pie descartada"]], "PIT-004": [["Cresta con el apoyo retirado"]], "PIT-005": [["Rampa"]],
+                    "PIT-006": [["Banda de rampa"]], "PIT-007": [["Revuelta descartada"]], "PIT-008": [["Rellano con el apoyo retirado"]]}
         found: dict[str, list[list[str]]] = {}
         for attributes, matched in info["matches"]:
             found.setdefault(attributes[1], []).append(matched)
         self.assertEqual(found, expected)
         by_label = {label: symbol for label, _condition, symbol in info["rules"]}
         self.assertTrue(all(symbol["type"] == LINE for symbol in by_label.values()))
+        self.assertEqual(len({symbol["color"] for label, symbol in by_label.items() if label in KIND_LABELS.values()}), len(KIND_LABELS))
         normal, faded, marked = (by_label[label] for label in ("Pie", "Pie descartada", "Pie con el apoyo retirado"))
         self.assertEqual(normal["alpha"], 255)
         self.assertLess(faded["alpha"], normal["alpha"])
@@ -179,6 +207,30 @@ class QgisPitLayerReferenceTest(LayerCase):
                 self.assertEqual((float(names["z_m"]), float(names["length_m"])), (z0, 95.0))
         self.assertEqual([[point[2] for point in geometry["points"]] for geometry in info["geometry"]], [[z0] * 3 for *_rest, z0 in ROWS])
         self.assertTrue(all(geometry["valid"] and not geometry["multi"] and geometry["wkb"] == LINESTRING_Z for geometry in info["geometry"]))
+
+    def test_e_a_guided_ramp_opens_with_its_band_switchback_and_landing_each_in_its_rule(self) -> None:
+        """RF-032-23, RF-032-13, RF-032-06 (spec 032, T18): las filas de una rampa por guía se abren en QGIS como **líneas con Z** (no multiparte, válidas) con los vértices de
+        ``pit_layer_rows`` bit a bit —el eje, **la banda** cerrada (su primer vértice repetido al final) a los semianchos del eje, la revuelta con su subida y el rellano llano— y cada una cae en
+        **una** regla, la de su tipo, con la rampa y su banco."""
+        info = self.layer(TEST_GUIDE)
+        self.assertEqual((info["renderer"], info["wkb"], info["features"]), ("RuleRenderer", LINESTRING_Z, 4))
+        rows = {row.ordinal: row for row in self.guide_rows}
+        kinds = []
+        for (attributes, matched), geometry in zip(info["matches"], info["geometry"], strict=True):
+            names = dict(zip(info["fields"], attributes, strict=True))
+            row = rows[int(names["ordinal"])]
+            kinds.append(names["kind"])
+            self.assertEqual(matched, [KIND_LABELS[names["kind"]]])
+            self.assertEqual((names["ramp"], int(names["bench"])), ("RMP-009", 1))
+            self.assertTrue(geometry["valid"] and not geometry["multi"] and geometry["wkb"] == LINESTRING_Z)
+            wanted = np.vstack([row.points, row.points[:1]]) if row.closed else row.points
+            self.assertEqual(np.array(geometry["points"], dtype=np.float64).tobytes(), np.asarray(wanted, dtype=np.float64).tobytes())
+        self.assertEqual(kinds, ["ramp", "band", "switchback", "landing"])
+        band = np.array(info["geometry"][1]["points"])
+        self.assertEqual(band[0].tolist(), band[-1].tolist())
+        switchback, landing = (np.array(info["geometry"][k]["points"]) for k in (2, 3))
+        self.assertEqual((float(switchback[0, 2]), float(switchback[-1, 2])), (401.0, 402.0))
+        self.assertEqual(set(landing[:, 2].tolist()), {402.0})
 
 
 if __name__ == "__main__":

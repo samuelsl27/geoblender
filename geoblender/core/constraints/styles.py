@@ -202,7 +202,7 @@ PIT_STYLE_NAME = "Polilíneas de cortas"
 SKY_STYLE_NAME = "Línea de cielo de cortas"
 """El nombre del estilo de la capa de la línea de cielo (como mucho 30 caracteres)."""
 PIT_FIELDS: tuple[str, ...] = ("code", "name", "state", "bench", "kind", "zone", "sector", "part", "ordinal", "ramp", "fixed", "z_m", "length_m")
-"""Los campos de la capa de polilíneas de las cortas que el estilo conoce (el contrato con ``des_pit_<vNN>`` de ``design``, T27): por ``kind`` (``foot``, ``crest`` o ``ramp``) se pinta y por ``state`` se atenúa o se
+"""Los campos de la capa de polilíneas de las cortas que el estilo conoce (el contrato con ``des_pit_<vNN>`` de ``design``, T27): por ``kind`` (:data:`PIT_KIND_COLORS`) se pinta y por ``state`` se atenúa o se
 marca. Todos de solo lectura."""
 SKY_FIELDS: tuple[str, ...] = ("code", "name", "state", "part", "length_m")
 """Los campos de la capa de la línea de cielo que el estilo conoce (``des_sky_<vNN>``, T27)."""
@@ -210,12 +210,18 @@ PIT_KIND_COLORS: Mapping[str, tuple[str, tuple[int, int, int]]] = MappingProxyTy
     "foot": ("Pie", (0, 114, 178)),
     "crest": ("Cresta", (213, 94, 0)),
     "ramp": ("Rampa", (0, 158, 115)),
+    "band": ("Banda de rampa", (86, 180, 233)),
+    "switchback": ("Revuelta", (204, 121, 167)),
+    "landing": ("Rellano", (230, 159, 0)),
 })
-"""El color y el nombre de cada tipo de polilínea de una corta (la paleta de Okabe e Ito); «berma» no es una línea: es la banda entre el pie de un banco y la cresta del de abajo."""
+"""El color y el nombre de cada tipo de polilínea de una corta (la paleta de Okabe e Ito), en el orden de ``design.pit_layer.KINDS``: el pie, la cresta y el eje de cada rampa (spec 018) y, de una rampa por
+guía (spec 032, T18), el anillo de su banda, sus revueltas y sus rellanos (el trozo de eje de cada uno, que se dibuja encima del eje). «Berma» no es una línea: es la banda entre el pie de un banco y la
+cresta del de abajo."""
 _PIT_OTHER_LABEL = "Otro tipo"
 _PIT_OTHER_COLOR = (110, 110, 110)
 _SKY_COLOR = (86, 54, 140)
-_PIT_DESCRIPTION = "Geoblender: un color por tipo de polilínea de la corta (pie, cresta, rampa); la descartada, atenuada, y la de apoyo retirado, marcada (no se edita a mano)"
+_PIT_DESCRIPTION = ("Geoblender: un color por tipo de polilínea de la corta (pie, cresta, rampa, banda de rampa, revuelta, rellano); la descartada, atenuada, y la de apoyo retirado, "
+                     "marcada (no se edita a mano)")
 _SKY_DESCRIPTION = "Geoblender: la línea de cielo de las cortas; la descartada, atenuada, y la de apoyo retirado, marcada (no se edita a mano)"
 _PIT_NOTE = ("Polilíneas de diseño de las cortas de esta versión (Geoblender): líneas con su cota en la Z, que Geoblender regenera tras cada orden de cortas; "
              "no se edita a mano, se cambian en la corta. Si la edita, Geoblender la bloquea.")
@@ -540,7 +546,7 @@ def _road_rules(classes: Iterable[str]) -> tuple[str, str]:
 
 
 def _pit_rules(layer: VersionLayer) -> tuple[str, str]:
-    """Las reglas y los símbolos de las capas de cortas (spec 018, T27): la de polilíneas, **por tipo** (``kind``: pie, cresta, rampa y «otro tipo») y la de la línea de cielo, un solo tipo; cada uno
+    """Las reglas y los símbolos de las capas de cortas (spec 018, T27): la de polilíneas, **por tipo** (``kind``: :data:`PIT_KIND_COLORS` y «otro tipo») y la de la línea de cielo, un solo tipo; cada uno
     normal, descartado (atenuado) y con el apoyo retirado (marcado). Las reglas no se solapan."""
     special = ", ".join(f"'{state}'" for state in (*ENTITY_FADED_STATES, *ENTITY_MARKED_STATES))
     if layer is VersionLayer.PITS:

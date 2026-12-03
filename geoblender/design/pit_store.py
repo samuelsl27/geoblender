@@ -1450,13 +1450,14 @@ def pit_skyline_rows(outcome: PitOutcome) -> list[LineRow]:
 def pit_ramp_rows(outcome: PitOutcome) -> list[Row]:
     """Las filas de ``des_prl_`` (:data:`~.store.PIT_RAMP_COLUMNS`; RF-018-16): una por estación del eje de cada rampa, en el orden de las rampas, con su lugar absoluto, la cota y el semiancho de la banda.
     **La banda asimétrica de una rampa por guía** (spec 032, T14): sus dos semianchos, el izquierdo y el derecho del sentido del eje (``left_m`` y ``right_m``), con su media en ``half_width_m``; vacíos en las
-    de la 018 (su banda es simétrica)."""
+    de la 018 (su banda es simétrica); y (spec 032, T18) el tramo con nombre del trozo de eje que empieza en cada estación (``stretch``: ``RampPath.stretches``), vacío en las de la 018."""
     rows: list[Row] = []
     for path in outcome.ramps:
         sides = [(None, None)] * len(path.axis) if path.left_m is None or path.right_m is None else [
             (_real("left_m", left), _real("right_m", right)) for left, right in zip(path.left_m.tolist(), path.right_m.tolist(), strict=True)]
-        for at, ((x, y, z), half, side) in enumerate(zip(path.axis.tolist(), path.half_width_m.tolist(), sides, strict=True), start=1):
-            rows.append((path.code, path.bench, at, _real("x", x), _real("y", y), _real("level_m", z), _real("half_width_m", half), *side))
+        stretches = (None,) * len(path.axis) if path.stretches is None else path.stretches
+        for at, ((x, y, z), half, side, stretch) in enumerate(zip(path.axis.tolist(), path.half_width_m.tolist(), sides, stretches, strict=True), start=1):
+            rows.append((path.code, path.bench, at, _real("x", x), _real("y", y), _real("level_m", z), _real("half_width_m", half), *side, stretch))
     return rows
 
 

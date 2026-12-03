@@ -9,6 +9,8 @@ el banco, la cota, la zona, el sector y la longitud— y en ``des_sky_<vNN>`` un
 - **Las filas** (:class:`PitLayerRowsTest`): de lo que lee el almacén (:class:`~design.pit_layer.PitSource`) salen las filas por corta, con el eje de cada rampa a continuación y la línea de cielo aparte.
 - **La operación** (:class:`PitLayerProvenanceTest`): su tipo, sus familias, sus papeles, sus entradas y sus ajustes.
 - **El estilo** (:class:`PitLayerStyleTest`): por tipo (una regla por tipo y estado, más «otro tipo») y el de la línea de cielo, con todos los campos de solo lectura.
+- **Las rampas por guía** (:class:`PitGuideLayerTest`; spec 032, T18; RF-032-23, RF-032-13, RF-032-06): la banda (un anillo con sus dos semianchos), las revueltas y los rellanos de cada rampa por guía,
+  como líneas de tipo propio a continuación de su eje, leídos de ``des_prl_`` (también la de la 018, sin esas columnas).
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ entities = import_geoblender("design.entities")
 gwkb = import_geoblender("core.gpkg.wkb")
 pit_layer = import_geoblender("design.pit_layer")
 pit_lines = import_geoblender("design.pit_lines")
+pit_model = import_geoblender("design.pit_model")
 provenance = import_geoblender("design.provenance")
 store = import_geoblender("design.store")
 
@@ -265,15 +268,16 @@ class PitLayerStyleTest(unittest.TestCase):
         self.assertEqual(cstyles.version_layer("des_rax_v01"), cstyles.VersionLayer.ROADS)
 
     def test_b_one_rule_per_kind_and_state_plus_other_kind_each_line_in_one_rule(self) -> None:
-        """RF-018-33: las polilíneas se pintan **por tipo** (pie, cresta, rampa y «otro tipo»), cada uno normal, descartado (atenuado) y con el apoyo retirado (marcado): 12 reglas con su símbolo cada
-        una, que no se solapan; todos los campos, de solo lectura."""
+        """RF-018-33, RF-032-23: las polilíneas se pintan **por tipo** (pie, cresta, rampa; de la 032, la banda, la revuelta y el rellano de una rampa por guía; y «otro tipo»), cada uno normal,
+        descartado (atenuado) y con el apoyo retirado (marcado): 21 reglas con su símbolo cada una, que no se solapan; todos los campos, de solo lectura."""
         rules, root = self.rules("des_pit_v01")
-        self.assertEqual(len(rules), 4 * 3)
-        self.assertEqual(len(list(root.iter("symbol"))), 12)
+        self.assertEqual(len(rules), 7 * 3)
+        self.assertEqual(len(list(root.iter("symbol"))), 21)
         labels = [rule.get("label") for rule in rules]
-        for label in ("Pie", "Cresta", "Rampa", "Otro tipo", "Pie descartada", "Rampa con el apoyo retirado"):
+        for label in ("Pie", "Cresta", "Rampa", "Banda de rampa", "Revuelta", "Rellano", "Otro tipo", "Pie descartada", "Rampa con el apoyo retirado",
+                      "Banda de rampa descartada", "Rellano con el apoyo retirado"):
             self.assertIn(label, labels)
-        self.assertEqual(len({rule.get("key") for rule in rules}), 12)
+        self.assertEqual(len({rule.get("key") for rule in rules}), 21)
         self.assertEqual([field.get("name") for field in root.iter("field")], ["fid", *cstyles.PIT_FIELDS])
         self.assertTrue(all(field.get("editable") == "0" for field in root.iter("field")))
         conds = {rule.get("label"): rule.get("filter") for rule in rules}
@@ -297,6 +301,106 @@ class PitLayerStyleTest(unittest.TestCase):
         self.assertEqual(cstyles.insert_version_styles(conn, [PIT_TABLE, SKY_TABLE]), ())
         names = dict(conn.execute("SELECT f_table_name, styleName FROM layer_styles WHERE f_table_name IN (?, ?)", (PIT_TABLE, SKY_TABLE)).fetchall())
         self.assertEqual(names, {PIT_TABLE: cstyles.PIT_STYLE_NAME, SKY_TABLE: cstyles.SKY_STYLE_NAME})
+
+
+X0, Y0 = 725_000.0, 4_400_000.0
+
+
+def guide_band(stretches: tuple[Any, ...] = (None, "landing", "landing", None, None), *, z: tuple[float, ...] = (100.0, 101.0, 101.0, 101.0, 102.0)) -> Any:
+    """La banda de una rampa por guía recta hacia el este (cinco estaciones cada 10 m, semianchos de 4 m a la izquierda y 5 m a la derecha) con sus tramos."""
+    points = np.array([[X0 + 10.0 * n, Y0, z[n]] for n in range(5)], dtype=np.float64)
+    return pit_layer.RampBand("RMP-002", 2, points, np.full(5, 4.0), np.full(5, 5.0), stretches)
+
+
+def guide_source(band: Any) -> Any:
+    source = make_source()
+    return pit_layer.PitSource(source.code, source.name, source.calc_name, source.state, source.polylines, source.skyline,
+                               (*source.ramps, (band.ramp, band.bench, band.points)), (band,))
+
+
+def ramp_table(conn: sqlite3.Connection, table: str, columns: tuple[Any, ...], rows: list[tuple[Any, ...]]) -> None:
+    names = [column.name for column in columns]
+    conn.execute(f'CREATE TABLE "{table}" (fid INTEGER PRIMARY KEY AUTOINCREMENT, {", ".join(f"{name} {column.sql_type}" for name, column in zip(names, columns, strict=True))})')
+    conn.executemany(f'INSERT INTO "{table}" ({", ".join(names)}) VALUES ({", ".join("?" for _ in names)})', [row[:len(names)] for row in rows])
+
+
+class PitGuideLayerTest(unittest.TestCase):
+    """Spec 032, T18 (RF-032-23, RF-032-13, RF-032-06): la banda, las revueltas y los rellanos de las rampas por guía en ``des_pit_<vNN>``."""
+
+    def test_a_the_kinds_of_the_guided_ramp_have_their_style(self) -> None:
+        """RF-032-23: los tipos de la capa ganan la banda, la revuelta y el rellano, cada uno con su color y su nombre en el estilo (el contrato entre ``design`` y ``core``)."""
+        self.assertEqual(pit_layer.KINDS, ("foot", "crest", "ramp", "band", "switchback", "landing"))
+        self.assertEqual(tuple(cstyles.PIT_KIND_COLORS), pit_layer.KINDS)
+        self.assertEqual(pit_layer.STRETCH_KINDS, pit_model.RAMP_STRETCHES)
+        self.assertEqual(len({rgb for _label, rgb in cstyles.PIT_KIND_COLORS.values()}), len(pit_layer.KINDS))
+
+    def test_b_after_the_axis_come_the_band_ring_and_the_named_stretches_in_axis_order(self) -> None:
+        """RF-032-23, RF-032-06: tras el eje de la rampa por guía, **la banda** (un anillo: el borde izquierdo de ida y el derecho de vuelta, a los semianchos de cada estación y con la cota de la
+        rasante, horizontal en su anchura) y **sus tramos** (aquí un rellano: las estaciones del trozo que empieza en la primera marcada hasta la siguiente a la última, con su cota), con la rampa y su
+        banco; la rampa de la 018 sigue sin banda."""
+        lines, _sky = pit_layer.pit_layer_rows([guide_source(guide_band())])
+        self.assertEqual([(row.kind, row.ordinal, row.ramp) for row in lines],
+                         [("foot", 1, ""), ("crest", 2, ""), ("ramp", 3, "RMP-001"), ("ramp", 4, "RMP-002"), ("band", 5, "RMP-002"), ("landing", 6, "RMP-002")])
+        band, landing = lines[4], lines[5]
+        xs = X0 + 10.0 * np.arange(5)
+        z = np.array([100.0, 101.0, 101.0, 101.0, 102.0])
+        wanted = np.vstack([np.column_stack([xs, np.full(5, Y0 + 4.0), z]), np.column_stack([xs, np.full(5, Y0 - 5.0), z])[::-1]])
+        np.testing.assert_allclose(band.points, wanted, rtol=0.0, atol=1e-9)
+        self.assertTrue(band.closed)
+        self.assertEqual((band.bench, band.z_m, str(band.state)), (2, None, "current"))
+        self.assertAlmostEqual(band.length_m, 2 * 40.0 + 2 * 9.0, delta=1e-9)
+        np.testing.assert_array_equal(landing.points, np.column_stack([xs[1:4], np.full(3, Y0), z[1:4]]))
+        self.assertEqual((landing.bench, landing.z_m, landing.length_m, landing.closed), (2, 101.0, 20.0, False))
+
+    def test_c_a_switchback_is_its_own_line_and_one_that_climbs_has_no_level(self) -> None:
+        """RF-032-13: cada revuelta es una línea de tipo ``switchback`` (sin cota si sube) y cada tramo seguido con nombre, una sola línea; dos tramos distintos seguidos, dos líneas."""
+        band = guide_band(("switchback", "switchback", "landing", None, None))
+        lines, _sky = pit_layer.pit_layer_rows([guide_source(band)])
+        turn, flat = lines[5], lines[6]
+        self.assertEqual([(row.kind, row.ordinal) for row in lines[4:]], [("band", 5), ("switchback", 6), ("landing", 7)])
+        np.testing.assert_array_equal(turn.points, band.points[:3])
+        self.assertIsNone(turn.z_m)
+        np.testing.assert_array_equal(flat.points, band.points[2:4])
+        self.assertEqual(flat.z_m, 101.0)
+        none = guide_band((None,) * 5)
+        self.assertEqual([row.kind for row in pit_layer.pit_layer_rows([guide_source(none)])[0][4:]], ["band"])
+
+    def test_d_the_edges_follow_the_axis_on_an_arc_and_a_sudden_change_of_width_is_a_step(self) -> None:
+        """RF-032-13, RF-032-14: sobre un arco (estaciones cada 10°), los bordes quedan a los semianchos del eje, por dentro y por fuera (a ≤ 10⁻⁹ m en las estaciones interiores: la dirección es
+        la de las dos vecinas); donde la estación se repite con otro semiancho, el borde da el escalón, sin vértices repetidos."""
+        angles = np.radians(np.arange(-90.0, 91.0, 10.0))
+        points = np.column_stack([X0 + 30.0 * np.cos(angles), Y0 + 30.0 * np.sin(angles), np.full(len(angles), 100.0)])
+        ring = pit_layer.band_ring(points, np.full(len(angles), 4.0), np.full(len(angles), 5.0))
+        count = len(angles)
+        radii = np.hypot(ring[:, 0] - X0, ring[:, 1] - Y0)
+        np.testing.assert_allclose(radii[1:count - 1], 26.0, rtol=0.0, atol=1e-9)
+        np.testing.assert_allclose(radii[count + 1:2 * count - 1], 35.0, rtol=0.0, atol=1e-9)
+        step = np.array([[X0, Y0, 100.0], [X0 + 10.0, Y0, 100.0], [X0 + 10.0, Y0, 100.0], [X0 + 20.0, Y0, 100.0]])
+        found = pit_layer.band_ring(step, np.array([4.0, 4.0, 6.0, 6.0]), np.full(4, 5.0))
+        np.testing.assert_allclose(found[:, :2] - [X0, Y0], [[0.0, 4.0], [10.0, 4.0], [10.0, 6.0], [20.0, 6.0], [20.0, -5.0], [10.0, -5.0], [0.0, -5.0]],
+                                   rtol=0.0, atol=1e-9)
+        with self.assertRaises(ValueError):
+            pit_layer.RampBand("RMP-002", 2, step, np.full(4, 4.0), np.full(3, 5.0), (None,) * 4)
+        with self.assertRaises(ValueError):
+            pit_layer.RampBand("RMP-002", 2, step, np.full(4, 4.0), np.full(4, 5.0), ("bend", None, None, None))
+
+    def test_e_the_ramps_are_read_from_their_rows_with_or_without_the_columns_of_the_guide(self) -> None:
+        """RF-032-23, RF-018-33: de ``des_prl_`` salen los ejes de todas las rampas y la banda solo de las que llevan los dos semianchos, con sus tramos; una tabla de la 018 escrita antes de la
+        032 (sin esas columnas) da sus ejes y ninguna banda."""
+        conn = sqlite3.connect(":memory:")
+        self.addCleanup(conn.close)
+        rows = [("RMP-001", 1, 1, X0, Y0, 100.0, 4.0, None, None, None), ("RMP-001", 1, 2, X0 + 10.0, Y0, 101.0, 4.0, None, None, None),
+                ("RMP-002", 2, 1, X0, Y0 + 50.0, 110.0, 4.5, 4.0, 5.0, "landing"), ("RMP-002", 2, 2, X0 + 10.0, Y0 + 50.0, 110.0, 4.5, 4.0, 5.0, None)]
+        ramp_table(conn, "des_prl_nueva", store.PIT_RAMP_COLUMNS, rows)
+        axes, bands = pit_layer.read_ramp_lines(conn, "des_prl_nueva")
+        self.assertEqual([(ramp, bench, len(points)) for ramp, bench, points in axes], [("RMP-001", 1, 2), ("RMP-002", 2, 2)])
+        (band,) = bands
+        self.assertEqual((band.ramp, band.bench, band.stretches), ("RMP-002", 2, ("landing", None)))
+        np.testing.assert_array_equal(band.left_m, [4.0, 4.0])
+        np.testing.assert_array_equal(band.points[:, 2], [110.0, 110.0])
+        ramp_table(conn, "des_prl_vieja", store.PIT_RAMP_COLUMNS[:7], rows[:2])
+        axes, bands = pit_layer.read_ramp_lines(conn, "des_prl_vieja")
+        self.assertEqual(([(ramp, bench) for ramp, bench, _points in axes], bands), ([("RMP-001", 1)], ()))
 
 
 class WriterTest(unittest.TestCase):

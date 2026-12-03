@@ -17,6 +17,8 @@ de 8 m). Los valores son **de prueba** (ninguno es un valor por defecto del prod
   capas de la corta) y los parámetros que lee la operación son los suyos (los opcionales, solo con valor); la espiral y el zig-zag, igual.
 - RF-032-20 (e): las filas de ``des_prl_`` llevan los dos semianchos de la banda de la rampa por guía (vacíos en las de la 018) y el
   informe, sus cifras con la rampa y sus volúmenes por banco.
+- RF-032-23, RF-032-13, RF-032-06 (f; spec 032, T18): cada estación de ``des_prl_`` dice el tramo con nombre (revuelta o rellano) del trozo de
+  eje que empieza en ella, para las capas de QGIS.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from __future__ import annotations
 import json
 import math
 import unittest
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -36,6 +39,8 @@ vector = import_geoblender("gis.vector")
 messages = import_geoblender("design.messages")
 model = import_geoblender("design.model")
 params = import_geoblender("design.params")
+pit_guide_axis = import_geoblender("design.pit_guide_axis")
+pit_guide_store = import_geoblender("design.pit_guide_store")
 pit_model = import_geoblender("design.pit_model")
 pit_store = import_geoblender("design.pit_store")
 pit_ramp_def = import_geoblender("design.pit_ramp_def")
@@ -189,11 +194,11 @@ class ComputeTest(unittest.TestCase):
         outcome, _texts = computed("a")
         rows = pit_store.pit_ramp_rows(outcome)
         self.assertEqual(len(rows[0]), len(store.PIT_RAMP_COLUMNS))
-        self.assertTrue(all(row[0] == RAMP and row[7] == 4.0 and row[8] == 4.0 for row in rows))
+        self.assertTrue(all(row[0] == RAMP and row[7] == 4.0 and row[8] == 4.0 and row[9] is None for row in rows))
         spiral = pit_model.RampPath("espiral", 1, np.array([[0.0, 0.0, 400.0], [10.0, 0.0, 401.0]]), np.array([5.0, 5.0]))
         old = pit_store.pit_ramp_rows(pit_model.PitOutcome("Corta", "PIT-001", "up", (slice(0, 1), slice(0, 1)), np.zeros((1, 1)),
                                                            np.zeros((1, 1), bool), ramps=(spiral,)))
-        self.assertEqual([row[7:] for row in old], [(None, None), (None, None)])
+        self.assertEqual([row[7:] for row in old], [(None, None, None), (None, None, None)])
         report = pit_store.pit_report_rows(outcome)
         named = [row for row in report if row[0] == "guide_cut_m3"]
         self.assertEqual([row[3] for row in named], [RAMP])
@@ -201,6 +206,34 @@ class ComputeTest(unittest.TestCase):
         self.assertGreater(len(benches), 0)
         self.assertEqual({json.loads(row[3])["ramp"] for row in benches}, {RAMP})
         self.assertAlmostEqual(math.fsum(row[1] for row in benches), named[0][1], delta=1e-9 * named[0][1])
+
+
+class StretchTest(unittest.TestCase):
+    """RF-032-23, RF-032-13, RF-032-06 (spec 032, T18): los tramos con nombre de las estaciones de la rampa por guía."""
+
+    def test_a_each_station_names_the_stretch_that_starts_at_it(self) -> None:
+        """Una estación es de la revuelta (de donde el eje deja el tramo de llegada a donde llega al de salida) o del rellano si el trozo de eje que empieza en ella
+        cae **entero** dentro (a 10⁻⁹ m); la revuelta manda sobre un rellano que la contiene; un trozo de longitud nula (una estación repetida) solo si está dentro;
+        la última, ninguno."""
+        stations = np.array([0.0, 5.0, 10.0, 10.0, 15.0, 20.0, 25.0, 30.0, 35.0])
+        found = pit_guide_store.stretches_of(stations, switchbacks=((10.0, 20.0),), landings=((5.0, 22.0), (27.0, 35.0)))
+        self.assertEqual(found, (None, "landing", "landing", "switchback", "switchback", None, None, "landing", None))
+        inside = pit_guide_store.stretches_of(np.array([0.0, 4.0, 4.0, 8.0]), switchbacks=((0.0, 8.0),), landings=())
+        self.assertEqual(inside, ("switchback", "switchback", "switchback", None))
+        self.assertEqual(pit_guide_store.stretches_of(np.array([0.0, 5.0]), switchbacks=(), landings=()), (None, None))
+
+    def test_b_the_path_carries_the_stretches_of_its_turns_and_landings(self) -> None:
+        """``ramp_path`` pone en ``RampPath.stretches`` los de las revueltas del eje (``entry_m`` a ``exit_m``) y los rellanos de la rasante (``start_m`` a
+        ``end_m``, también el final); sin ninguno, todas vacías, como la rampa calculada de la prueba (que no tiene)."""
+        stations = np.array([0.0, 10.0, 20.0, 30.0, 40.0])
+        landing = pit_guide_axis.PlacedLanding(1, 30.0, 10.0, 403.0, False)
+        band = SimpleNamespace(code=RAMP, stations=stations, points=np.column_stack([ORIGIN[0] + stations, np.full(5, ORIGIN[1])]),
+                               z=np.array([401.0, 402.0, 403.0, 403.0, 403.0]), left_m=np.full(5, 4.0), right_m=np.full(5, 4.0),
+                               levels=SimpleNamespace(landings=(landing,)))
+        turn = SimpleNamespace(entry_m=0.0, exit_m=20.0)
+        path = pit_guide_store.ramp_path(band, anchor_m=FLOOR, height_m=H, turns=(turn,))
+        self.assertEqual(path.stretches, ("switchback", "switchback", None, "landing", None))
+        self.assertEqual(computed("a")[0].ramps[0].stretches, (None,) * len(computed("a")[0].ramps[0].axis))
 
 
 class RecomputeTest(unittest.TestCase):

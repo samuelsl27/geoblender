@@ -467,11 +467,13 @@ marcha), el radio de la curva en que está (``radius_m``; vacío en una recta) y
 otra** (``RDW-001@s``: su lugar y su cota a la abscisa ``s``, RF-017-03); la escribe la T21."""
 PIT_RAMP_COLUMNS: tuple[ColumnDef, ...] = (
     ColumnDef("ramp", "TEXT", True), ColumnDef("bench", "INTEGER", True), ColumnDef("station", "INTEGER", True), ColumnDef("x", "DOUBLE", True), ColumnDef("y", "DOUBLE", True),
-    ColumnDef("level_m", "DOUBLE", True), ColumnDef("half_width_m", "DOUBLE", True), ColumnDef("left_m", "DOUBLE", False), ColumnDef("right_m", "DOUBLE", False))
+    ColumnDef("level_m", "DOUBLE", True), ColumnDef("half_width_m", "DOUBLE", True), ColumnDef("left_m", "DOUBLE", False), ColumnDef("right_m", "DOUBLE", False),
+    ColumnDef("stretch", "TEXT", False))
 """Las columnas de ``des_prl_`` (spec 018, T23; plan 018 §5.2.3: «el eje y la banda de cada rampa por estaciones»): **una fila por estación** del eje de cada rampa, en el orden de la rampa y de
 su estación: el código de la definición (``ramp``), el banco de arriba (``bench``), el número de la estación (``station``, desde 1), su lugar absoluto (``x`` e ``y``), la cota del eje (``level_m``) y el semiancho
 de la banda en ella (``half_width_m``). Spec 032 (T14): la banda **asimétrica** de una rampa por guía, el semiancho a la izquierda y a la derecha del sentido del eje (``left_m`` y ``right_m``; vacíos en las
-rampas de la 018, simétricas; ``half_width_m`` es su media); sus estaciones se repiten donde el ancho cambia de golpe."""
+rampas de la 018, simétricas; ``half_width_m`` es su media); sus estaciones se repiten donde el ancho cambia de golpe. Spec 032 (T18): **el tramo con nombre** (``stretch``: ``switchback`` o
+``landing``, ``design.pit_model.RAMP_STRETCHES``) del trozo de eje que empieza en la estación, vacío fuera de ellos, en la última y en las de la 018; lo leen las capas de QGIS (``design.pit_layer``)."""
 PIT_FINDING_COLUMNS: tuple[ColumnDef, ...] = (
     ColumnDef("kind", "TEXT", True), ColumnDef("bench", "INTEGER", False), ColumnDef("value", "DOUBLE", False), ColumnDef("limit_value", "DOUBLE", False), ColumnDef("unit", "TEXT", True),
     ColumnDef("x", "DOUBLE", True), ColumnDef("y", "DOUBLE", True), ColumnDef("detail", "TEXT", True, "''"))

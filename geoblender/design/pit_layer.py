@@ -5,7 +5,9 @@
 ``des.pit_layer`` es la operación de la **versión** que pone en ``des_pit_<vNN>`` una fila por **polilínea** de cada corta **calculada** —``LINESTRING`` con la cota en la Z de cada vértice (coordenadas
 absolutas en float64, en el CRS del proyecto: ``core.gpkg.wkb`` ya escribe la Z), con el código y el nombre de su corta, su estado (:class:`~.entities.EntityState`: al día, obsoleta, con el «apoyo retirado» o
 descartada, que se dibuja atenuada), su banco, su **tipo** (``foot``, ``crest`` o ``ramp``: el eje de cada rampa va como una línea más), su zona, su sector, su parte, su orden, su rampa, si es una línea fijada,
-su cota y su longitud— y en ``des_sky_<vNN>`` una fila por línea de la **línea de cielo**. QGIS 4.2 las abre con el estilo **por tipo** de ``core.constraints.styles``. Son **salidas, no editables a mano**
+su cota y su longitud— y en ``des_sky_<vNN>`` una fila por línea de la **línea de cielo**. De cada **rampa por guía** (spec 032, T18; RF-032-23), a continuación de su eje, **su banda** (``band``:
+un anillo, el borde izquierdo de ida y el derecho de vuelta, a los semianchos de cada estación y con la cota de la rasante) y **sus revueltas y sus rellanos** (``switchback`` y ``landing``: el trozo de eje de
+cada uno), leídos de ``des_prl_`` (:func:`read_ramp_lines`). QGIS 4.2 las abre con el estilo **por tipo** de ``core.constraints.styles``. Son **salidas, no editables a mano**
 (D-19, RF-008-56) y **no reproducibles** (como ``des_rax_`` y ``des_enl_``): las cortas cambian desde su capa de origen o sus parámetros y estas capas se regeneran tras cada orden de cortas
 (:func:`~.entity_store.after_entity_change`) y al terminar «Recalcular lo obsoleto» (:func:`~.entity_store.layers_sync_steps`); si se editan en QGIS, se bloquean. **Su estado es el del registro**:
 :func:`pit_layer_pending` las marca si dicen otra cosa que él.
@@ -55,7 +57,10 @@ __all__ = [
     "PitLayerRow",
     "PitSource",
     "PreparedPitLayer",
+    "RampBand",
+    "STRETCH_KINDS",
     "SkyLayerRow",
+    "band_ring",
     "create_expanded_table",
     "create_pit_layer_table",
     "create_sky_layer_table",
@@ -74,6 +79,7 @@ __all__ = [
     "prepare_pit_layer",
     "read_expanded_layer",
     "read_pit_layer",
+    "read_ramp_lines",
     "read_sky_layer",
     "recompute_pit_layer",
     "run_pit_layer",
@@ -88,9 +94,12 @@ GEOMETRY_TYPE = "LINESTRING"
 PIT_IDENTIFIER = "Polilíneas de cortas"
 SKY_IDENTIFIER = "Línea de cielo de cortas"
 """El principio del identificador de cada capa en ``gpkg_contents`` (lleva el código de la versión)."""
-KINDS: tuple[str, ...] = ("foot", "crest", "ramp")
-"""Los tipos de polilínea de la capa (``kind``): el pie y la cresta de cada banco (``des_pbl_``) y el eje de cada rampa (``des_prl_``). La berma no es una línea: es la banda entre el pie de un banco y la cresta
-del de abajo."""
+STRETCH_KINDS: tuple[str, ...] = ("switchback", "landing")
+"""Los tramos con nombre del eje de una rampa por guía que tienen línea propia (spec 032, T18): la revuelta y el rellano (los de ``design.pit_model.RAMP_STRETCHES``, la columna ``stretch`` de
+``des_prl_``)."""
+KINDS: tuple[str, ...] = ("foot", "crest", "ramp", "band", *STRETCH_KINDS)
+"""Los tipos de polilínea de la capa (``kind``): el pie y la cresta de cada banco (``des_pbl_``) y el eje de cada rampa (``des_prl_``); de una rampa por guía (spec 032, T18), además, su banda (``band``, un
+anillo) y sus revueltas y sus rellanos (:data:`STRETCH_KINDS`). La berma no es una línea: es la banda entre el pie de un banco y la cresta del de abajo."""
 
 _TABLE = re.compile(r"[a-z][a-z0-9_]{0,62}")
 _VERSION_SUFFIX = re.compile(r"v[0-9]+")
@@ -499,6 +508,129 @@ def read_expanded_layer(conn: sqlite3.Connection, table: str) -> tuple[ExpandedR
     return tuple(found)
 
 
+# --- Las rampas por guía (spec 032, T18) ------------------------------------------------------------
+
+
+_SAME_M = 1e-9
+"""Dos vértices a menos de esto (m) en planta son el mismo (las estaciones repetidas donde cambia el ancho)."""
+
+
+def _widths(values: object, count: int, what: str) -> np.ndarray:
+    try:
+        array = np.array(values, dtype=np.float64, copy=True).reshape(-1)
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"{what} son números") from error
+    if array.shape != (count,) or not np.isfinite(array).all() or bool((array < 0.0).any()):
+        raise ValueError(f"{what} son {count} números finitos y no negativos, uno por estación")
+    array.flags.writeable = False
+    return array
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class RampBand:
+    """La banda de una **rampa por guía** como la guarda ``des_prl_`` (spec 032, T18): el código de la rampa (``ramp``), su ``bench``, el eje por estaciones (``points`` ``(n, 3)`` absolutos, con la cota de
+    la rasante), los semianchos a la izquierda y a la derecha del sentido del eje (``left_m`` y ``right_m``, ``(n,)``) y, por estación, el tramo con nombre del trozo de eje que empieza en ella
+    (``stretches``: uno de :data:`STRETCH_KINDS` o ``None``). Los errores son del programa (``ValueError``)."""
+
+    ramp: str
+    bench: int
+    points: object
+    left_m: object
+    right_m: object
+    stretches: tuple[str | None, ...]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "ramp", _text(self.ramp, "el código de una rampa"))
+        object.__setattr__(self, "bench", _whole(self.bench, "el banco"))
+        points = _points(self.points, "el eje de una rampa por guía")
+        object.__setattr__(self, "points", points)
+        object.__setattr__(self, "left_m", _widths(self.left_m, len(points), "los semianchos de la izquierda"))
+        object.__setattr__(self, "right_m", _widths(self.right_m, len(points), "los semianchos de la derecha"))
+        stretches = tuple(self.stretches)
+        if len(stretches) != len(points) or any(item is not None and item not in STRETCH_KINDS for item in stretches):
+            raise ValueError(f"los tramos de una rampa por guía son uno por estación, cada uno de {', '.join(STRETCH_KINDS)} o ninguno, no {stretches!r}")
+        object.__setattr__(self, "stretches", stretches)
+
+
+def _headings(xy: np.ndarray) -> np.ndarray:
+    """La dirección unitaria del eje en cada estación: la de la estación distinta anterior a la distinta siguiente (las dos vecinas; en un extremo, la de la única que tiene), saltando las repetidas."""
+    distinct = np.concatenate([[True], np.hypot(*np.diff(xy, axis=0).T) > _SAME_M])
+    group = np.cumsum(distinct) - 1
+    firsts = np.flatnonzero(distinct)
+    if len(firsts) < 2:
+        raise ValueError("el eje de una rampa por guía tiene al menos dos estaciones distintas")
+    previous = firsts[np.maximum(group - 1, 0)]
+    following = firsts[np.minimum(group + 1, len(firsts) - 1)]
+    own = firsts[group]
+    start = np.where(group > 0, previous, own)
+    end = np.where(group < len(firsts) - 1, following, own)
+    step = xy[end] - xy[start]
+    return step / np.hypot(*step.T)[:, None]
+
+
+def band_ring(points: object, left_m: object, right_m: object) -> np.ndarray:
+    """El anillo de la banda de una rampa por guía ``(m, 3)`` **sin cerrar** (spec 032, T18; RF-032-23): el borde izquierdo de ida y el derecho de vuelta, cada vértice a su semiancho (``left_m`` o
+    ``right_m``) del eje ``points`` (``(n, 3)``), perpendicular a su dirección (:func:`_headings`) y a la cota de la rasante (horizontal en su anchura); donde una estación se repite con otro semiancho, el
+    escalón; sin vértices seguidos repetidos. ``ValueError`` si el eje no tiene dos estaciones distintas o los semianchos no son uno por estación."""
+    axis = _points(points, "el eje de una rampa por guía")
+    left = _widths(left_m, len(axis), "los semianchos de la izquierda")
+    right = _widths(right_m, len(axis), "los semianchos de la derecha")
+    heading = _headings(axis[:, :2])
+    normal = np.column_stack([-heading[:, 1], heading[:, 0]])
+    edge_left = np.column_stack([axis[:, :2] + left[:, None] * normal, axis[:, 2]])
+    edge_right = np.column_stack([axis[:, :2] - right[:, None] * normal, axis[:, 2]])
+    ring = np.vstack([edge_left, edge_right[::-1]])
+    kept = np.concatenate([[True], np.hypot(*np.diff(ring[:, :2], axis=0).T) > _SAME_M])
+    found = ring[kept]
+    if len(found) > 1 and math.hypot(*(found[-1, :2] - found[0, :2])) <= _SAME_M:
+        found = found[:-1]
+    found.flags.writeable = False
+    return found
+
+
+def _stretch_lines(band: RampBand) -> list[tuple[str, np.ndarray]]:
+    """Las revueltas y los rellanos de ``band`` en el orden del eje: cada tramo seguido de estaciones con el mismo nombre, de la primera a la siguiente a la última (el trozo que empieza en esta)."""
+    found: list[tuple[str, np.ndarray]] = []
+    points = np.asarray(band.points)
+    k = 0
+    while k < len(band.stretches):
+        name = band.stretches[k]
+        if name is None:
+            k += 1
+            continue
+        end = k
+        while end + 1 < len(band.stretches) and band.stretches[end + 1] == name:
+            end += 1
+        found.append((name, points[k:end + 2]))
+        k = end + 1
+    return found
+
+
+_RAMP_COLUMNS = ("ramp", "bench", "x", "y", "level_m")
+_GUIDE_COLUMNS = ("left_m", "right_m", "stretch")
+
+
+def read_ramp_lines(conn: sqlite3.Connection, table: str) -> tuple[tuple[tuple[str, int, np.ndarray], ...], tuple[RampBand, ...]]:
+    """Lo que las capas leen de la tabla ``table`` de las rampas de una corta (``des_prl_``; solo lee): el eje de **cada** rampa (``(rampa, banco, vértices (n, 3))``, en el orden de la tabla) y la banda
+    (:class:`RampBand`) de cada **rampa por guía** (las que llevan los dos semianchos en todas sus estaciones). Una tabla escrita antes de la 032 (sin las columnas de la rampa por guía) da sus ejes y
+    ninguna banda. ``ValueError`` o ``sqlite3.Error`` si la tabla no es de rampas."""
+    _check_table(table)
+    present = {str(row[1]) for row in conn.execute(f'PRAGMA table_info("{table}")')}
+    chosen = ", ".join((*_RAMP_COLUMNS, *(name if name in present else "NULL" for name in _GUIDE_COLUMNS)))
+    grouped: dict[tuple[str, int], list[tuple[float, float, float, object, object, object]]] = {}
+    for ramp, bench, x, y, level, left, right, stretch in conn.execute(f'SELECT {chosen} FROM "{table}" ORDER BY fid'):
+        grouped.setdefault((str(ramp), int(bench)), []).append((float(x), float(y), float(level), left, right, stretch))
+    axes = []
+    bands = []
+    for (ramp, bench), stations in grouped.items():
+        points = _points([item[:3] for item in stations], "el eje de una rampa")
+        axes.append((ramp, bench, points))
+        if all(item[3] is not None and item[4] is not None for item in stations):
+            bands.append(RampBand(ramp, bench, points, [float(item[3]) for item in stations], [float(item[4]) for item in stations],  # type: ignore[arg-type]
+                                  tuple(None if item[5] is None else str(item[5]) for item in stations)))
+    return tuple(axes), tuple(bands)
+
+
 # --- Lo que lee el almacén -------------------------------------------------------------------------
 
 
@@ -520,8 +652,8 @@ class PitHead:
 @dataclass(frozen=True, slots=True)
 class PitSource:
     """Lo que las capas saben de una corta **calculada** de la versión (:func:`pit_sources`): su ``code`` y su ``name`` de ahora (``calc_name`` es con el que se calculó: el de sus datos ``des_pbl_``), su
-    ``state``, sus polilíneas (``polylines``: ``des_pbl_`` tal cual, :class:`~.pit_lines.LineRow`), su línea de cielo (``skyline``: ``des_psk_``) y los ejes de sus rampas (``ramps``: ``(rampa, banco,
-    vértices (n, 3))``)."""
+    ``state``, sus polilíneas (``polylines``: ``des_pbl_`` tal cual, :class:`~.pit_lines.LineRow`), su línea de cielo (``skyline``: ``des_psk_``), los ejes de sus rampas (``ramps``: ``(rampa, banco,
+    vértices (n, 3))``) y (spec 032, T18) la banda de sus rampas por guía (``bands``, :class:`RampBand`)."""
 
     code: str
     name: str
@@ -530,6 +662,7 @@ class PitSource:
     polylines: tuple[pit_lines.LineRow, ...]
     skyline: tuple[pit_lines.LineRow, ...]
     ramps: tuple[tuple[str, int, np.ndarray], ...]
+    bands: tuple[RampBand, ...] = ()
 
     @property
     def live(self) -> bool:
@@ -547,9 +680,6 @@ def pit_heads(project: StoreProject, conn: sqlite3.Connection, version: Version,
     su estado y su operación vigente. Por orden de código. Es lo barato que compara :func:`pit_layer_pending` con la tabla."""
     shown = _layer_entries(entities.registry(project, version.uid, conn=conn) if listed is None else listed)
     return tuple(PitHead(entry.record.code, entry.record.name, EntityState(entry.record.state), str(entry.operation_uid)) for entry in shown)
-
-
-_RAMPS = 'SELECT ramp, bench, x, y, level_m FROM "{table}" ORDER BY fid'
 
 
 def _data(conn: sqlite3.Connection, head: PitHead, version: Version, role: str, what: str) -> tuple[str, str]:
@@ -575,14 +705,11 @@ def _source(conn: sqlite3.Connection, head: PitHead, version: Version) -> PitSou
     try:
         polylines = pit_lines.read_pit_lines(conn, poly_table, pit_lines.POLYLINES, closed_column="closed")
         skyline = pit_lines.read_pit_lines(conn, sky_table, pit_lines.SKYLINE)
-        ramps: dict[tuple[str, int], list[tuple[float, float, float]]] = {}
-        for ramp, bench, x, y, level in conn.execute(_RAMPS.format(table=ramp_table)):
-            ramps.setdefault((str(ramp), int(bench)), []).append((float(x), float(y), float(level)))
-        axes = tuple((ramp, bench, _points(stations, "el eje de una rampa")) for (ramp, bench), stations in ramps.items())
+        axes, bands = read_ramp_lines(conn, ramp_table)
     except (ValueError, TypeError, sqlite3.Error) as error:
         raise DesignError("des.pitlayer_unusable", **where) from error
     prefix = provenance.dataset_name(provenance.PIT_POLYLINES_TABLE, "x")[:-1]
-    return PitSource(head.code, head.name, poly_name.removeprefix(prefix), head.state, polylines, skyline, axes)
+    return PitSource(head.code, head.name, poly_name.removeprefix(prefix), head.state, polylines, skyline, axes, bands)
 
 
 def pit_source(conn: sqlite3.Connection, head: PitHead, version: Version) -> PitSource:
@@ -615,7 +742,8 @@ def _length(points: np.ndarray) -> float:
 
 def pit_layer_rows_steps(sources: Sequence[PitSource]) -> Generator[Progress, None, tuple[tuple[PitLayerRow, ...], tuple[SkyLayerRow, ...]]]:
     """**El cálculo de las capas de cortas**, compartido por la orden, el recálculo y lo que sigue a cada orden de cortas (sin proyecto dentro: recibe lo leído): de cada corta de ``sources`` las filas de sus
-    polilíneas (con el eje de cada rampa a continuación) y de su línea de cielo, **por código** y una corta por paso. Lo mismo da las mismas tablas (el mismo hash)."""
+    polilíneas (con el eje de cada rampa a continuación y, tras el de una rampa por guía, su banda y sus revueltas y sus rellanos en el orden del eje; spec 032, T18) y de su línea de cielo, **por código** y
+    una corta por paso. Lo mismo da las mismas tablas (el mismo hash)."""
     ordered = sorted(sources, key=lambda item: entities.code_order(item.code))
     lines: list[PitLayerRow] = []
     sky: list[SkyLayerRow] = []
@@ -625,9 +753,21 @@ def pit_layer_rows_steps(sources: Sequence[PitSource]) -> Generator[Progress, No
             bench, kind, zone, sector, part, ordinal, closed, fixed, z_m, length_m = line.values
             lines.append(PitLayerRow(source.code, source.name, source.state, bench, kind, line.points, zone, sector, part, ordinal, "", fixed, z_m, length_m, bool(line.closed)))
         ordinal = len(source.polylines)
+        bands = {(band.ramp, band.bench): band for band in source.bands}
         for ramp, bench, points in source.ramps:
             ordinal += 1
             lines.append(PitLayerRow(source.code, source.name, source.state, bench, "ramp", points, ordinal=ordinal, ramp=ramp, length_m=_length(points)))
+            band = bands.get((ramp, bench))
+            if band is None:
+                continue
+            ring = band_ring(band.points, band.left_m, band.right_m)
+            ordinal += 1
+            lines.append(PitLayerRow(source.code, source.name, source.state, bench, "band", ring, ordinal=ordinal, ramp=ramp, length_m=_length(_closed(ring, True)),
+                                     closed=True))
+            for kind, stretch in _stretch_lines(band):
+                ordinal += 1
+                level = float(stretch[0, 2]) if bool(np.all(stretch[:, 2] == stretch[0, 2])) else None
+                lines.append(PitLayerRow(source.code, source.name, source.state, bench, kind, stretch, ordinal=ordinal, ramp=ramp, z_m=level, length_m=_length(stretch)))
         for part, line in enumerate(source.skyline, start=1):
             sky.append(SkyLayerRow(source.code, source.name, source.state, part, _length(np.asarray(line.points)), line.points))
     return tuple(lines), tuple(sky)

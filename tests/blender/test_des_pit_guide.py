@@ -13,6 +13,8 @@ valores son **de prueba**. Las pruebas, en el orden de sus letras sobre el mismo
   da **lo mismo que una corta nueva** con esos datos: la superficie, bit a bit, y el eje y la banda, a ≤ 10⁻⁹ m.
 - RF-032-21 (c): cambiar un valor de la rampa (el margen) la deja obsoleta con su causa (el parámetro).
 - RF-032-25, RF-015-29 (d): cerrar el cálculo (Esc) en el paso «Insertando las rampas por guía…» no deja nada en el proyecto.
+- RF-032-23 (e; spec 032, T18): lo que sigue a la orden de cortas pone en la capa de QGIS de la versión (``des_pit_v01``) el eje de la rampa por guía y, a
+  continuación, **el anillo de su banda** (cerrado, a 4 m del eje), con su rampa; ``des_prl_`` dice el tramo con nombre de cada estación (ninguno en esta guía).
 
 Se ejecuta con ``tools/run_blender_tests.py``.
 """
@@ -312,6 +314,22 @@ class PitGuideProjectTest(GuideProject, unittest.TestCase):
         work.close()
         self.assertTrue(seen)
         self.assertEqual(self.snapshot(), before)
+
+    def test_e_the_version_layer_has_the_band_of_the_guided_ramp(self) -> None:
+        """RF-032-23: tras lo que sigue a la orden de cortas, ``des_pit_v01`` lleva de la corta vigente el eje de la rampa por guía y su banda (un anillo cerrado con la cota de
+        la rasante, a 4 m del eje), con la rampa; sin revueltas ni rellanos en esta guía, ``des_prl_`` no nombra ningún tramo."""
+        for _step in _module("design.entity_store").after_entity_change(self.project, self.v01.uid):
+            pass
+        found = self.rows('SELECT kind, ramp, geom FROM "des_pit_v01" WHERE code = ? AND length(ramp) > 0 ORDER BY fid', CODE)
+        self.assertEqual([(kind, ramp) for kind, ramp, _geom in found], [("ramp", self.ramp), ("band", self.ramp)])
+        wkb = _module("core.gpkg.wkb")
+        axis = np.asarray(wkb.decode_geometry(bytes(found[0][2]), external=True).coords, dtype=np.float64).reshape(-1, 3)
+        ring = np.asarray(wkb.decode_geometry(bytes(found[1][2]), external=True).coords, dtype=np.float64).reshape(-1, 3)
+        self.assertEqual(ring[0].tolist(), ring[-1].tolist())
+        gap = np.min(np.hypot(*(ring[:, None, :2] - axis[None, :, :2]).transpose(2, 0, 1)), axis=1)
+        np.testing.assert_allclose(gap, 4.0, atol=0.05)
+        table, _sha = self.output(self.current(), self.dprov.PIT_RAMPS_ROLE)
+        self.assertEqual(self.rows(f'SELECT DISTINCT stretch FROM "{table}"'), [(None,)])
 
 
 if __name__ == "__main__":

@@ -72,7 +72,7 @@ from .preview import Notice
 from .zones import polygons_cells
 
 __all__ = ["FILL_TOLERANCE_SOURCE", "INSERT_PHASE", "PHASE", "RAMP_STEP", "STEP_TEXT", "GuidedPit", "GuidedRamp", "general_face_of", "guide_steps", "ramp_of",
-           "ramp_path"]
+           "ramp_path", "stretches_of"]
 
 PHASE = "pit_guide"
 """La fase de los pasos de las rampas por guía."""
@@ -229,15 +229,48 @@ def _touching(mask: np.ndarray) -> np.ndarray:
     return out
 
 
-def ramp_path(band: GuideBand, *, anchor_m: float, height_m: float) -> RampPath:
+_STRETCH_TOL_M = 1e-9
+"""La tolerancia (m) con que un trozo de eje cae dentro de una revuelta o de un rellano (:func:`stretches_of`)."""
+
+
+def stretches_of(stations: Sequence[float] | np.ndarray, *, switchbacks: Sequence[tuple[float, float]], landings: Sequence[tuple[float, float]]
+                 ) -> tuple[str | None, ...]:
+    """Los tramos con nombre (``RampPath.stretches``; spec 032, T18) de las estaciones de abscisas ``stations`` (crecientes, repetidas donde el ancho
+    cambia de golpe): el de cada una es el del **trozo de eje que empieza en ella**, ``switchback`` si cae entero (a :data:`_STRETCH_TOL_M`) en una de
+    las revueltas ``switchbacks`` y si no ``landing`` si cae en uno de los rellanos ``landings`` (``(desde, hasta)`` en m de abscisa), o ``None``; un
+    trozo de longitud nula (una estación repetida), solo si está estrictamente dentro; la última estación, ``None``. Las capas de QGIS dibujan con ellos
+    cada revuelta y cada rellano entre estaciones: donde un tramo no empieza o acaba en una estación (un rellano intermedio, las contracurvas de una
+    bombilla), su línea es la de las estaciones que caen dentro."""
+    s = np.asarray(stations, dtype=np.float64)
+    found: list[str | None] = []
+    tol = _STRETCH_TOL_M
+    for k in range(len(s) - 1):
+        lo, hi = float(s[k]), float(s[k + 1])
+        label = None
+        for name, spans in (("switchback", switchbacks), ("landing", landings)):
+            if hi - lo > tol:
+                inside = any(lo >= a - tol and hi <= b + tol for a, b in spans)
+            else:
+                inside = any(a + tol < lo < b - tol for a, b in spans)
+            if inside:
+                label = name
+                break
+        found.append(label)
+    return (*found, None) if len(s) else ()
+
+
+def ramp_path(band: GuideBand, *, anchor_m: float, height_m: float, turns: Sequence[object] = ()) -> RampPath:
     """El eje y la banda de una rampa por guía como fila de ``des_prl_`` (``RampPath`` del tipo ``guide``): por estación de la banda (las del eje y
     las de sus cambios de ancho, repetidas), su punto, la cota de la rasante y los dos semianchos, con la media en ``half_width_m``; el banco, el de
-    la cota de arranque (``⌊(z₀ − ancla)/h⌋``)."""
+    la cota de arranque (``⌊(z₀ − ancla)/h⌋``); y (T18) sus tramos con nombre (:func:`stretches_of`): las revueltas ``turns`` del eje
+    (``SwitchbackTurn``: de ``entry_m`` a ``exit_m``, la revuelta entera) y los rellanos de su rasante (``band.levels.landings``, también el final)."""
     axis = np.column_stack([np.asarray(band.points, dtype=np.float64), np.asarray(band.z, dtype=np.float64)])
     left = np.asarray(band.left_m, dtype=np.float64)
     right = np.asarray(band.right_m, dtype=np.float64)
     bench = int(math.floor((float(band.z[0]) - anchor_m) / height_m + 1e-9))
-    return RampPath(band.code, bench, axis, (left + right) / 2.0, "guide", left, right)
+    stretches = stretches_of(band.stations, switchbacks=[(float(getattr(turn, "entry_m")), float(getattr(turn, "exit_m"))) for turn in turns],
+                             landings=[(float(item.start_m), float(item.end_m)) for item in band.levels.landings])
+    return RampPath(band.code, bench, axis, (left + right) / 2.0, "guide", left, right, stretches)
 
 
 def _cross(code: str, name: str, mask: np.ndarray, owners: np.ndarray, names: Sequence[str], grid: Grid) -> None:
@@ -319,7 +352,7 @@ def _one(job: PitJob, polylines: Sequence[Polyline], item: GuideRamp, pit: _Pit,
                       anchor_m=bench.anchor_m, height_m=bench.height_m)
     owners[mask & (owners == 0)] = len(names) + 1
     return GuidedRamp(ramp.code, ramp.name, values.mode, guide, seated, axis, band, cells, inserted, found, numbers,
-                      ramp_path(band, anchor_m=bench.anchor_m, height_m=bench.height_m))
+                      ramp_path(band, anchor_m=bench.anchor_m, height_m=bench.height_m, turns=axis.turns))
 
 
 def _with(job: PitJob, before: PitSurface, values: np.ndarray) -> PitSurface:
