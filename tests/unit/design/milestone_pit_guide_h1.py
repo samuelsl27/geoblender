@@ -134,8 +134,7 @@ def inserted(base: np.ndarray, grid: object, found_cells: object, *, mode: str, 
 
 def figures_of(axis: object, band: object, found: object, grid: object, *, deviation_m: float, start: np.ndarray,
                terrain: np.ndarray) -> object:
-    return report.figures(PIT, axis, band, found, grid, deviation_m=deviation_m, start=start, terrain=terrain,
-                          tolerance_m=hand.CE04_TOLERANCE_M, anchor_m=FLOOR, height_m=H)
+    return report.figures(PIT, axis, band, found, grid, deviation_m=deviation_m, start=start, terrain=terrain, anchor_m=FLOOR, height_m=H)
 
 
 def changed_faces_ok(found: object, base: np.ndarray, dx: float = DX) -> bool:
@@ -470,8 +469,9 @@ class Ce03EndToEndTest(unittest.TestCase):
 
     La revuelta y la bombilla van, como en la referencia, sobre la propia guía (la revuelta no depende del asiento): el tramo de salida sube
     de 410 a 414 m por encima de la berma ancha de 410 m, así que la inserción los deja en terraplén y ``check`` lo dice (con la berma que
-    estrechan); de ellas se comprueba lo que pide el CE (la revuelta, su isla y su banda), que el terraplén de las cifras es el de los
-    hallazgos y que fuera de la ventana nada cambia, no las caras junto al terraplén (en «ampliar» no se construye talud de relleno)."""
+    estrechan); de ellas se comprueba lo que pide el CE (la revuelta, su isla y su banda), que el terraplén de las cifras es todo lo que la
+    banda sube sobre la corta sin rampa (RF-032-20: sin la tolerancia de D-8, que es la de los hallazgos, así que no es menor que el de ellos)
+    y que fuera de la ventana nada cambia, no las caras junto al terraplén (en «ampliar» no se construye talud de relleno)."""
 
     def check_turn(self, run: Run, sb: object, straight_m: float, total_m: float, *, bulb: bool) -> None:
         (turn,) = run.axis.turns
@@ -490,7 +490,11 @@ class Ce03EndToEndTest(unittest.TestCase):
         self.assertAlmostEqual(values["des.pit_guide_axis_m"], 2 * straight_m + total_m, delta=MM)
         self.assertAlmostEqual(values["des.pit_guide_z_end_m"], 414.0, delta=MM)
         fills = [item.value for item in run.findings if item.kind.value == "ramp_fill"]
-        self.assertAlmostEqual(values["des.pit_guide_fill_m3"], math.fsum(fills), delta=1e-9 * max(1.0, values["des.pit_guide_fill_m3"]))
+        rows, cols = run.inserted.rows, run.inserted.cols
+        rise = np.where(run.inserted.band, run.inserted.surface[rows, cols] - run.start[rows, cols], 0.0)
+        raised = math.fsum(rise[rise > 0.0].tolist()) * run.grid.cell_area
+        self.assertAlmostEqual(values["des.pit_guide_fill_m3"], raised, delta=1e-9 * max(1.0, raised))
+        self.assertGreaterEqual(values["des.pit_guide_fill_m3"], math.fsum(fills) * (1.0 - 1e-9))
         outside = np.ones(run.start.shape, dtype=bool)
         outside[run.inserted.rows, run.inserted.cols] = False
         self.assertTrue(np.array_equal(run.inserted.surface[outside], run.start[outside]))
@@ -561,7 +565,7 @@ class Ce04EndToEndTest(unittest.TestCase):
     def test_fill_and_outside(self) -> None:
         """RF-032-03, RF-032-16, RF-032-17, RF-032-20, CE-032-04: leída de su capa, la rampa recta de 60 m de 400 a 406 m sobre la berma
         llana a 400 m da **un** hallazgo en terraplén con el volumen de a mano (1.430 m³) a ≤ 0,1 % y su longitud (55 m) a ≤ una celda, y
-        el mismo terraplén en las cifras, sin desmonte de más; bajo el terreno a 410 m con el corte admitido hasta x = 50 m, el rechazo
+        en las cifras todo el terraplén, sin la tolerancia (RF-032-20: ``W·g·L²/2`` = 1.440 m³ a ≤ 0,1 %), sin desmonte de más; bajo el terreno a 410 m con el corte admitido hasta x = 50 m, el rechazo
         ``des.pit_guide_band_outside`` con la longitud, el área y el volumen de banda fuera de a mano (10 m, 80 m², 360 m³) a ≤ 0,1 %."""
         pit_model_kind = pit_model.FindingKind.RAMP_FILL
         expected = hand.fill_wedge(hand.WIDTH_M, float(hand.GRADIENT), hand.CE04_LENGTH_M, hand.CE04_TOLERANCE_M)
@@ -572,7 +576,8 @@ class Ce04EndToEndTest(unittest.TestCase):
         length = float(finding.detail.split(": ")[1].split(" m")[0].replace(",", "."))
         self.assertAlmostEqual(length, expected.length_m, delta=1.0)
         values = run.figures.values
-        self.assertLess(abs(values["des.pit_guide_fill_m3"] / expected.volume_m3 - 1.0), REL)
+        whole = hand.fill_wedge(hand.WIDTH_M, float(hand.GRADIENT), hand.CE04_LENGTH_M, 0.0)
+        self.assertLess(abs(values["des.pit_guide_fill_m3"] / whole.volume_m3 - 1.0), REL)
         self.assertEqual((values["des.pit_guide_cut_m3"], values["des.pit_guide_left_m3"]), (0.0, 0.0))
         grid = grid_of(-20.0, 20.0, 100.0, 40.0, dx=1.0)
         allowed = local(centers(grid))[..., 0] < hand.CE04_LIMIT_M

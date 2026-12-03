@@ -1618,7 +1618,7 @@ PIT_GUIDE_FIGURES: tuple[FigureDef, ...] = (
 (:func:`pit_guide_figures`): la longitud del eje, la de los tramos con pendiente y la de los rellanos (intermedios y final), las cotas de arranque y de
 llegada (admiten negativos), la pendiente media y la máxima, el radio mínimo (las curvas y las revueltas; no existe sin ellas), cuántas revueltas,
 rellanos y apartaderos, el desvío máximo real del asiento respecto de la guía, el retranqueo máximo de la coronación y los cuatro volúmenes: el
-desmonte de más, lo que se deja («dentro»), el caballón rebajado y el terraplén (con la tolerancia de D-8, el de los hallazgos). El volumen de la
+desmonte de más, lo que se deja («dentro»), el caballón rebajado y el terraplén (todo, sin la tolerancia de D-8, que es la del hallazgo). El volumen de la
 corta con las rampas es ``des.pit_cut_m3`` de la corta sobre su superficie con ellas; el reparto por banco de los volúmenes, el de
 ``pit_guide_report.RampVolumes``."""
 

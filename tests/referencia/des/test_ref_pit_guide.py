@@ -444,7 +444,7 @@ class AxisOnTheFaceTest(unittest.TestCase):
         """RF-032-19, RF-032-20, CE-032-01: las cifras del motor sobre **la banda dada** de :meth:`test_engine_insertion` (con el anillo, en
         celdas de 0,5 m): el desmonte de más de cada banco (del de 400 m al de 450 m)
         y su total, los de la inserción continua del oráculo (``pit_guide_cells.continuous_insertion`` en las celdas a menos de tres de las que
-        cambian, repartida con ``bench_volumes``) a ≤ 0,1 % (medido: −0,055 a −0,080 %); ni terraplén, ni caballón, ni nada dejado; y el
+        cambian, repartida con ``bench_volumes``) a ≤ 0,1 % (medido: −0,055 a −0,080 %); ni caballón ni nada dejado, y el terraplén (todo, sin tolerancia) a menos de 5 cm de una celda; y el
         retranqueo de la coronación, ``W + margen`` = 8,5 m (cada banco de encima retrocede eso) a ≤ ``√2·dx`` (medido: 9,01 m, centro a
         centro de celda). La banda dada es la del asiento en la cara escalonada (``stepped``), donde el borde del hueco va en la cara de cada
         banco; el desvío real y la longitud del eje del asiento en la cara general, en :meth:`test_engine_axis`."""
@@ -466,8 +466,7 @@ class AxisOnTheFaceTest(unittest.TestCase):
         found = insert.insert(surface, grid, cells.band_levels(pieces, points), rows=slice(0, grid.nrows), cols=slice(0, grid.ncols),
                               mode="widen", height_m=hand.HEIGHT_M, tan_face=hand.TAN_FACE, berm_m=hand.BERM_M, anchor_m=hand.FLOOR_Z_M,
                               rings=rings)
-        volumes = report.ramp_volumes(found, grid, start=surface, terrain=terrain, tolerance_m=hand.CE04_TOLERANCE_M,
-                                      anchor_m=hand.FLOOR_Z_M, height_m=hand.HEIGHT_M)
+        volumes = report.ramp_volumes(found, grid, start=surface, terrain=terrain, anchor_m=hand.FLOOR_Z_M, height_m=hand.HEIGHT_M)
         near = morphology.dilate(found.surface != surface, 3 * dx, dx)
         expected = np.array(surface)
         expected[near] = cells.continuous_insertion(points[near], pieces, self.pit.surface)
@@ -478,7 +477,8 @@ class AxisOnTheFaceTest(unittest.TestCase):
             with self.subTest(banco=item.foot_m):
                 self.assertLess(abs(item.cut_m3 / oracle[item.foot_m] - 1.0), 1e-3)
         self.assertLess(abs(volumes.cut_m3 / math.fsum(by_hand.tolist()) - 1.0), 1e-3)
-        self.assertEqual((volumes.left_m3, volumes.hump_m3, volumes.fill_m3), (0.0, 0.0, 0.0))
+        self.assertEqual((volumes.left_m3, volumes.hump_m3), (0.0, 0.0))
+        self.assertLess(volumes.fill_m3, 0.05 * grid.cell_area)  # RF-032-20: todo el terraplén (medido: una celda 1,1 cm sobre la berma de 410 m que cruza, 0,0027 m³)
         setback = report.crown_setback_m(found, grid, start=surface, terrain=terrain)
         self.assertLess(abs(setback - (hand.WIDTH_M + hand.MARGIN_M)), math.sqrt(2.0) * dx)
 
@@ -732,20 +732,24 @@ class FillAndOutsideTest(unittest.TestCase):
                     self.assertLess(abs(got / want - 1.0), 1e-3)
 
     def test_engine_figures(self) -> None:
-        """RF-032-16, RF-032-20, CE-032-04: el terraplén de las cifras (con la tolerancia de D-8: el de los hallazgos) es el de a mano,
-        1.430 m³, a ≤ 0,1 % en celdas de 1, 0,5 y 0,25 m (exacto: los bordes en bordes de celda), todo en el banco de 400 m, y es el volumen
-        del hallazgo; sin desmonte de más (la berma es llana y la banda va por encima)."""
+        """RF-032-16, RF-032-20, CE-032-04: el terraplén de las cifras es **todo** el que la banda pasa de su apoyo, sin la tolerancia de D-8
+        (que es solo para el hallazgo; regresión de RF-032-20: con ella, lo de debajo subía la superficie y no entraba en la cifra): el de a
+        mano, ``W·g·L²/2`` = 1.440 m³, a ≤ 0,1 % en celdas de 1, 0,5 y 0,25 m (exacto: los bordes en bordes de celda), todo en el banco de
+        400 m; el del hallazgo sigue con la tolerancia (1.430 m³), y lo que los separa es la cuña de debajo de ella, ``W·g·(tol/g)²/2`` = 10 m³;
+        sin desmonte de más (la berma es llana y la banda va por encima)."""
         report = import_geoblender("design.pit_guide_report")
-        expected = hand.fill_wedge(hand.WIDTH_M, float(hand.GRADIENT), hand.CE04_LENGTH_M, hand.CE04_TOLERANCE_M)
+        expected = hand.fill_wedge(hand.WIDTH_M, float(hand.GRADIENT), hand.CE04_LENGTH_M, 0.0)
+        flagged = hand.fill_wedge(hand.WIDTH_M, float(hand.GRADIENT), hand.CE04_LENGTH_M, hand.CE04_TOLERANCE_M)
         for dx in (1.0, 0.5, 0.25):
             with self.subTest(celda=dx):
                 _band, _cells, inserted, grid, ground = engine_ce04(dx, hand.FLOOR_Z_M)
-                volumes = report.ramp_volumes(inserted, grid, start=ground, terrain=ground, tolerance_m=hand.CE04_TOLERANCE_M,
-                                              anchor_m=hand.FLOOR_Z_M, height_m=hand.HEIGHT_M)
+                volumes = report.ramp_volumes(inserted, grid, start=ground, terrain=ground, anchor_m=hand.FLOOR_Z_M, height_m=hand.HEIGHT_M)
                 self.assertLess(abs(volumes.fill_m3 / expected.volume_m3 - 1.0), 1e-3)
                 self.assertEqual([item.foot_m for item in volumes.benches], [hand.FLOOR_Z_M])
                 (finding,) = engine_ce04_check(dx, hand.FLOOR_Z_M)
-                self.assertAlmostEqual(volumes.fill_m3, finding.value, delta=1e-9 * finding.value)
+                self.assertLess(abs(finding.value / flagged.volume_m3 - 1.0), 1e-3)
+                below = expected.volume_m3 - flagged.volume_m3
+                self.assertLess(abs((volumes.fill_m3 - finding.value) / below - 1.0), 0.05)
                 self.assertEqual((volumes.cut_m3, volumes.left_m3), (0.0, 0.0))
 
 

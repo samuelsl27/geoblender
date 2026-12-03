@@ -84,7 +84,7 @@ RAMP_STEP = "Insertando la rampa por guía «{name}»…"
 """El texto del paso con que empieza cada rampa (fase :data:`PHASE`, hechas las rampas de antes de un total de rampas): lo lee :func:`ramp_of` (spec 032, T16; RF-032-25)."""
 FILL_TOLERANCE_SOURCE = ("HIPÓTESIS: D-8 de la spec 032 (la tolerancia del terraplén, 0,5 m: la de D-6 de la 025), aprobada como propuesta por "
                          "defecto; pit_guide_report.FILL_TOLERANCE_M")
-"""La procedencia de la tolerancia del terraplén con que se comprueban las rampas por guía y se miden sus cifras (``FILL_TOLERANCE_M``)."""
+"""La procedencia de la tolerancia del terraplén con que se comprueban las rampas por guía (``FILL_TOLERANCE_M``: el hallazgo; las cifras cuentan todo el terraplén, RF-032-20)."""
 _TOUCH_CELLS = 1
 """Dos bandas se tocan si una celda de una es vecina (de las ocho) de una de la otra (H-4)."""
 
@@ -348,8 +348,8 @@ def _one(job: PitJob, polylines: Sequence[Polyline], item: GuideRamp, pit: _Pit,
         budget_s=budget_s))
     found = check(band, cells, inserted, grid, start=current, terrain=job.start, tolerance_m=FILL_TOLERANCE_M, berm_m=bench.berm_m, berms=pit.berms,
                   cut_allowed=job.cut_allowed, untouchable=job.untouchable, noramp=pit.noramp)
-    numbers = figures(job.code, axis, band, inserted, grid, deviation_m=seated.deviation_m, start=current, terrain=job.start, tolerance_m=FILL_TOLERANCE_M,
-                      anchor_m=bench.anchor_m, height_m=bench.height_m)
+    numbers = figures(job.code, axis, band, inserted, grid, deviation_m=seated.deviation_m, start=current, terrain=job.start,
+                      anchor_m=bench.anchor_m, height_m=bench.height_m)  # el terraplén de las cifras, todo (RF-032-20); la tolerancia, solo en el hallazgo
     owners[mask & (owners == 0)] = len(names) + 1
     return GuidedRamp(ramp.code, ramp.name, values.mode, guide, seated, axis, band, cells, inserted, found, numbers,
                       ramp_path(band, anchor_m=bench.anchor_m, height_m=bench.height_m, turns=axis.turns))

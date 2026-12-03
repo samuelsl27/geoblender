@@ -4,8 +4,9 @@
 - **Las cifras y su ámbito** (RF-032-19, 20): las 17 de ``provenance.PIT_GUIDE_FIGURES``, CALCULADO con su unidad y el ámbito
   ``{"pit": PIT-nnn, "ramp": código}``, declaradas por la operación de la corta.
 - **El reparto por bancos** (RF-032-20), exacto en celdas hechas a mano: el desmonte de más (lo que baja la inserción, la banda incluida),
-  lo que se deja («dentro», hasta el terreno), el caballón rebajado y el terraplén (lo que la banda pasa de su apoyo **más la tolerancia de
-  D-8**, toda su altura: el de los hallazgos), cada uno repartido en las rodajas ``[z₀ + k·h, z₀ + (k + 1)·h)`` con ``pit_surface.bench_volumes``.
+  lo que se deja («dentro», hasta el terreno), el caballón rebajado y el terraplén (**todo** lo que la banda pasa de su apoyo, sin la
+  tolerancia de D-8, que es solo para el hallazgo: así las cifras suman el volumen de la corta), cada uno repartido en las rodajas
+  ``[z₀ + k·h, z₀ + (k + 1)·h)`` con ``pit_surface.bench_volumes``.
 - **De principio a fin** (guía → asiento → eje → banda → celdas → inserción → cifras) en la pared de un banco: el rellano y el apartadero de
   CE-032-03 («ampliar»; el retranqueo de la coronación, ``W + margen`` = 8,5 m y, con el apartadero, 12,5 m) y la rampa «dentro» de CE-032-05
   (nada de desmonte ni de retranqueo); las sumas por banco, el total a ≤ 10⁻⁹; el reparto de la 011 (``reserves.kernel``) las reproduce a ≤ el
@@ -39,7 +40,6 @@ slices = import_geoblender("reserves.slices")
 H, TAN, B, FLOOR = hand.HEIGHT_M, hand.TAN_FACE, hand.BERM_M, hand.FLOOR_Z_M
 WALL = hand.CE03_BENCH_WALL
 REL = 1e-9
-TOLERANCE = hand.CE04_TOLERANCE_M
 KEYS = ["des.pit_guide_axis_m", "des.pit_guide_ramp_m", "des.pit_guide_landings_m", "des.pit_guide_z_start_m", "des.pit_guide_z_end_m",
         "des.pit_guide_gradient_mean_pct", "des.pit_guide_gradient_max_pct", "des.pit_guide_radius_min_m", "des.pit_guide_switchbacks",
         "des.pit_guide_landings", "des.pit_guide_turnouts", "des.pit_guide_deviation_m", "des.pit_guide_setback_m", "des.pit_guide_cut_m3",
@@ -94,7 +94,7 @@ class Landing1Bench:
 
     def figures(self) -> object:
         return report.figures("PIT-001", self.axis, self.band, self.inserted, self.grid, deviation_m=self.seat.deviation_m,
-                              start=self.start, terrain=self.terrain, tolerance_m=TOLERANCE, anchor_m=FLOOR, height_m=H)
+                              start=self.start, terrain=self.terrain, anchor_m=FLOOR, height_m=H)
 
 
 class Inside1Bench:
@@ -119,7 +119,7 @@ class Inside1Bench:
 
     def figures(self) -> object:
         return report.figures("PIT-001", self.axis, self.band, self.inserted, self.grid, deviation_m=self.seat.deviation_m,
-                              start=self.start, terrain=self.terrain, tolerance_m=TOLERANCE, anchor_m=FLOOR, height_m=H)
+                              start=self.start, terrain=self.terrain, anchor_m=FLOOR, height_m=H)
 
 
 class DeclaredTest(unittest.TestCase):
@@ -162,14 +162,31 @@ class SplitTest(unittest.TestCase):
     def test_widen(self) -> None:
         """«Ampliar»: una celda que baja de 415 a 402 m (8 y 5 m³ de desmonte en los bancos de 400 y 410 m), una de la banda que sube de 403
         a 408 m (5 m³ de terraplén), una del caballón (de 418 a 416 m, desmonte, y de 416 a 409 m, caballón: 1 y 6 m³), una que no cambia, una
-        de la banda que sube 0,3 m (menos que la tolerancia: nada) y una sin dato."""
-        found, grid, start, terrain = synthetic("widen", [415.0, 403.0, 418.0, 430.0, 404.0, math.nan], [402.0, 408.0, 409.0, 430.0, 404.3, math.nan],
+        de la banda que sube 0,25 m (menos que la tolerancia de D-8, que no es hallazgo, pero terraplén: 0,25 m³) y una sin dato."""
+        found, grid, start, terrain = synthetic("widen", [415.0, 403.0, 418.0, 430.0, 404.0, math.nan], [402.0, 408.0, 409.0, 430.0, 404.25, math.nan],
                                                 [460.0] * 6, band=[False, True, False, False, True, False],
                                                 hump_top=[math.nan, math.nan, 416.0, math.nan, math.nan, math.nan])
-        volumes = report.ramp_volumes(found, grid, start=start, terrain=terrain, tolerance_m=TOLERANCE, anchor_m=FLOOR, height_m=H)
-        self.assertEqual(by_foot(volumes), {400.0: (8.0, 0.0, 1.0, 5.0), 410.0: (7.0, 0.0, 6.0, 0.0)})
+        volumes = report.ramp_volumes(found, grid, start=start, terrain=terrain, anchor_m=FLOOR, height_m=H)
+        self.assertEqual(by_foot(volumes), {400.0: (8.0, 0.0, 1.0, 5.25), 410.0: (7.0, 0.0, 6.0, 0.0)})
         self.assertEqual([(item.foot_m, item.crest_m) for item in volumes.benches], [(400.0, 410.0), (410.0, 420.0)])
-        self.assertEqual((volumes.cut_m3, volumes.left_m3, volumes.hump_m3, volumes.fill_m3), (15.0, 0.0, 7.0, 5.0))
+        self.assertEqual((volumes.cut_m3, volumes.left_m3, volumes.hump_m3, volumes.fill_m3), (15.0, 0.0, 7.0, 5.25))
+
+    def test_the_fill_under_the_tolerance_counts_and_the_figures_add_up_to_the_pit(self) -> None:
+        """Regresión de RF-032-20 (y RF-032-16): el terraplén de las cifras es **todo** el que la superficie sube sobre su apoyo, también el que queda
+        por debajo de la tolerancia de D-8 (que no da hallazgo), de modo que la corta con la rampa es, banco a banco, la de sin ella más el desmonte de
+        más y el caballón menos lo dejado y el terraplén (≤ 10⁻⁹). Antes, el terraplén bajo la tolerancia subía la superficie y no entraba en la cifra:
+        aquí, 0,25 m³ que faltaban."""
+        found, grid, start, terrain = synthetic("widen", [415.0, 403.0, 418.0, 404.0], [402.0, 408.0, 409.0, 404.25], [460.0] * 4,
+                                                band=[False, True, False, True], hump_top=[math.nan, math.nan, 416.0, math.nan])
+        volumes = report.ramp_volumes(found, grid, start=start, terrain=terrain, anchor_m=FLOOR, height_m=H)
+        self.assertEqual(volumes.fill_m3, 5.25)
+        before = dict(zip(*pit_surface.bench_volumes(terrain, start, grid.cell_area, FLOOR, H), strict=False))
+        after = dict(zip(*pit_surface.bench_volumes(terrain, found.surface, grid.cell_area, FLOOR, H), strict=False))
+        for item in volumes.benches:
+            expected = before[item.foot_m] + item.cut_m3 + item.hump_m3 - item.left_m3 - item.fill_m3
+            self.assertAlmostEqual(after[item.foot_m], expected, delta=REL * expected)
+        total = math.fsum(after.values())
+        self.assertAlmostEqual(total, math.fsum(before.values()) + volumes.cut_m3 + volumes.hump_m3 - volumes.left_m3 - volumes.fill_m3, delta=REL * total)
 
     def test_inside(self) -> None:
         """«Dentro»: una celda que sube de 402 a 413 m (se deja 8 y 3 m³), una de la banda a 418 m sobre 405 m con el terreno a 415 m (se
@@ -177,21 +194,21 @@ class SplitTest(unittest.TestCase):
         caballón) y una que no cambia."""
         found, grid, start, terrain = synthetic("inside", [402.0, 405.0, 412.0, 430.0], [413.0, 418.0, 411.0, 430.0], [415.0, 415.0, 415.0, 430.0],
                                                 band=[False, True, False, False], hump_top=[math.nan, math.nan, 414.0, math.nan], left_m3=23.0)
-        volumes = report.ramp_volumes(found, grid, start=start, terrain=terrain, tolerance_m=TOLERANCE, anchor_m=FLOOR, height_m=H)
+        volumes = report.ramp_volumes(found, grid, start=start, terrain=terrain, anchor_m=FLOOR, height_m=H)
         self.assertEqual(by_foot(volumes), {400.0: (0.0, 13.0, 0.0, 0.0), 410.0: (0.0, 10.0, 3.0, 3.0)})
         self.assertEqual((volumes.cut_m3, volumes.left_m3, volumes.hump_m3, volumes.fill_m3), (0.0, 23.0, 3.0, 3.0))
 
     def test_nothing_moves(self) -> None:
         found, grid, start, terrain = synthetic("widen", [415.0, 403.0], [415.0, 403.0], [460.0, 460.0], band=[False, True],
                                                 hump_top=[math.nan, math.nan])
-        volumes = report.ramp_volumes(found, grid, start=start, terrain=terrain, tolerance_m=TOLERANCE, anchor_m=FLOOR, height_m=H)
+        volumes = report.ramp_volumes(found, grid, start=start, terrain=terrain, anchor_m=FLOOR, height_m=H)
         self.assertEqual((volumes.benches, volumes.cut_m3, volumes.fill_m3), ((), 0.0, 0.0))
         self.assertEqual(report.crown_setback_m(found, grid, start=start, terrain=terrain), 0.0)
 
     def test_rejects(self) -> None:
         found, grid, start, terrain = synthetic("widen", [415.0], [402.0], [460.0], band=[False], hump_top=[math.nan])
-        for options in ({"start": np.zeros((2, 2))}, {"tolerance_m": -1.0}, {"height_m": 0.0}):
-            arguments = {"start": start, "terrain": terrain, "tolerance_m": TOLERANCE, "anchor_m": FLOOR, "height_m": H, **options}
+        for options in ({"start": np.zeros((2, 2))}, {"anchor_m": math.inf}, {"height_m": 0.0}):
+            arguments = {"start": start, "terrain": terrain, "anchor_m": FLOOR, "height_m": H, **options}
             with self.subTest(opciones=sorted(options)), self.assertRaises(ValueError):
                 report.ramp_volumes(found, grid, **arguments)
 
