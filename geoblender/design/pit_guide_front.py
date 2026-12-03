@@ -6,7 +6,8 @@ y de la definición de la rampa**; no sabe de planes, periodos ni frentes. El fr
 excavación del avance, ``design.advance_surface``: la escalera rígida de su perfil sobre la final), sin las polilíneas vectoriales de la 018:
 
 1. **La guía** (``pit_guide.read_guide``) contra la huella de lo excavado en el dominio del frente (``domain`` y la superficie por debajo del
-   terreno original ``ground``), su fondo y su cresta (la menor y la mayor cota excavada de esa huella). Como en la corta (H-1 de la 032), la
+   terreno original ``ground``), su fondo (la menor cota excavada de esa huella) y su cresta más alta (la mayor cota del terreno en ella: donde la
+   cara llega al terreno, como la polilínea de cresta de arriba de la corta; spec 032, T22). Como en la corta (H-1 de la 032), la
    guía, la cara y el asiento son los del frente **sin ninguna rampa por guía** (spec 032, T33: ni las de este avance ni las de los anteriores, cuyo desmonte
    sigue excavado y quebraría la cara donde se asienta; quien llama lo da en ``plain``); la inserción, en la superficie con las anteriores.
 2. **La cara general del frente** (:func:`front_face`; RF-032-04 con la DIFF-032c): en la rejilla, la **envolvente euclídea exacta** de la
@@ -14,8 +15,10 @@ excavación del avance, ``design.advance_surface``: la escalera rígida de su pe
    por los **pies**) y descendente en «dentro» (``máx_q [g(q) − t·|p − q|]``, por las **crestas**)—, con cada celda de la escalera (entre la
    final y el terreno) llevada antes a la cota que la cara general tiene **en ella**: en una cara de banco de cota ``S`` sobre la berma ``z_k``
    de debajo, ``g = z_k + (S − z_k)·t/tan α`` (en «dentro», con la de encima ``z_k+1``, ``g = z_k+1 − (z_k+1 − S)·t/tan α``); una berma, su
-   cota; la final y el terreno, tal cual (en «dentro», el terreno sin excavar no cuenta: la cara general por las crestas acaba en la más alta,
-   como la de la corta, y no sube por las paredes del frente). Así el pie (o la cresta) sale del valor de las celdas de la cara, no del centro de la última celda de
+   cota; la final, tal cual; el terreno sin excavar **no cuenta**, en los dos modos: por las crestas, la cara general acaba en la más alta, como
+   la de la corta, y no sube por las paredes del frente; por los pies, sigue por encima del terreno, como la de la corta por encima de su cresta,
+   para que una rampa llegue a la coronación (con el terreno como semilla, la cara se quedaba en su cota y no tenía curva de nivel a ella;
+   spec 032, T22). Así el pie (o la cresta) sale del valor de las celdas de la cara, no del centro de la última celda de
    berma, y la envolvente da la cara general entre centros de celda; :func:`~design.pit_guide_axis.grid_face` la interpola (bilineal, la
    regla de la 017). **El error frente a la cara vectorial** lo mide ``tests/unit/reserves/test_advance_guide.py`` y lo dice la ficha de
    ``des``. La envolvente se limita a la caja de la guía ampliada por lo que busca el asiento y por la subida de la rampa a la pendiente ``t``.
@@ -161,8 +164,9 @@ class GuidedFront:
 
 def _general_values(surface: np.ndarray, ground: np.ndarray, final: np.ndarray, *, mode: str, height_m: float, tan_face: float,
                     slope: float, anchor_m: float) -> np.ndarray:
-    """Cada celda de la escalera (estrictamente entre la final y el terreno) llevada a la cota de la cara general en ella; las demás, tal cual (en
-    «dentro», sin las que no están excavadas: la cara por las crestas no sube por el terreno de fuera, que en «ampliar» es la coronación)."""
+    """Cada celda de la escalera (estrictamente entre la final y el terreno) llevada a la cota de la cara general en ella; la final, tal cual; las
+    que no están excavadas, sin dato (no son semilla, en los dos modos: por las crestas, la cara no sube por el terreno de fuera; por los pies, sigue
+    por encima de la coronación y tiene curva de nivel a la cota del terreno)."""
     values = np.array(surface, dtype=np.float64)
     with np.errstate(invalid="ignore"):
         stair = np.isfinite(values) & ~(values <= final + FACE_TOL_M) & ~(values >= ground - FACE_TOL_M)
@@ -174,8 +178,8 @@ def _general_values(surface: np.ndarray, ground: np.ndarray, final: np.ndarray, 
     else:
         berm = anchor_m + np.ceil((s - anchor_m) / height_m - _LEVEL_TOL) * height_m
         values[stair] = berm - (berm - s) * ratio
-        with np.errstate(invalid="ignore"):
-            values[~(np.asarray(surface, dtype=np.float64) < ground - FACE_TOL_M)] = np.nan  # por las crestas: el terreno sin excavar no es semilla
+    with np.errstate(invalid="ignore"):
+        values[~(np.asarray(surface, dtype=np.float64) < ground - FACE_TOL_M)] = np.nan  # el terreno sin excavar no es semilla (en los dos modos)
     return values
 
 
@@ -183,7 +187,7 @@ def front_face(surface: np.ndarray, grid: Grid, *, ground: np.ndarray, final: np
                berm_m: float, anchor_m: float, rows: slice, cols: slice, budget_s: float = STEP_BUDGET_S) -> Generator[Progress, None, Face]:
     """La **cara general** del frente de un avance (véase el módulo, 2) en la ventana ``rows`` × ``cols`` de ``grid``, por pasos: la superficie
     ``surface`` del frente (m, de la forma de ``grid``; ``NaN`` sin dato), el terreno original ``ground`` y la final ``final`` (las celdas que
-    son una de las dos no son de la escalera), el modo (``widen``: por los pies; ``inside``: por las crestas) y el perfil de banco del frente.
+    son una de las dos no son de la escalera; las del terreno sin excavar no son semilla), el modo (``widen``: por los pies; ``inside``: por las crestas) y el perfil de banco del frente.
     Devuelve la :data:`~design.pit_guide_axis.Face` (bilineal entre centros de celda; ``NaN`` fuera de la ventana). Nada se modifica."""
     if mode not in ("widen", "inside"):
         raise ValueError(f"el modo de la cara general es «widen» o «inside», no {mode!r}")
@@ -240,6 +244,20 @@ def _limit(allowed: np.ndarray, grid: Grid) -> Callable[[np.ndarray], np.ndarray
     return inside
 
 
+def _footprint(plain: np.ndarray, ground: np.ndarray, domain: np.ndarray, anchor_m: float) -> tuple[np.ndarray, float, float]:
+    """La huella de lo excavado del frente sin rampas por guía ``plain`` en su dominio (las celdas por debajo del terreno original ``ground``), su
+    **fondo** (la menor cota excavada) y su **cresta más alta**: la mayor cota del **terreno original** en esa huella, la de donde la cara del
+    frente llega al terreno (como la cresta más alta de la corta, la de su polilínea de cresta de arriba). No la mayor cota **excavada**: en la
+    rejilla, la celda excavada más alta queda por debajo del borde de la cara hasta una celda por ``tan α`` (con celdas de 2 m y caras de 75°,
+    hasta 7,5 m), y una rampa no podría llegar por ella a la coronación (spec 032, T22; CE-032-07). Sin huella, los dos son el ancla."""
+    with np.errstate(invalid="ignore"):
+        footprint = domain & np.isfinite(plain) & (plain < ground - FACE_TOL_M)
+    excavated = plain[footprint]
+    if not excavated.size:
+        return footprint, float(anchor_m), float(anchor_m)
+    return footprint, float(excavated.min()), float(ground[footprint].max())
+
+
 def _face_window(points: np.ndarray, grid: Grid, reach_m: float) -> tuple[slice, slice]:
     lo = points.min(axis=0) - reach_m
     hi = points.max(axis=0) + reach_m
@@ -255,11 +273,7 @@ def _one(surface: np.ndarray, grid: Grid, item: FrontRamp, *, plain: np.ndarray,
     values = guide_values(ramp)
     road = item.road
     half = road_profiles.derived(road).half_width_m
-    with np.errstate(invalid="ignore"):
-        footprint = domain & np.isfinite(plain) & (plain < ground - FACE_TOL_M)
-    excavated = plain[footprint]
-    floor_m = float(excavated.min()) if excavated.size else float(anchor_m)
-    crest_m = float(excavated.max()) if excavated.size else float(anchor_m)
+    footprint, floor_m, crest_m = _footprint(plain, ground, domain, anchor_m)
     guide = read_guide(item.layer, values.guide.feature, grid, footprint, ramp=ramp.name, code=ramp.code, layer_name=item.layer_name,
                        levels=values.levels, floor_m=floor_m, crest_m=crest_m)
     tan_face = math.tan(math.radians(face_deg))
@@ -450,11 +464,7 @@ def carried_guide_steps(item: FrontRamp, line: np.ndarray, grid: Grid, *, source
     earth = _grid_array(ground, grid, "el terreno original", np.float64)
     bottom = _grid_array(final, grid, "la superficie final", np.float64)
     mine = _grid_array(domain, grid, "el dominio del frente", np.bool_)
-    with np.errstate(invalid="ignore"):
-        footprint = mine & np.isfinite(plain) & (plain < earth - FACE_TOL_M)
-    excavated = plain[footprint]
-    floor_m = float(excavated.min()) if excavated.size else float(anchor_m)
-    crest_m = float(excavated.max()) if excavated.size else float(anchor_m)
+    footprint, floor_m, crest_m = _footprint(plain, earth, mine, anchor_m)
     guide = read_guide(item.layer, values.guide.feature, grid, footprint, ramp=ramp.name, code=ramp.code, layer_name=item.layer_name,
                        levels=values.levels, floor_m=floor_m, crest_m=crest_m)
     tan_face = math.tan(math.radians(float(face_deg)))

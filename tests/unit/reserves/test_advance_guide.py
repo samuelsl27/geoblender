@@ -12,7 +12,9 @@ por guía de 10 % entre 1.066 y 1.074 m en el frente del primer avance (valores 
 - en «dentro», la rampa va sobre lo que se deja (nada baja, nada sube de la partida del avance); los rechazos (la guía fuera de lo excavado, dos rampas que se tocan) y los
   errores del programa (una rampa de un avance que el plan no tiene);
 - (spec 032, T33) **la rampa traída al avance siguiente**: su guía, llevada a la cara del siguiente (``carried_guide_steps``), y su asiento en el frente **sin ninguna rampa por
-  guía**, en un frente que avanza más que el desvío y con la rampa del primero cruzando el mismo tramo de cara.
+  guía**, en un frente que avanza más que el desvío y con la rampa del primero cruzando el mismo tramo de cara;
+- (spec 032, T22; CE-032-07) **la rampa hasta la coronación**: la cresta más alta del frente es la del terreno (no la celda excavada más alta) y la
+  cara general sube por encima de él, así que una rampa del fondo a la cota del terreno se asienta y la accesibilidad de la 017 llega por ella.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from typing import Any
 import numpy as np
 
 from tests.support import advance_case as case_data
+from tests.support import road_data as road_data
 from tests.support.package import import_geoblender
 
 compose = import_geoblender("reserves.advance_compose")
@@ -39,6 +42,8 @@ pit_ramp_def = import_geoblender("design.pit_ramp_def")
 road_profiles = import_geoblender("design.road_profiles")
 messages = import_geoblender("design.messages")
 vector = import_geoblender("gis.vector")
+gis_grid = import_geoblender("gis.grid")
+road_access = import_geoblender("design.road_access")
 
 ORIGIN = np.array([case_data.ORIGIN_X, case_data.ORIGIN_Y])
 PROFILE = case_data.PROFILE
@@ -360,6 +365,59 @@ class CarriedTest(unittest.TestCase):
         band[cells.rows, cells.cols] = inside
         self.assertTrue(bool(np.all((whole(job, calibration, 1) <= whole(job, calibration, 0))[~band])), "fuera de su banda, lo excavado sigue excavado")
         self.assertEqual(second.ramp.findings, (), "lo que su banda rellena donde bajó la del primero (0,92 m³) queda bajo la tolerancia del terraplén")
+
+
+CROWN_FLOOR = 1091.0
+"""La final del caso de la coronación (m): un frente de un banco y medio (1.100 → 1.094 → 1.091 m)."""
+
+
+class CrownTest(unittest.TestCase):
+    """RF-032-03 y RF-032-04 en el frente (spec 032, T22; CE-032-07): una rampa del fondo a la **coronación** (la cota del terreno, 1.100 m) en un frente de celdas de 2 m con la
+    final a 1.091 m, en «ampliar» (al 12 %, con un rellano de arranque de 10 m y el caballón rebajado a 6 m; una pista de sección 12 m; valores inventados)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.grid = gis_grid.Grid(case_data.ORIGIN_X, case_data.ORIGIN_Y + case_data.SIZE_M, 2.0, 2.0, 60, 60)
+        cls.case = case_data.make_case(magnitude="m3", production=20000.0, tolerance_pct=0.01, final=np.full(cls.grid.shape, CROWN_FLOOR), grid=cls.grid,
+                                       years=(1.0, 1.0))
+        cls.plain = fronts.calibrate_plan(cls.case.job)
+        x = case_data.DOMAIN_X0 + cls.plain.results[0].position_m - 1.0
+        cls.layer = layer_of(((x, 15.0), (x, 105.0)))
+
+    def ramp(self, top: float) -> Any:
+        values = {"type": "guide", "gradient_pct": 12.0, "road_profile": "pista_ancha", "guide": {"layer": LAYER, "feature": "guía 1"},
+                  "levels": {"start": "floor", "top": top}, "landings": {"intermediate": [{"station": 0.0, "length": 10.0}], "final": None},
+                  "deviation_m": 10.0, "margin_m": 0.5, "mode": "widen", "hump_m": 6.0}
+        ramp = pit_ramp_def.check_ramp("R1", "r1", values, max_gradient_pct=12.0, road_profile_name="PISTA ANCHA")
+        road = road_profiles.RoadProfile("pista_ancha", "PISTA ANCHA", 3.0, 3.0, 0.5, 2.5, 12.0, 5.0, 10.0, 30.0, 15.0, 53.0, 31.0, 48.0, "Pista de transporte")
+        return front_module.FrontRamp(ramp, self.layer, LAYER, road)
+
+    def test_a_ramp_to_the_crown_seats_and_the_floor_reaches_the_crown_by_it(self) -> None:
+        """RF-032-03, RF-032-04, CE-032-07: la tope en la cota del terreno (la cresta más alta del frente: donde su cara llega al terreno; la celda excavada más alta queda a 1.094,4 m)
+        se admite y se asienta (la cara general por los pies sigue por encima del terreno: el terreno sin excavar no es semilla), la rampa acaba a 1.100 m sin terraplén y, en el MDT
+        del avance, la accesibilidad de la 017 (14 %, 4 m) desde el fondo llega a la coronación; sin la rampa, no sale del fondo."""
+        job = dataclasses.replace(self.case.job, ramps=(model.AdvanceGuide("f1", "a1", self.ramp(case_data.GROUND)),))
+        calibration = fronts.calibrate_plan(job)
+        (item,) = calibration.ramps
+        self.assertEqual(item.values["des.pit_guide_z_end_m"], case_data.GROUND)
+        self.assertEqual(item.values["des.pit_guide_fill_m3"], 0.0)
+        floor_end = case_data.DOMAIN_X0 + self.plain.results[0].position_m - 7.0
+        entry, crown = ((case_data.DOMAIN_X0 + floor_end) / 2.0, 60.0), (100.0, 60.0)
+        row, col = int((case_data.SIZE_M - crown[1]) // 2.0), int(crown[0] // 2.0)
+        for label, surface, reaches in (("sin rampa", compose.compose(self.case.job, self.plain).period("a1").mdt, False),
+                                        ("con rampa", compose.compose(job, calibration).period("a1").mdt, True)):
+            with self.subTest(label):
+                outcome = road_access.access(road_data.access_job(self.grid, surface, [entry]))
+                self.assertEqual(bool(outcome.reachable[row, col]), reaches)
+                self.assertEqual(outcome.z_max_m, case_data.GROUND if reaches else CROWN_FLOOR)
+
+    def test_b_a_top_above_the_ground_is_refused_with_the_ground_as_the_crest(self) -> None:
+        """RF-032-03: por encima del terreno, la tope se rechaza (``des.pit_guide_top_above_crest``) con la cresta más alta en la cota del terreno."""
+        job = dataclasses.replace(self.case.job, ramps=(model.AdvanceGuide("f1", "a1", self.ramp(case_data.GROUND + 0.5)),))
+        with self.assertRaises(messages.DesignError) as caught:
+            fronts.calibrate_plan(job)
+        self.assertEqual(caught.exception.code, "des.pit_guide_top_above_crest")
+        self.assertIn("1100 m", caught.exception.text)
 
 
 class RejectionTest(unittest.TestCase):
