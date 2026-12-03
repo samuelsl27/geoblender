@@ -51,7 +51,7 @@ from tests.support.trees import temp_folder
 
 ENTRY = "013"
 ENTRY_TITLE = ("Envelopes and benching", "Envolventes y escalonado")
-COUNTS = {"parámetros": 9, "familias": 213, "operaciones": 29, "grupos": 0, "cifras": 150}
+COUNTS = {"parámetros": 9, "familias": 213, "operaciones": 30, "grupos": 0, "cifras": 150}  # la 032 (T17) añade «des.draw_pit_guide»
 """Lo de ``des`` en ``core``: 2 + 7 definiciones (013 y 014), 6 + 21 + 69 + 49 familias (013, 015, 016 y 017; la 20.ª de la 015,
 ``discarded``, es de la T25 y la 21.ª, ``stockpile``, de la T21 de la 016; las 69 de la 016 son las de sus cuatro tipos: 25 + 13 + 14 + 17;
 las 49 de la 017, las de la pista, la accesibilidad y el perfil de pista: 26 + 8 + 15), 3 + 5 + 3 + 5 + 4 tipos de
@@ -92,9 +92,11 @@ PIT_PROVISIONAL: set[str] = set()
 PIT_REAL = {"geoblender.des_create_pit", "geoblender.des_expand_bench", "geoblender.des_edit_pit_rose", "geoblender.des_edit_pit_ramp", "geoblender.des_pit_skyline"}
 """«Nueva corta…» (018, T31), «Expandir banco…» (T32b), «Roseta de taludes…» y «Rampa…» (018, T32) y «Línea de cielo…» (T33): ya con su clase real (``bl.ops.des_pit``; sus pruebas son ``milestone_pit_ops.py`` y ``test_pit_edit_ops.py``); su entrada, R-35, la entrega la T35."""
 DUMP_TYPES = ("des.dump", "des.dump_stage", "des.dump_layer")  # la 031 (T02 y T50)
+GUIDE_SAVE = "geoblender.des_save_pit_guide"
+"""La orden que lanza la guía dibujada en la vista (032, T17; ``des.draw_pit_guide``): «Guardar la guía dibujada…», interna de la entrada 032."""
 DUMP_REAL = {"geoblender.des_design_waste_dump", "geoblender.des_stage_dumps"}
 """Las órdenes que lanzan los dos tipos de la 031: «Escombrera por tongadas…» y «Estado de los destinos…», ya en el catálogo con su clase real (T28; ``bl.ops.des_dump``, que prueba ``test_dump_catalog.py``); su cuerpo llega con las T29 y T31."""
-PIT_PROJECT_TYPES = ("des.edit_pit_roses", "des.edit_pit_ramps")  # la edición de las rosetas y de las rampas: de proyecto (T03)
+PIT_PROJECT_TYPES = ("des.edit_pit_roses", "des.edit_pit_ramps", "des.draw_pit_guide")  # la edición de las rosetas y de las rampas: de proyecto (T03); la guía dibujada (032, T17)
 """Los cuatro tipos de la 017 (T03 y T26): de la versión y repetibles; los tres primeros, reproducibles (sin comportamiento todavía el último, «Proponer el trazado»); **la capa de ejes de pistas
 (``des.road_layer``, T26-a) no se reproduce**: incluye el estado de cada pista, que deduce el grafo (como la capa de entidades)."""
 ROAD_PROFILES_TYPE = "des.edit_road_profiles"
@@ -518,7 +520,7 @@ class DesignRegisteredTest(unittest.TestCase):
                                                    PLATFORM_COMMAND, *COMMANDS_014,
                                                    *COMMANDS_016.values(), *COMMANDS_017.values(), "geoblender.des_create_pit", "geoblender.des_expand_bench",
                                                "geoblender.des_pit_skyline", "geoblender.des_edit_pit_rose", "geoblender.des_edit_pit_ramp",
-                                                   *DUMP_REAL}))  # las provisionales de la corta (018, T02 y T03) y las del destino (031, T28)
+                                                   *DUMP_REAL, GUIDE_SAVE}))  # las provisionales de la corta (018, T02 y T03), las del destino (031, T28) y la que guarda la guía dibujada (032, T17)
         self.assertEqual(launched["geoblender.des_compute_envelope"], list(VERSION_TYPES))
         self.assertEqual(launched[PLATFORM_COMMAND], list(ENTITY_TYPES))  # RF-015-02 (T04)
         by_command: dict[str, list[str]] = {}
@@ -539,9 +541,11 @@ class DesignRegisteredTest(unittest.TestCase):
             by_road_command.setdefault(idname, []).append(op_type)
         self.assertEqual({idname: launched[idname] for idname in COMMANDS_017.values()}, by_road_command)
         for idname in sorted(set(launched) - COMMANDS_014 - {PLATFORM_COMMAND} - set(COMMANDS_016.values())
-                             - set(COMMANDS_017.values()) - PIT_PROVISIONAL - PIT_REAL - DUMP_REAL):  # las provisionales de la corta (018, T02 y T03) y las del destino (031, T28)
+                             - set(COMMANDS_017.values()) - PIT_PROVISIONAL - PIT_REAL - DUMP_REAL - {GUIDE_SAVE}):  # las provisionales de la corta (018, T02 y T03), las del destino (031, T28) y la de la 032
             with self.subTest(orden=idname):
                 self.assertIn(idname, DELIVERED)
+        self.assertEqual(launched[GUIDE_SAVE], ["des.draw_pit_guide"])  # la guía dibujada en la vista (032, T17): una interna de la entrada 032
+        self.assertEqual((self.cat.commands[GUIDE_SAVE].entry, self.cat.commands[GUIDE_SAVE].kind), ("032", "internal"))
         entry_014 = self.cat.entries[ENTRY_014]  # la T58 la entrega, antes del H3
         self.assertEqual((entry_014.title, entry_014.title_es, entry_014.delivered),
                          (*ENTRY_014_TITLE, True))

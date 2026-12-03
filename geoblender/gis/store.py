@@ -1413,13 +1413,15 @@ class ResultWriter:
                     extent: tuple[float, float, float, float] | None,
                     imported: bool, content: ContentDigest | None = None, *,
                     layout: TableLayout | None = None,
-                    titles: Mapping[str, str] | None = None) -> DatasetSpec | None:
+                    titles: Mapping[str, str] | None = None,
+                    spec: DatasetSpec | None = None) -> DatasetSpec | None:
         """Prepara la tabla de ``family``: lo calculado, con su ubicación ya comprobada; lo
         importado, en el CRS y la referencia declarados, con su ubicación al registrar su
         entrada. ``content``: el hash que dio su trabajo (:func:`table_digest`), o ``None``
         (lo calcula el registro al escribirla). ``layout``: su forma, si no es la de
         :data:`TABLE_LAYOUTS` (los dominios, con sus columnas); ``titles``, el título de sus
-        columnas (columna → título)."""
+        columnas (columna → título); ``spec``, la de lo calculado si no es la de su familia
+        (las entidades dibujadas, :meth:`drawn_features`)."""
         layout = TABLE_LAYOUTS[family] if layout is None else layout
         dataset = self._dataset(family, name)
         if imported:
@@ -1429,7 +1431,8 @@ class ResultWriter:
             self._outputs.append(_Table(dataset, family, name, layout, tuple(rows), extent,
                                         crs, vertical, content, titles))
             return None
-        spec = dataset_spec(family, name, crs_epsg=self._crs.epsg, content=content)
+        if spec is None:
+            spec = dataset_spec(family, name, crs_epsg=self._crs.epsg, content=content)
         identifier = f"{layout.label}: {name} ({spec.locator})"
         with self.project.read() as conn:
             clash = conn.execute(
@@ -1570,6 +1573,32 @@ class ResultWriter:
                                 layout=_layout(FEATURES, layer.column_defs,
                                                layer.geometry_type),
                                 titles=layer.titles)
+
+    def drawn_features(self, name: str, layer: FeatureLayer) -> DatasetSpec:
+        """Prepara las entidades **dibujadas** ``layer`` (la guía de una rampa dibujada en la
+        vista, spec 032, T17; RF-032-24, D-9) como una capa de entidades del proyecto: la tabla
+        ``gis_fea_<nombre>``, con la misma forma que la de una capa importada (:meth:`features`)
+        y sus coordenadas en el CRS del proyecto, pero sin entrada (no es lo importado de nada:
+        ni inmutable ni con el uid corto de una entrada). Así la ofrecen y la leen las mismas
+        funciones que a una importada (:func:`list_gis_datasets`, :func:`load_features`). Solo
+        la escribe una operación de otro módulo: en una de la topografía, ``ValueError``."""
+        if not isinstance(layer, FeatureLayer):
+            raise TypeError(f"las entidades son una FeatureLayer de gis.vector, no {layer!r}")
+        self._check_open()
+        if self.handle.op_type in OPERATION_TYPES_BY_NAME:
+            raise ValueError(f"«{self.handle.op_type}» es de la topografía: las entidades "
+                             "dibujadas las escribe la operación que las dibuja")
+        family = FAMILIES_BY_CODE[FEATURES]
+        dataset = dataset_name(FEATURES, name)
+        spec = DatasetSpec(dataset, MODULE, family.kind, family.store, dataset,
+                           reader=family.reader, role=family.role, crs_epsg=self._crs.epsg)
+        rows, arrays = _feature_table(layer, self._crs.epsg)
+        planned = self._plan_table(FEATURES, name, rows, _extent(arrays), False,
+                                   layout=_layout(FEATURES, layer.column_defs,
+                                                  layer.geometry_type),
+                                   titles=layer.titles, spec=spec)
+        assert planned is not None
+        return planned
 
     def export(
         self,

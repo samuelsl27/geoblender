@@ -390,6 +390,8 @@ __all__ = [
     "PLATFORM_COMMON_PARAMS",
     "PLATFORM_FIGURES",
     "PLATFORM_SETTINGS",
+    "DRAW_PIT_GUIDE",
+    "DRAW_PIT_GUIDE_COMMAND",
     "EDIT_PIT_RAMPS",
     "EDIT_PIT_ROSES",
     "PIT",
@@ -1704,6 +1706,12 @@ EDIT_PIT_ROSES = "des.edit_pit_roses"
 EDIT_PIT_RAMPS = "des.edit_pit_ramps"
 """El tipo de operación de la corta por bancos (spec 018, T02; RF-018-01): una entidad **con cadena** de la versión; **sin comportamiento todavía**
 (la T03 le pone las cifras y las demás tareas, el cálculo)."""
+DRAW_PIT_GUIDE = "des.draw_pit_guide"
+"""La guía de una rampa por guía dibujada en la vista (spec 032, T17; RF-032-24, D-9; plan 032 S-3): una operación **de proyecto**, sin repetición,
+que guarda la guía como una capa de líneas del proyecto (``gis_fea_<nombre>``: la misma forma que una capa importada; ``design.pit_guide_draw``)."""
+DRAW_PIT_GUIDE_COMMAND = "geoblender.des_save_pit_guide"
+"""La orden que la lanza: «Guardar la guía dibujada…» (``bl.ops.des_pit_guide``), la interna que pide el nombre de la capa al acabar
+«Dibujar la guía en la vista…» (``geoblender.des_draw_pit_guide``)."""
 DUMP = "des.dump"
 DUMP_STAGE = "des.dump_stage"
 DUMP_LAYER = "des.dump_layer"
@@ -1870,10 +1878,11 @@ sus demás salidas, las cifras y los otros tipos (``des.pit_expand``, ``des.pit_
 PIT_PROJECT_OPERATIONS: tuple[OperationDef, ...] = (
     OperationDef(EDIT_PIT_ROSES, OP_VERSION, MODULE, "Edition of the slope roses", False, scope="project", commands=(PIT_ROSE_COMMAND,)),
     OperationDef(EDIT_PIT_RAMPS, OP_VERSION, MODULE, "Edition of the ramp definitions", False, scope="project", commands=(PIT_RAMP_COMMAND,)),
+    OperationDef(DRAW_PIT_GUIDE, OP_VERSION, MODULE, "Guide of a ramp drawn in the view", False, scope="project", commands=(DRAW_PIT_GUIDE_COMMAND,)),
 )
 """La edición de las rosetas de taludes y de las definiciones de rampa (spec 018, T03; plan 018 §5.2.3): **de proyecto** y sin repetición
 (queda «revisar a mano», como ``des.edit_bench_profiles``), sin ``recompute`` ni ``reproduce``; la mecánica es de T04. ``bl`` las registra
-junto a los demás tipos."""
+junto a los demás tipos. La 032 (T17) añade la guía dibujada en la vista (:data:`DRAW_PIT_GUIDE`), también de proyecto y sin repetición."""
 
 DUMP_COMMAND = "geoblender.des_design_waste_dump"
 """La orden que lanza el destino: «Escombrera por tongadas…» (plan 031 §5.3.3). Está en el catálogo desde la T28 con su clase real (``bl.ops.des_dump``); su diálogo llega con la T29."""

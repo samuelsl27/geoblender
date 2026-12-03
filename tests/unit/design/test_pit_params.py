@@ -287,10 +287,11 @@ class PitOperationsTest(unittest.TestCase):
         self.assertNotIn("des.pit_expand", provenance.ENTITY_OP_NAMES)  # no es una entidad: no tiene cadena ni código
 
     def test_the_project_operations_are_not_repeated(self) -> None:
-        """RF-018-07, 15: la edición de las roseta y de las rampas es **de proyecto**, sin repetición."""
+        """RF-018-07, 15: la edición de las roseta y de las rampas es **de proyecto**, sin repetición; y, de la 032 (T17; RF-032-24, S-3), la guía
+        dibujada en la vista, también."""
         found = {item.op_type: item for item in provenance.PIT_PROJECT_OPERATIONS}
-        self.assertEqual(list(found), ["des.edit_pit_roses", "des.edit_pit_ramps"])
-        self.assertEqual((provenance.EDIT_PIT_ROSES, provenance.EDIT_PIT_RAMPS), tuple(found))
+        self.assertEqual(list(found), ["des.edit_pit_roses", "des.edit_pit_ramps", "des.draw_pit_guide"])
+        self.assertEqual((provenance.EDIT_PIT_ROSES, provenance.EDIT_PIT_RAMPS, provenance.DRAW_PIT_GUIDE), tuple(found))
         for item in found.values():
             self.assertEqual((item.scope, item.recompute, item.reproduce), ("project", None, None))
 

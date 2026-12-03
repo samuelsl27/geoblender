@@ -4152,6 +4152,39 @@ CATALOG: tuple[Message, ...] = (
         "Rampa «{profile}»: «{field}» = «{value}»: el proyecto no tiene ninguna capa de entidades llamada «{layer}»; elija una capa de "
         "líneas del proyecto o dibuje la guía; no se calcula nada con esta rampa.",
     ),
+    # La guía dibujada en la vista (spec 032, T17; RF-032-24, D-9): se rechaza antes de escribir nada. -----------------------------------
+    Message(
+        "des.pit_guide_draw_name",
+        "Drawn guide: «{field}» = «{value}» has no letter or digit; write the name of the layer, such as GUIA_RAMPA_ESTE; nothing is saved.",
+        "Guía dibujada: «{field}» = «{value}» no tiene ninguna letra ni cifra; escriba el nombre de la capa, por ejemplo GUIA_RAMPA_ESTE; no "
+        "se guarda nada.",
+    ),
+    Message(
+        "des.pit_guide_draw_short",
+        "Drawn guide «{value}»: it has {vertices} distinct vertices (more than {tolerance} m apart) and a guide needs at least two; click on "
+        "the surface to add them; nothing is saved.",
+        "Guía dibujada «{value}»: tiene {vertices} vértices distintos (a más de {tolerance} m) y una guía necesita al menos dos; haga clic "
+        "sobre la superficie para añadirlos; no se guarda nada.",
+    ),
+    Message(
+        "des.pit_guide_draw_crosses",
+        "Drawn guide «{value}»: it crosses itself at x = {x} m, y = {y} m; remove the last vertices with Backspace and draw them again; "
+        "nothing is saved.",
+        "Guía dibujada «{value}»: se corta a sí misma en x = {x} m, y = {y} m; quite los últimos vértices con Retroceso y vuelva a "
+        "dibujarlos; no se guarda nada.",
+    ),
+    Message(
+        "des.pit_guide_draw_switchback",
+        "Drawn guide: vertex {value} is marked as a switchback, but a switchback turns at an inner vertex (from 2 to {last}); add a vertex "
+        "after it or press R on it to remove the mark; nothing is saved.",
+        "Guía dibujada: el vértice {value} está marcado como revuelta, pero una revuelta gira en un vértice interior (del 2 al {last}); añada "
+        "un vértice detrás o pulse R en él para quitar la marca; no se guarda nada.",
+    ),
+    Message(
+        "des.pit_guide_draw_taken",
+        "Drawn guide «{value}»: the project already has a layer called «{value}»; choose another name; nothing is saved.",
+        "Guía dibujada «{value}»: el proyecto ya tiene una capa llamada «{value}»; elija otro nombre; no se guarda nada.",
+    ),
     Message(
         "des.pit_guide_band_noramp",
         "Ramp «{profile}»: the band of the guide in «{field}» crosses a zone without ramps along {value} m of the axis, from {station} m "

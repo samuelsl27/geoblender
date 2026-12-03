@@ -63,6 +63,7 @@ from .core_provenance import (
     scope_choice,
     write_unavailable,
 )
+from .des_pit_guide import DRAW_GUIDE, remember_ramp_dialog
 from .des import (
     DIALOG_WIDTH,
     TRANSLATION_CONTEXT,
@@ -1545,8 +1546,13 @@ class _PitRampDialog(_CodedSave):
         self._draw_scope(layout)
         if with_type:
             self._draw_fields(layout, ("ramp_type",))
+        remember_ramp_dialog(self)  # lo escrito, en memoria: vuelve tras dibujar la guía en la vista (T17)
         main = layout.box()
-        self._draw_group(main, design_params.PitRampParam.GUIDE)  # «Dibujar la guía en la vista…» (T17) irá en la fila de la capa
+        self._draw_group(main, design_params.PitRampParam.GUIDE)
+        if getattr(self, "_known", {}).get(_known_key(design_params.PitRampParam.GUIDE), {}).get(self.scope) is None:  # ya declarada: no se pide
+            row = main.row()
+            row.use_property_split = False  # el botón, a todo el ancho: su texto entero (UI-28)
+            row.operator(DRAW_GUIDE, text=tr("Draw the guide in the view…"), icon="GREASEPENCIL", translate=False)
         self._draw_group(main, design_params.PitRampParam.LEVELS)
         self._draw_fields(main, _GUIDE_SHARED)
         self._draw_group(main, design_params.PitRampParam.MODE)

@@ -734,6 +734,30 @@ entry = "018"
 action = "P"
 frequency = 1
 
+# Dibujar la guía de una rampa por guía en la vista (spec 032, T17; RF-032-24, D-9): el botón del diálogo de la rampa por guía y la interna que
+# pide el nombre de la capa al acabar; «Rampa por guía…» tiene su casa en Diseño ▸ Corta por bancos (07_design.toml).
+[[command]]
+key = "geoblender.des_draw_pit_guide"
+kind = "internal"
+label.en = "Draw the guide in the view…"
+label.es = "Dibujar la guía en la vista…"
+description.en = "Draw the guide of the ramp in the 3D view: click to add vertices on the surface, R to mark a switchback, Backspace to remove the last vertex, Enter to save it as a layer of the project and Esc to cancel"
+description.es = "Dibuja la guía de la rampa en la Vista 3D: clic para añadir vértices sobre la superficie, R para marcar una revuelta, Retroceso para quitar el último vértice, Intro para guardarla como capa del proyecto y Esc para cancelar"
+entry = "032"
+action = "D"
+frequency = 1
+
+[[command]]
+key = "geoblender.des_save_pit_guide"
+kind = "internal"
+label.en = "Save the drawn guide…"
+label.es = "Guardar la guía dibujada…"
+description.en = "Save the guide drawn in the view as a layer of lines of the project, with the name you give it, and choose it in the dialog of the ramp"
+description.es = "Guarda la guía dibujada en la vista como capa de líneas del proyecto, con el nombre que se le dé, y la deja elegida en el diálogo de la rampa"
+entry = "032"
+action = "D"
+frequency = 1
+
 [[command]]
 key = "geoblender.des_save_road_profile"
 kind = "internal"

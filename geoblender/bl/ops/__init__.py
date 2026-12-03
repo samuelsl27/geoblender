@@ -50,6 +50,7 @@ from . import (
     des,
     des_dump,
     des_pit,
+    des_pit_guide,
     dh,
     element,
     geo,
@@ -83,6 +84,7 @@ classes += res.classes
 classes += core_constraints.classes
 classes += des.classes
 classes += des_pit.classes  # la corta por bancos (spec 018, T31): sus órdenes, tras las de ``des``
+classes += des_pit_guide.classes  # dibujar la guía de una rampa por guía en la vista (spec 032, T17), tras las de ``des_pit``
 classes += res_plan.classes  # las fases y los avances (spec 022, T39 a T41): sus órdenes reales, tras las de ``des_pit``
 classes += res_plan_edit.classes  # el plan de avances (T42): «Plan de avances…» y los diálogos de sus filas, tras las anteriores
 classes += res_plan_advances.classes  # «Avances por periodo…» y «Exportar el plan…» (T43), tras las anteriores

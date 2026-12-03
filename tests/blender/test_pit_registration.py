@@ -272,7 +272,7 @@ class PitRegistrationTest(unittest.TestCase):
     def test_z_registering_and_unregistering_are_symmetric(self) -> None:
         """RF-018-35, principio 8, M7: activar, desactivar y activar de nuevo deja **el mismo registro** de las órdenes de la corta; al desactivar no queda ninguna clase, ni operador, ni las
         cuatro provisionales de R-35."""
-        everything = (*MENU_ORDERS, *INTERNALS, GUIDE)  # con la de la 032, que también es de ``bl.ops.des_pit``
+        everything = (*MENU_ORDERS, *INTERNALS, GUIDE, "geoblender.des_save_pit_guide")  # con las de la 032: la de ``bl.ops.des_pit`` y la interna que guarda la guía dibujada (T17)
         for idname in everything:
             self.assertIsNotNone(self.registered(idname), idname)
         names = lambda: sorted(name for name in dir(bpy.ops.geoblender) if name.startswith(("des_create_pit", "des_expand_bench", "des_edit_pit", "des_pit_", "des_save_pit")))  # noqa: E731

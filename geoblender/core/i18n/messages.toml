@@ -16487,3 +16487,75 @@ es = "La rampa va sobre material que se deja: no se excava nada fuera de la cort
 
 ["Ramp of a pit along a guide drawn in plan: define it with its gradient, landings, turnouts and switchbacks and add it to the pit, which is left out of date until it is recomputed"]
 es = "Rampa de una corta que sigue una guía dibujada en planta: se define con su pendiente, rellanos, apartaderos y revueltas y se añade a la corta, que queda obsoleta hasta que se recalcula"
+
+["Guide of a ramp drawn in the view"]
+es = "Guía de una rampa dibujada en la vista"
+
+["Draw the guide in the view…"]
+es = "Dibujar la guía en la vista…"
+
+["Name of the layer"]
+es = "Nombre de la capa"
+
+["Name proposed for the layer of the guide when it is saved (empty: «GUIDE» and the name of the ramp)"]
+es = "Nombre que se propone para la capa de la guía al guardarla (vacío: «GUÍA» y el nombre de la rampa)"
+
+["Draw the guide of the ramp in the 3D view: click to add vertices on the surface, R to mark a switchback, Backspace to remove the last vertex, Enter to save it as a layer of the project and Esc to cancel"]
+es = "Dibuja la guía de la rampa en la Vista 3D: clic para añadir vértices sobre la superficie, R para marcar una revuelta, Retroceso para quitar el último vértice, Intro para guardarla como capa del proyecto y Esc para cancelar"
+
+["The guide is drawn in the 3D view: launch «Draw the guide in the view…» from the dialog of the ramp"]
+es = "La guía se dibuja en la Vista 3D: lance «Dibujar la guía en la vista…» desde el diálogo de la rampa"
+
+["{vertex} · switchback"]
+es = "{vertex} · revuelta"
+
+["Click: add a vertex · R: switchback at the last vertex · Backspace: remove the last · Enter: save · Esc: cancel"]
+es = "Clic: añadir un vértice · R: revuelta en el último vértice · Retroceso: quitar el último · Intro: guardar · Esc: cancelar"
+
+["{vertices} vertices, {switchbacks} switchbacks"]
+es = "{vertices} vértices, {switchbacks} revueltas"
+
+["There is no surface under the mouse: click on the surface of the pit"]
+es = "No hay ninguna superficie bajo el ratón: haga clic sobre la superficie de la corta"
+
+["The first vertex is the start of the ramp: a switchback is marked on a later vertex"]
+es = "El primer vértice es el arranque de la rampa: una revuelta se marca en un vértice posterior"
+
+["Drawing of the guide cancelled: nothing has been saved"]
+es = "Dibujo de la guía cancelado: no se ha guardado nada"
+
+["GUIDE {ramp}"]
+es = "GUÍA {ramp}"
+
+["RAMP"]
+es = "RAMPA"
+
+["Save the guide drawn in the view as a layer of lines of the project, with the name you give it, and choose it in the dialog of the ramp"]
+es = "Guarda la guía dibujada en la vista como capa de líneas del proyecto, con el nombre que se le dé, y la deja elegida en el diálogo de la rampa"
+
+["Save the drawn guide"]
+es = "Guardar la guía dibujada"
+
+["Save the guide"]
+es = "Guardar la guía"
+
+["Name of the new layer of lines of the project with the guide, such as GUIA_RAMPA_ESTE"]
+es = "Nombre de la capa de líneas nueva del proyecto con la guía, por ejemplo GUIA_RAMPA_ESTE"
+
+["Vertices"]
+es = "Vértices"
+
+["Vertices of the guide in plan, absolute coordinates in metres"]
+es = "Vértices de la guía en planta, coordenadas absolutas en metros"
+
+["Numbers of the vertices of the guide marked as switchbacks, such as «4 7»"]
+es = "Números de los vértices de la guía marcados como revuelta, por ejemplo «4 7»"
+
+["{vertices} vertices; switchbacks at vertices {switchbacks}"]
+es = "{vertices} vértices; revueltas en los vértices {switchbacks}"
+
+["{vertices} vertices, without switchbacks"]
+es = "{vertices} vértices, sin revueltas"
+
+["Guide «{name}» saved as a layer of the project with {vertices} vertices: it is chosen in the dialog of the ramp"]
+es = "Guía «{name}» guardada como capa del proyecto con {vertices} vértices: queda elegida en el diálogo de la rampa"

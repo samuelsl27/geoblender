@@ -170,14 +170,16 @@ class PitGuideDialogTest(unittest.TestCase):
         return found
 
     def test_c_it_fits_the_window_at_the_three_scales(self) -> None:
-        """UI-01: cerrado y con cada grupo abierto (uno cada vez), con la fila del ámbito, el diálogo cabe en 1920 × 1001 a 1,0, 1,25 y 1,5556; y queda sitio para el botón
-        «Dibujar la guía en la vista…» (T17)."""
+        """UI-01: cerrado y con cada grupo abierto (uno cada vez), con la fila del ámbito y el botón «Dibujar la guía en la vista…» (T17, en el sitio que dejó
+        esta tarea), el diálogo cabe en 1920 × 1001 a 1,0, 1,25 y 1,5556."""
         for cls in (self.cls, self.des_pit.GEOBLENDER_OT_des_save_pit_ramp):
             for state, values in self.states():
                 with self.subTest(orden=cls.bl_idname, estado=state):
                     extra = {"ramp_type": "guide"} if cls is not self.cls else {}
-                    tall = dh.height(self.drawn(cls, **values, **extra)) + SCOPE_PX
-                    self.assertEqual(dh.misfits(tall + dh.BUTTON_PX, self.des_pit.DIALOG_WIDTH), [], f"{tall} px")
+                    shown = self.drawn(cls, **values, **extra)
+                    self.assertEqual([item.target for item in shown.items if item.kind == "operator"], ["geoblender.des_draw_pit_guide"])
+                    tall = dh.height(shown) + SCOPE_PX
+                    self.assertEqual(dh.misfits(tall, self.des_pit.DIALOG_WIDTH), [], f"{tall} px")
 
     # --- (d) Ningún texto cortado -------------------------------------------------------------------------------------------------------
 

@@ -28,12 +28,14 @@ class PitGuideCatalogTest(unittest.TestCase):
         cls.cat = catalog.load()
 
     def test_entry_032_delivers_its_order(self) -> None:
-        """RF-032-24: la entrada ``032`` tiene el título de la spec en los dos idiomas, está entregada y lleva **una** orden de menú, «Rampa por guía…»."""
+        """RF-032-24: la entrada ``032`` tiene el título de la spec en los dos idiomas, está entregada y lleva **una** orden de menú, «Rampa por guía…», y las dos
+        internas de dibujar la guía en la vista (T17): «Dibujar la guía en la vista…» (el botón del diálogo) y «Guardar la guía dibujada…»."""
         entry = self.cat.entries["032"]
         self.assertEqual((entry.title, entry.title_es), TITLE_032)
         self.assertTrue(entry.delivered)
         self.assertEqual(catalog.entry_text(self.cat, "032", "es"), f"032 · {TITLE_032[1]}")
-        self.assertEqual(sorted(command.key for command in self.cat.commands.values() if command.entry == "032"), [GUIDE_RAMP])
+        found = {command.key: command.kind for command in self.cat.commands.values() if command.entry == "032"}
+        self.assertEqual(found, {GUIDE_RAMP: "operator", "geoblender.des_draw_pit_guide": "internal", "geoblender.des_save_pit_guide": "internal"})
 
     def test_the_order_is_in_the_pit_submenu_after_the_ramps(self) -> None:
         """RF-032-24, UI-06, UI-37: «Rampa por guía…» es de ``des``, abre un diálogo y está en Diseño ▸ Corta por bancos justo después de «Rampa…»; su rótulo acaba en «…» y
