@@ -99,7 +99,8 @@ class Landing1Bench:
 
 class Inside1Bench:
     """CE-032-05 de principio a fin: la misma pared, una guía recta hacia el este a lo largo de la cual el eje sube de 400 a 408 m al 10 %
-    (80 m de eje: la guía mide ``80/q``, más 1 mm: el asiento converge a 1 mm y el eje tiene que llegar a la tope), «dentro», sin margen."""
+    (80 m de eje: la guía mide ``80/q``, más 1 mm: el asiento converge a 1 mm y el eje tiene que llegar a la tope), «dentro», con el margen de
+    0,5 m hacia el hueco (DIFF-032b; la cara general de un solo banco es la pared misma)."""
 
     def __init__(self, dx: float) -> None:
         guide = guide_of(((0.0, 0.0), ((80.0 + 1e-3) / hand.DRIFT_Q, 0.0)), FLOOR, 408.0)

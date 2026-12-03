@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """El oráculo a mano de la rampa de la corta por guía (spec 032, T01; HU-032-1 a 3; RF-032-04, 06, 07, 09, 11, 13, 14 y 16;
-CE-032-01 a 05; plan 032 §5.4 A2, A4, A5, A6 y A7, con la DIFF-032a).
+CE-032-01 a 05; plan 032 §5.4 A2, A4, A5, A6 y A7, con la DIFF-032a y, desde la spec 0.4 (T30), la DIFF-032c y la DIFF-032b).
 
 **Independiente del producto** (no importa nada de ``geoblender``): float64 y fórmulas cerradas, :class:`~fractions.Fraction` en la
 rasante, bisección a 10⁻¹² m donde hay que resolver una cota y cuadratura de punto medio de una superficie **exacta punto a punto** donde
@@ -9,17 +9,22 @@ hay que integrar un volumen. Lo que construye, en el marco local de cada caso (m
 - **La cara de la corta sin rampa** (:class:`PolygonPit`, :class:`StraightWall`, :class:`PlaneFace`): ``S = mín(terreno, escalón(D))``,
   con ``D`` la distancia euclídea al fondo y el escalón de corte de la 013 (*cara primero*, :func:`stair`): ``z₀ + n·h + mín((D − n·a)·tan α,
   h)``, ``a = h/tan α + B``, ``n = ⌊D/a⌋``. Es la corta ascendente de la 018 desde un fondo convexo (las esquinas, redondeadas).
-- **El asiento** (:func:`seat`; A2 con la DIFF-032a): estaciones de la guía cada ``w`` m (``0, w, 2w, …`` y la última en su extremo, la
-  regla de ``road_axis.stations_for`` de la 017); en cada una, por la normal de la guía (la del tramo; en un vértice, la bisectriz), el punto
-  ``c`` de la curva de nivel de ``S`` a la cota de la rasante: el **último** punto de la normal, yendo hacia la roca, con ``S ≤ z`` (en una
-  berma a su cota, el pie del banco de encima), el cruce más cercano a la guía. En «ampliar» (``widen``) el **borde del lado del hueco** queda
-  en ``c`` desplazado ``margen`` hacia la roca y el eje a ``W/2`` más allá; en «dentro» (``inside``) el **borde del lado de la roca** queda en
-  ``c`` desplazado ``margen`` hacia la roca (la lectura literal de RF-032-04; el plan A2 no lo desplaza: con margen 0 coinciden) y el eje a
-  ``W/2`` hacia el hueco. La abscisa ``s`` es la longitud de la poligonal del eje por las estaciones y la cota ``z(s)`` la de la rasante; se
+- **La cara general** (:meth:`PolygonPit.general`; RF-032-04 con la DIFF-032c, spec 0.4): la superficie reglada que une los **pies** de los
+  bancos en «ampliar» —``z₀ + (h/a)·D`` hasta el pie del último banco; de ahí a la coronación, la cara de ese banco; fuera, el terreno— y la
+  que une las **crestas** en «dentro» —del pie del fondo a la cresta del primer banco, su cara; de ahí, ``z₀ + (h/a)·(D + B)`` hasta la
+  coronación; fuera, el terreno—. Las dos son lisas (sin el salto de las bermas); la de los pies queda por debajo de ``S`` (toda la banda en
+  desmonte) y la de las crestas, por encima (la banda sobre material que se deja). Con un solo banco las dos son la pared misma.
+- **El asiento** (:func:`seat`; A2 con la DIFF-032a, la DIFF-032c y la DIFF-032b): estaciones de la guía cada ``w`` m (``0, w, 2w, …`` y la
+  última en su extremo, la regla de ``road_axis.stations_for`` de la 017); en cada una, por la normal de la guía (la del tramo; en un vértice,
+  la bisectriz), el punto ``c`` de la curva de nivel de la cara que se le dé (la general, en los casos de CE-032-01 y 02) a la cota de la
+  rasante: el **último** punto de la normal, yendo hacia la roca, con la cara ``≤ z``, el cruce más cercano a la guía. En «ampliar» (``widen``)
+  el **borde del lado del hueco** queda en ``c`` desplazado ``margen`` **hacia la roca** y el eje a ``W/2`` más allá; en «dentro»
+  (``inside``) el **borde del lado de la roca** queda en ``c`` desplazado ``margen`` **hacia el hueco** (DIFF-032b) y el eje a ``W/2`` más
+  allá, hacia el hueco. La abscisa ``s`` es la longitud de la poligonal del eje por las estaciones y la cota ``z(s)`` la de la rasante; se
   itera guía → asiento → longitud → rasante hasta que ninguna abscisa cambia más de 10⁻¹¹ m. El **desvío** es el del eje respecto de la guía
   por su normal (RF-032-04: «sin que el eje se aparte de la guía más que el desvío máximo»); si alguna estación lo pasa, :class:`SeatRejected`
-  con la estación, el lugar y el desvío que haría falta (el mayor). **Al cruzar la cota de una berma, el asiento salta la berma** (de la cresta
-  del banco de debajo al pie del de encima): el eje por estaciones lleva ese salto en un tramo de ``w`` m.
+  con la estación, el lugar y el desvío que haría falta (el mayor). **En la cara escalonada** ``S`` (la de la 0.3), al cruzar la cota de una
+  berma el asiento salta la berma (de la cresta del banco de debajo al pie del de encima) en un tramo de ``w`` m; en la general, no.
 - **La rasante** (:class:`Grade`; A4): ``z(s) = z₀ + g·s`` fuera de los rellanos; cada rellano, horizontal y de su longitud, empieza donde la
   rasante alcanza su cota; el rellano final, a la cota tope (más allá, horizontal). Con ``kv`` (:meth:`Grade.z_kv`), cada cambio de pendiente se
   une con una parábola de longitud ``kv·|Δg|`` (``g`` en tanto por uno) centrada en el vértice.
@@ -73,11 +78,15 @@ WIDTH_M = 8.0
 GRADIENT = Fraction(1, 10)
 """La pendiente de diseño, ``g = 10 %``, en tanto por uno."""
 MARGIN_M = 0.5
-"""Margen del borde de la banda hacia la roca (m; DIFF-032a)."""
+"""Margen del borde de la banda (m; DIFF-032a): hacia la roca en «ampliar» y hacia el hueco en «dentro» (DIFF-032b)."""
 STATION_M = 5.0
 """Paso de las estaciones de la guía (m)."""
 DRIFT_Q = math.sqrt(300.0 / 299.0)
 """``ds/dσ`` del asiento sobre una cara plana con la guía paralela a su rumbo: ``1/√(1 − (g/tan α)²)`` y ``(g/tan α)² = 0,01/3`` (exacto)."""
+GENERAL_SLOPE = HEIGHT_M / RUN_M
+"""La pendiente de la cara general, ``h/a`` (la del talud general: los pies o las crestas de los bancos, uno cada ``a`` m)."""
+GENERAL_DRIFT_Q = 1.0 / math.sqrt(1.0 - (float(GRADIENT) / GENERAL_SLOPE) ** 2)
+"""``ds/dσ`` del asiento sobre la cara general plana (la de una pared recta) con la guía paralela a su rumbo: ``1/√(1 − (g·a/h)²)``."""
 
 _ROOT_TOL_M = 1e-12
 _SCAN_M = 0.25
@@ -143,6 +152,19 @@ class PolygonPit:
         al fondo baja como mucho 1 m por metro y lo hace hacia él)."""
         d = float(self.distance(np.asarray(center, dtype=np.float64)))
         return float(stair(max(d - radius, 0.0), z0=self.z0, benches=self.benches))
+
+    def general(self, points: Any, mode: str = "widen") -> np.ndarray:
+        """La **cara general** en cada punto (DIFF-032c; ver el módulo): en «ampliar» (``widen``), la de los pies, ``z₀ + (h/a)·D`` hasta el pie
+        del último banco (``D = (bancos − 1)·a``) y, más allá, ``S`` (la cara de ese banco y el terreno); en «dentro» (``inside``), la de las
+        crestas, ``S`` hasta la cresta del primer banco (``D = h/tan α``) y, más allá, ``mín(z₀ + (h/a)·(D + B), terreno)``."""
+        d = self.distance(points)
+        if mode == "widen":
+            return np.where(d <= (self.benches - 1) * RUN_M, self.z0 + GENERAL_SLOPE * d, stair(d, z0=self.z0, benches=self.benches))
+        if mode == "inside":
+            crest = HEIGHT_M / TAN_FACE
+            return np.where(d <= crest, stair(d, z0=self.z0, benches=self.benches),
+                            np.minimum(self.z0 + GENERAL_SLOPE * (d + BERM_M), self.terrain_z))
+        raise ValueError(f"modo «{mode}»")
 
 
 @dataclass(frozen=True)
@@ -398,7 +420,8 @@ def seat(guide: Any, surface: Callable[[np.ndarray], np.ndarray], grade: Grade, 
     if mode not in ("widen", "inside"):
         raise ValueError(f"modo «{mode}»")
     sigma, points, normals = guide_stations(guide, step_m, rock)
-    shift = margin_m + (width_m / 2 if mode == "widen" else -width_m / 2)
+    toward = 1.0 if mode == "widen" else -1.0
+    shift = toward * (margin_m + width_m / 2)
     reach = deviation_m + abs(shift) + 10.0 if reach_m is None else reach_m
     s = sigma.copy()
     for iteration in range(1, 101):
@@ -416,7 +439,7 @@ def seat(guide: Any, surface: Callable[[np.ndarray], np.ndarray], grade: Grade, 
             if abs(offset[worst]) > deviation_m + 1e-12:
                 raise SeatRejected(worst, points[worst], float(abs(offset[worst])), deviation_m)
             contour = points + ts[:, None] * normals
-            edge = contour + margin_m * normals
+            edge = contour + toward * margin_m * normals
             return Seat(sigma, points, normals, contour, edge, axis, offset, s_new, np.asarray(grade.z(s_new), dtype=np.float64),
                         iteration)
         s = s_new
@@ -754,8 +777,8 @@ def wall_axis(grade: Grade, *, x_start: float, mode: str, margin_m: float = MARG
               z0: float = FLOOR_Z_M, tan_face: float = TAN_FACE) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """El eje asentado **continuo** en la cara plana del primer banco de :class:`StraightWall` (guía hacia el este, roca al norte), en los
     vértices de la rasante: ``(puntos (n, 2), z, s)``. En los tramos con pendiente ``dx/ds = 1/q`` y ``y = (z − z₀)/tan α + desplazamiento``; en
-    los rellanos, ``dx/ds = 1``."""
-    shift = margin_m + (width_m / 2 if mode == "widen" else -width_m / 2)
+    los rellanos, ``dx/ds = 1``. El margen, hacia la roca en «ampliar» y hacia el hueco en «dentro» (DIFF-032b)."""
+    shift = (1.0 if mode == "widen" else -1.0) * (margin_m + width_m / 2)
     q = 1.0 / math.sqrt(1.0 - (float(grade.gradient) / tan_face) ** 2)
     pts, zs, ss = [], [], []
     x = x_start
@@ -776,14 +799,15 @@ def wall_axis(grade: Grade, *, x_start: float, mode: str, margin_m: float = MARG
 CE01_FLOOR = ((0.0, 0.0), (60.0, 0.0), (95.0, 25.0), (105.0, 70.0), (80.0, 110.0), (35.0, 120.0), (-5.0, 95.0), (-20.0, 45.0))
 """CE-032-01: el fondo, un octógono convexo e irregular (antihorario) con lados de 43 a 60 m: ninguno da los ``h/g + P`` ≥ 100 m de un
 tramo de zig-zag con g = 10 %, y su vértice agudo no da Rmín a la espiral."""
-CE01_GUIDE = ((5.0, -6.0), (55.0, -6.0), (102.0, 11.0), (121.0, 56.0), (114.0, 105.0), (81.0, 139.0), (32.0, 157.0), (-13.0, 137.0),
+CE01_GUIDE = ((5.0, -6.0), (55.0, -6.0), (103.0, 11.0), (121.0, 56.0), (114.0, 105.0), (81.0, 139.0), (32.0, 157.0), (-13.0, 137.0),
               (-52.0, 104.0))
 """CE-032-01: la guía, nueve vértices en sentido antihorario (el hueco a la izquierda, la roca a la derecha) que rodean la corta desde el
-fondo; el primer tramo, de 50 m, paralelo al lado sur del fondo a 6 m de él (el de CE-032-02)."""
+fondo; el primer tramo, de 50 m, paralelo al lado sur del fondo a 6 m de él (el de CE-032-02). El tercer vértice, en ``(103, 11)`` desde la
+spec 0.4 (antes ``(102, 11)``): en la cara general, ahí solo cabían 14,63 m de radio, menos que Rmín."""
 CE01_TOP_Z_M = FLOOR_Z_M + 4 * HEIGHT_M
 """CE-032-01: la cota tope, la cresta del banco 4 (440 m): 40 m de desnivel, 400 m de rampa al 10 %."""
-CE01_DEVIATION_M = 8.0
-"""CE-032-01: el desvío máximo (m); el real de la guía es 7,0687 m."""
+CE01_DEVIATION_M = 10.0
+"""CE-032-01: el desvío máximo (m; 8 m hasta la spec 0.3, en la cara escalonada); el real de la guía en la cara general es 9,0768 m."""
 CE01_RMIN_M = 15.0
 """CE-032-01: el radio mínimo del perfil de pista de la rampa (m): la espiral de la 018, con su eje a ``W/2`` del pie en un fondo con
 vértices, tendría radios de 4 m."""
@@ -827,9 +851,9 @@ CE04_TERRAIN_Z_M = 410.0
 y la misma bajo un terreno llano a 410 m, cortada a 50 m por un límite perpendicular."""
 
 CE05_GRADE = Grade(Fraction(400), Fraction(408), GRADIENT)
-CE05_MARGIN_M = 0.0
-"""CE-032-05: la rampa «dentro» en la pared de un banco (terreno a 410 m): de 400 a 408 m al 10 % (80 m), sin margen (con margen, la
-lectura literal de RF-032-04 excavaría la franja del margen y la de A2 no: con 0 coinciden)."""
+CE05_MARGIN_M = MARGIN_M
+"""CE-032-05: la rampa «dentro» en la pared de un banco (terreno a 410 m): de 400 a 408 m al 10 % (80 m), con el margen de 0,5 m hacia el
+hueco (DIFF-032b; hasta la spec 0.3, sin margen: hacia la roca habría excavado la franja del margen)."""
 
 
 def ce01_pit() -> PolygonPit:
@@ -843,8 +867,14 @@ def ce01_grade() -> Grade:
 
 
 def ce01_seat(guide: Any = CE01_GUIDE, deviation_m: float = CE01_DEVIATION_M) -> Seat:
-    """El asiento de CE-032-01 (o de otra guía sobre su corta): «ampliar», roca a la derecha, estaciones cada 5 m, margen 0,5 m."""
-    return seat(guide, ce01_pit().surface, ce01_grade(), deviation_m=deviation_m)
+    """El asiento de CE-032-01 (o de otra guía sobre su corta) en su **cara general** (la de los pies; DIFF-032c): «ampliar», roca a la
+    derecha, estaciones cada 5 m, margen 0,5 m."""
+    return seat(guide, ce01_general, ce01_grade(), deviation_m=deviation_m)
+
+
+def ce01_general(points: Any) -> np.ndarray:
+    """La cara general de CE-032-01 en «ampliar» (la que une los pies de sus bancos)."""
+    return ce01_pit().general(points, "widen")
 
 
 def ce02_guide(shift_m: float) -> tuple[tuple[float, float], ...]:
@@ -896,15 +926,16 @@ def ce03_turnout_cut_m3(step_m: float = 0.1) -> float:
     return with_it - without
 
 
-def ce05_pieces() -> tuple[list[BandPiece], tuple[float, float, float, float]]:
-    """Las piezas de la banda «dentro» de CE-032-05 y la ventana de la cuadratura."""
-    points, zs, _ = wall_axis(CE05_GRADE, x_start=0.0, mode="inside", margin_m=CE05_MARGIN_M)
+def ce05_pieces(margin_m: float = CE05_MARGIN_M) -> tuple[list[BandPiece], tuple[float, float, float, float]]:
+    """Las piezas de la banda «dentro» de CE-032-05 (con el margen ``margin_m`` hacia el hueco) y la ventana de la cuadratura."""
+    points, zs, _ = wall_axis(CE05_GRADE, x_start=0.0, mode="inside", margin_m=margin_m)
     window = (float(points[0, 0]) - 20.0, -WIDTH_M - 10.0, float(points[-1, 0]) + 20.0, float(points[-1, 1]) + WIDTH_M)
     return axis_pieces(points, zs), window
 
 
-def ce05_volumes_m3(step_m: float = 0.1) -> tuple[float, float]:
-    """``(desmonte, dejado)`` (m³) de CE-032-05: el desmonte es 0 y lo dejado, el relleno sobre la corta sin rampa."""
-    pieces, window = ce05_pieces()
+def ce05_volumes_m3(step_m: float = 0.1, margin_m: float = CE05_MARGIN_M) -> tuple[float, float]:
+    """``(desmonte, dejado)`` (m³) de CE-032-05 con el margen ``margin_m`` hacia el hueco: el desmonte es 0 y lo dejado, el relleno sobre la
+    corta sin rampa."""
+    pieces, window = ce05_pieces(margin_m)
     wall = CE03_BENCH_WALL
     return volume_m3(pieces, wall.surface, mode="inside", terrain_z=wall.terrain_z, window=window, step_m=step_m)

@@ -425,5 +425,38 @@ class TurnoutRejectionTest(unittest.TestCase):
             axis_mod.band_of(case.axis, half_width_m=HALF, rocks=("right", "up"))
 
 
+class TurningBandCellsTest(unittest.TestCase):
+    """A5, regresión de la T30 (CE-032-01 de principio a fin): un eje que gira más de 90° deja celdas de la banda sin abscisa."""
+
+    def test_every_cell_inside_the_polygon_is_a_band_cell(self) -> None:
+        """RF-032-14 (A5, D-16 de la 013): en un eje con curvas que da la vuelta (al este, al norte y al oeste, más allá del plano de su
+        principio), **toda** celda con el centro dentro del polígono de la banda es de la banda, con la abscisa de su punto más próximo del eje
+        y su cota. La regla de la 014 (``quarry.axis_abscissa``) deja fuera, en la unión redonda de fuera de un vértice, las celdas que quedan
+        antes del plano perpendicular del principio del eje o después del de su final (los extremos planos de un corredor): en uno que da la
+        vuelta, eso abría huecos en medio de la banda (86 celdas en CE-032-01, con una cota que no era la de la rasante)."""
+        points = np.array([(0.0, 0.0), (80.0, 0.0), (80.0, 60.0), (-60.0, 60.0), (-60.0, 120.0)])
+        guide = guide_of(points, 400.0, 425.0)
+        curved = axis_mod.fit_curves(guide, flat_seat(points), profile(), margin_m=hand.MARGIN_M, layer=LAYER)
+        axis = axis_mod.guide_axis(guide, curved, profile(), gradient_pct=10.0)
+        band = axis_mod.band_of(axis, half_width_m=HALF, rocks=("left",))
+        grid = grid_mod.Grid(-80.0, 140.0, 0.5, 0.5, 340, 360)
+        cells = axis_mod.band_cells(band, grid)
+        zones = import_geoblender("design.zones")
+        units = zones.to_cell_units([np.asarray(band.polygon)], grid)[0] - np.array([cells.cols.start, cells.rows.start], dtype=np.float64)
+        expected = zones.cells_inside([units], *cells.inside.shape)
+        self.assertEqual(int(np.count_nonzero(expected & ~cells.inside)), 0)
+        self.assertTrue(np.array_equal(cells.inside, expected))
+        xx, yy = grid.centers()
+        centres = np.column_stack([xx[cells.rows, cells.cols][cells.inside], yy[cells.rows, cells.cols][cells.inside]])
+        path = np.asarray(axis.points, dtype=np.float64)
+        rel = centres[:, None, :] - path[None, :-1, :]
+        step = np.diff(path, axis=0)
+        u = np.clip(np.einsum("pki,ki->pk", rel, step) / np.einsum("ki,ki->k", step, step), 0.0, 1.0)
+        gap = np.hypot(*(rel - u[..., None] * step[None]).transpose(2, 0, 1))
+        self.assertLess(float(gap.min(axis=1).max()), HALF + 0.5)
+        self.assertTrue(bool(np.all(np.isfinite(cells.level[cells.inside]))))
+        self.assertLess(abs(cells.count * grid.cell_area / band.area_m2 - 1.0), 0.01)
+
+
 if __name__ == "__main__":
     unittest.main()

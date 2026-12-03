@@ -10,14 +10,17 @@ estas cifras (si su tarea no completa el CE, lo pasa a la pieza que aún falte; 
 | CE | Pieza | Tarea |
 | --- | --- | --- |
 | CE-032-01, el eje | ``design.pit_guide_axis.seat`` | T04 (hecha: compara) |
-| CE-032-01, entronques y caras | ``design.pit_guide_insert.insert_steps`` | T09 (hecha: compara sobre una banda dada; de principio a fin, con la convergencia de la DIFF-032c) |
+| CE-032-01, entronques y caras | ``design.pit_guide_insert.insert_steps`` | T09 (hecha: compara sobre una banda dada); T30 (hecha: de principio a fin, en la cara general) |
 | CE-032-02 | ``design.pit_guide_axis.seat`` | T04 (hecha: compara) |
 | CE-032-03, revuelta, rellano y apartadero | ``design.pit_guide_axis.band_of`` | T08 (hecha: compara) |
 | CE-032-03, la revuelta en bombilla | ``design.pit_guide_axis.switchback_turns`` | T29 (hecha: compara) |
 | CE-032-03, desmonte del apartadero | ``design.pit_guide_report.figures`` | T13 (hecha: compara de principio a fin) |
 | CE-032-04 | ``design.pit_guide_report.check`` | T12 (hecha: compara; el terraplén de las cifras, T13) |
 | CE-032-01 y 03, las cifras | ``design.pit_guide_report.figures`` | T13 (hecha: compara; CE-032-01 sobre la banda dada) |
-| CE-032-05 | ``design.pit_guide_report.figures`` | T13 (hecha: compara de principio a fin) |
+| CE-032-05 | ``design.pit_guide_report.figures`` | T13 (hecha: compara de principio a fin); T30 (con el margen hacia el hueco) |
+
+Desde la spec 0.4 (T30; DIFF-032c y DIFF-032b) el asiento de CE-032-01 y 02 es el de la **cara general** de su corta (la que une los pies de
+los bancos: ``hand.ce01_general``), y el margen de «dentro» va hacia el hueco (CE-032-05, con margen).
 """
 
 from __future__ import annotations
@@ -52,14 +55,14 @@ def assert_engine_missing(test: unittest.TestCase, module: str, name: str, task:
 
 
 def engine_seat(guide: object = hand.CE01_GUIDE, face: object = None, *, deviation_m: float = hand.CE01_DEVIATION_M) -> object:
-    """El asiento del motor (``design.pit_guide_axis.seat``) con los datos de CE-032-01: la cara exacta de su corta (la del oráculo) salvo que
-    se dé otra, rasante al 10 % de 400 a 440 m, «ampliar», W = 8 m, margen 0,5 m y estaciones cada 5 m."""
+    """El asiento del motor (``design.pit_guide_axis.seat``) con los datos de CE-032-01: la cara general exacta de su corta (la del oráculo,
+    DIFF-032c) salvo que se dé otra, rasante al 10 % de 400 a 440 m, «ampliar», W = 8 m, margen 0,5 m y estaciones cada 5 m."""
     pit_guide = import_geoblender("design.pit_guide")
     axis = import_geoblender("design.pit_guide_axis")
     points = np.array(guide, dtype=np.float64)
     points.flags.writeable = False
     found = pit_guide.Guide("CE-032-01", 1, points, tuple(range(1, len(points) + 1)), hand.FLOOR_Z_M, hand.CE01_TOP_Z_M, "ce_032_01")
-    return axis.seat(found, hand.ce01_pit().surface if face is None else face, gradient_pct=float(hand.GRADIENT) * 100.0,
+    return axis.seat(found, hand.ce01_general if face is None else face, gradient_pct=float(hand.GRADIENT) * 100.0,
                      deviation_m=deviation_m, margin_m=hand.MARGIN_M, half_width_m=hand.WIDTH_M / 2, mode="widen", station_m=hand.STATION_M)
 
 
@@ -199,12 +202,15 @@ def segments_cross(a: np.ndarray, b: np.ndarray, c: np.ndarray, d: np.ndarray) -
 
 class AxisOnTheFaceTest(unittest.TestCase):
     """CE-032-01: la corta de seis bancos de 10 m, cara de 60° y berma de 5 m sobre el octógono irregular, y la guía de nueve vértices: rampa al
-    10 % del fondo (400 m) a la cresta del banco 4 (440 m), «ampliar», W = 8 m, margen 0,5 m, desvío 8 m, estaciones cada 5 m."""
+    10 % del fondo (400 m) a la cresta del banco 4 (440 m), «ampliar», W = 8 m, margen 0,5 m, desvío 10 m, estaciones cada 5 m, asentada en
+    la **cara general** de la corta (la que une los pies de sus bancos; DIFF-032c, spec 0.4). ``stepped``, el asiento en la cara escalonada
+    (el de la spec 0.3), solo para dar las bandas de las pruebas de la inserción sobre una banda dada."""
 
     @classmethod
     def setUpClass(cls) -> None:
         cls.pit = hand.ce01_pit()
         cls.seat = hand.ce01_seat()
+        cls.stepped = hand.seat(hand.CE01_GUIDE, cls.pit.surface, hand.ce01_grade(), deviation_m=hand.CE01_DEVIATION_M)
 
     def test_the_018_ramps_do_not_fit(self) -> None:
         """RF-032-04, CE-032-01: el caso es uno donde la espiral y el zig-zag de la 018 no caben: el lado más largo del fondo (60 m) no da
@@ -226,42 +232,47 @@ class AxisOnTheFaceTest(unittest.TestCase):
         self.assertLess(float(self.pit.distance(guide).max()), 5 * hand.RUN_M + 10 / SQRT3)
 
     def test_axis_by_hand(self) -> None:
-        """RF-032-04, CE-032-01: el eje asentado a mano: 81 estaciones, 12 vueltas, desvío real 7,0687 m (≤ 8 m), la cota de cada estación la de
-        la rasante en su abscisa (``400 + 0,1·s`` hasta 440 m), la cota tope a 400 m de eje y el eje entero de 414,617 m (lo que pasa de 400 m,
-        a 440 m)."""
+        """RF-032-04, CE-032-01: el eje asentado a mano en la cara general: 81 estaciones, 14 vueltas, desvío real 9,0768 m (≤ 10 m), la cota de
+        cada estación la de la rasante en su abscisa (``400 + 0,1·s`` hasta 440 m), la cota tope a 400 m de eje y el eje entero de 415,668 m
+        (lo que pasa de 400 m, a 440 m)."""
         seat = self.seat
-        self.assertEqual((len(seat.s), seat.iterations), (81, 12))
-        self.assertAlmostEqual(seat.deviation_m, 7.0687, delta=1e-4)
-        self.assertAlmostEqual(seat.length_m, 414.617, delta=1e-3)
+        self.assertEqual((len(seat.s), seat.iterations), (81, 14))
+        self.assertAlmostEqual(seat.deviation_m, 9.0768, delta=1e-4)
+        self.assertAlmostEqual(seat.length_m, 415.668, delta=1e-3)
         self.assertLess(float(np.max(np.abs(seat.z - np.minimum(400.0 + 0.1 * seat.s, 440.0)))), TOL_M)
         self.assertEqual(hand.ce01_grade().crossings([Fraction(440)]), (400,))
 
     def test_band_edge_on_the_contour_and_band_in_cut(self) -> None:
-        """RF-032-04 (DIFF-032a), CE-032-01: en cada estación, la curva de nivel a la cota de la rasante (salvo en una berma), el borde del
-        lado del hueco a 0,5 m de ella hacia la roca y toda la banda (los dos bordes y el eje) en desmonte: ``S ≥ z``."""
+        """RF-032-04 (DIFF-032a y DIFF-032c), CE-032-01: en cada estación, la curva de nivel de la cara general a la cota de la rasante (en
+        todas: también en las bermas), el borde del lado del hueco a 0,5 m de ella hacia la roca y toda la banda (los dos bordes y el eje) en
+        desmonte frente a la corta escalonada sin rampa: ``S ≥ z``."""
         seat = self.seat
-        on_berm = np.isclose((seat.z - hand.FLOOR_Z_M) % hand.HEIGHT_M, 0.0, atol=1e-9)
-        level = self.pit.surface(seat.contour)
-        self.assertLess(float(np.max(np.abs(level[~on_berm] - seat.z[~on_berm]))), 1e-8)
+        self.assertLess(float(np.max(np.abs(hand.ce01_general(seat.contour) - seat.z))), 1e-8)
         self.assertLess(float(np.max(np.abs(np.hypot(*(seat.edge - seat.contour).T) - hand.MARGIN_M))), TOL_M)
         rock_edge = seat.axis + hand.WIDTH_M / 2 * seat.normal
         for points in (seat.edge, seat.axis, rock_edge):
             self.assertTrue(bool(np.all(self.pit.surface(points) >= seat.z - 1e-9)))
 
-    def test_the_seat_jumps_each_berm_it_crosses(self) -> None:
-        """RF-032-04, RF-032-10, CE-032-01: la rasante cruza las bermas 410, 420 y 430 a 100, 200 y 300 m; entre las dos estaciones que
-        las cruzan, la curva de nivel salta la berma (su distancia al fondo crece al menos B = 5 m)."""
-        seat = self.seat
-        distance = self.pit.distance(seat.contour)
-        for level in (410.0, 420.0, 430.0):
-            with self.subTest(berma=level):
-                i = int(np.nonzero((seat.z[:-1] < level) & (seat.z[1:] >= level))[0][0])
-                self.assertGreater(float(distance[i + 1] - distance[i]), hand.BERM_M)
+    def test_the_seat_does_not_jump_the_berms(self) -> None:
+        """RF-032-04 (DIFF-032c), RF-032-10, CE-032-01: la rasante cruza las bermas 410, 420 y 430 a 100, 200 y 300 m. En la cara escalonada
+        (``stepped``), entre las dos estaciones que las cruzan, la curva de nivel salta la berma (su distancia al fondo crece al menos B =
+        5 m): ahí no cabían las curvas de la 017. En la general, no: crece lo que sube la rasante entre ellas por ``a/h`` (menos de 0,6 m)."""
+        for seat, jumps in ((self.stepped, True), (self.seat, False)):
+            distance = self.pit.distance(seat.contour)
+            for level in (410.0, 420.0, 430.0):
+                with self.subTest(berma=level, escalonada=jumps):
+                    i = int(np.nonzero((seat.z[:-1] < level) & (seat.z[1:] >= level))[0][0])
+                    grown = float(distance[i + 1] - distance[i])
+                    if jumps:
+                        self.assertGreater(grown, hand.BERM_M)
+                    else:
+                        self.assertAlmostEqual(grown, float(seat.z[i + 1] - seat.z[i]) / hand.GENERAL_SLOPE, delta=1e-9)
+                        self.assertLess(grown, 0.6)
 
     def test_engine_axis(self) -> None:
-        """RF-032-04, CE-032-01: el eje del motor, sobre la cara exacta de la corta, a ≤ 1 mm del de a mano en planta y en cota, con las mismas
-        81 estaciones, el mismo lado de la roca, el mismo desvío real (7,0687 m) y la misma longitud (414,617 m); y lo mismo el borde, la curva
-        de nivel y el desvío por estación."""
+        """RF-032-04, CE-032-01: el eje del motor, sobre la cara general exacta de la corta, a ≤ 1 mm del de a mano en planta y en cota, con las
+        mismas 81 estaciones, el mismo lado de la roca, el mismo desvío real (9,0768 m) y la misma longitud (415,668 m); y lo mismo el borde, la
+        curva de nivel y el desvío por estación."""
         found = engine_seat()
         seat = self.seat
         self.assertEqual((len(found.s), found.rock), (81, "right"))
@@ -273,48 +284,101 @@ class AxisOnTheFaceTest(unittest.TestCase):
         self.assertAlmostEqual(found.length_m, seat.length_m, delta=MM)
 
     def test_engine_axis_on_the_project_grid(self) -> None:
-        """RF-032-04, CE-032-01, N-4: sobre la cara **de la rejilla** (0,5 m, interpolación bilineal entre centros de celda), el eje se aparta
-        del de a mano lo que la rejilla redondea las aristas de la cara: ≤ 2 cm (medido: 1,28 cm) en las estaciones cuya rasante está a más de
-        una celda en altura (``dx·tan α``) de la cota de una berma, y ≤ ``√2·dx`` (medido: 0,64 m) en las 17 de 81 que no: allí el asiento salta
-        la berma (del pie de un banco al del de encima) y la rejilla no sabe dónde está el pie dentro de la celda. **No es el 1 mm de
-        CE-032-01**, que se cumple con la cara exacta (prueba anterior); la cifra es para la sesión principal y Samuel."""
+        """RF-032-04, CE-032-01: sobre la cara general **de la rejilla** (0,5 m, interpolación bilineal entre centros de celda; la de
+        ``grid_face``), el eje se aparta del de a mano ≤ 1 cm (medido: 4,9 mm) salvo en la estación 0, donde la cara general dobla en el borde
+        del fondo y la rejilla no sabe dónde dentro de la celda: ≤ ``dx/2`` (medido: 0,25 m); la cota, ≤ 1 cm (medido: 4,5 mm). **No es el
+        1 mm de CE-032-01**, que se cumple con la cara exacta (prueba anterior) y con la que ``general_face`` construye con las polilíneas
+        (``test_pit_guide_seat``); en la escalonada, la rejilla apartaba el eje hasta ``√2·dx`` donde saltaba una berma."""
         grid_mod = import_geoblender("gis.grid")
         axis = import_geoblender("design.pit_guide_axis")
         step = 0.5
         grid = grid_mod.Grid(-80.0, 200.0, step, step, 440, 500)
         xx, yy = grid.centers()
-        found = engine_seat(face=axis.grid_face(self.pit.surface(np.stack([xx, yy], axis=-1)), grid))
+        found = engine_seat(face=axis.grid_face(hand.ce01_general(np.stack([xx, yy], axis=-1)), grid))
         seat = self.seat
         apart = np.hypot(*(found.axis - seat.axis).T)
-        from_berm = np.abs((seat.z - hand.FLOOR_Z_M + hand.HEIGHT_M / 2) % hand.HEIGHT_M - hand.HEIGHT_M / 2)
-        near = from_berm < step * hand.TAN_FACE
-        self.assertEqual(int(np.count_nonzero(near)), 17)
-        self.assertLess(float(apart[~near].max()), 0.02)
-        self.assertLess(float(apart[near].max()), math.sqrt(2.0) * step)
-        self.assertLess(float(np.max(np.abs(found.z - seat.z))), 0.03)
+        self.assertLess(float(apart[1:].max()), 0.01)
+        self.assertLessEqual(float(apart[0]), step / 2 + 1e-9)
+        self.assertLess(float(np.max(np.abs(found.z - seat.z))), 0.01)
+
+    def test_engine_end_to_end(self) -> None:
+        """RF-032-04, RF-032-05, RF-032-09, RF-032-10, RF-032-16, RF-032-18, CE-032-01 **de principio a fin** (T30): guía → asiento en la cara
+        general → curvas → rasante → banda → celdas de 0,5 m → inserción «ampliar» en la corta escalonada sin rampa (con el anillo) →
+        comprobaciones. El eje asentado, a ≤ 1 mm del de a mano; las curvas de la 017 caben sin bajar de Rmín (29, la menor de 16,07 m); el eje
+        con curvas llega a 440 m; **ninguna cara** de lo que cambia pasa de α (salvo redondeo); **cada berma que cruza entronca** a su cota (410,
+        420 y 430 m, y la de 440 m donde acaba): lo llano a esa cota fuera de la banda es una sola pieza con las celdas de la banda a esa cota
+        (≥ 99,5 % de sus celdas) y cada trozo grande la toca; y ni terraplén ni bermas estrechas (``check`` no da ningún hallazgo); fuera de la
+        ventana nada cambia."""
+        axis_mod = import_geoblender("design.pit_guide_axis")
+        insert = import_geoblender("design.pit_guide_insert")
+        report = import_geoblender("design.pit_guide_report")
+        grid_mod = import_geoblender("gis.grid")
+        guide = engine_guide(hand.CE01_GUIDE, hand.FLOOR_Z_M, hand.CE01_TOP_Z_M)
+        seat = axis_mod.seat(guide, hand.ce01_general, gradient_pct=float(hand.GRADIENT) * 100.0, deviation_m=hand.CE01_DEVIATION_M,
+                             margin_m=hand.MARGIN_M, half_width_m=hand.WIDTH_M / 2, mode="widen", station_m=hand.STATION_M)
+        self.assertLess(largest(seat.axis, self.seat.axis), MM)
+        self.assertLess(largest(seat.z, self.seat.z), MM)
+        profile = engine_profile()
+        curved = axis_mod.fit_curves(guide, seat, profile, margin_m=hand.MARGIN_M, layer="ce_032_01")
+        self.assertEqual(curved.curve_count, 29)
+        self.assertGreaterEqual(curved.min_radius_m, hand.CE01_RMIN_M)
+        axis = axis_mod.guide_axis(guide, curved, profile, gradient_pct=float(hand.GRADIENT) * 100.0)
+        self.assertAlmostEqual(float(axis.z[-1]), hand.CE01_TOP_Z_M, delta=TOL_M)
+        band = axis_mod.band_of(axis, half_width_m=hand.WIDTH_M / 2, rocks=seat.rocks)
+        dx = 0.5
+        grid = grid_mod.Grid(-90.0, 190.0, dx, dx, 540, 560)
+        xx, yy = grid.centers()
+        surface = self.pit.surface(np.stack([xx, yy], axis=-1))
+        terrain = np.full(grid.shape, self.pit.terrain_z)
+        found_cells = axis_mod.band_cells(band, grid)
+        found = insert.insert(surface, grid, found_cells.level, rows=found_cells.rows, cols=found_cells.cols, mode="widen",
+                              height_m=hand.HEIGHT_M, tan_face=hand.TAN_FACE, berm_m=hand.BERM_M, anchor_m=hand.FLOOR_Z_M,
+                              rings=found_cells.rings, terrain=terrain, hollow=found_cells.hollow)
+        self.assertLessEqual(cells.steepest(found.surface, dx, found.surface != surface), hand.TAN_FACE * (1.0 + 1e-12))
+        levels = np.full(grid.shape, np.nan)
+        levels[found_cells.rows, found_cells.cols] = np.where(found_cells.inside, found_cells.level, np.nan)
+        in_band = np.isfinite(levels)
+        for level in (410.0, 420.0, 430.0, 440.0):
+            with self.subTest(berma=level):
+                berm = (np.abs(found.surface - level) <= 1e-9) & ~in_band
+                joint = in_band & (np.abs(levels - level) <= float(hand.GRADIENT) * dx * math.sqrt(2.0))
+                self.assertTrue(bool(joint.any()))
+                whole = cells.components(berm | joint)
+                joined = berm & (whole == whole[tuple(np.argwhere(joint)[0])])
+                self.assertGreater(int(np.count_nonzero(joined)), 0.995 * int(berm.sum()))
+                labels = cells.components(berm)
+                sizes = np.bincount(labels.ravel())[1:]
+                for number in np.nonzero(sizes > 0.01 * sizes.sum())[0]:
+                    self.assertTrue(bool(np.any(cells.grown(labels == number + 1) & joint)))
+        berms = tuple((bench, hand.FLOOR_Z_M + bench * hand.HEIGHT_M) for bench in range(1, hand.BENCHES))
+        self.assertEqual(report.check(band, found_cells, found, grid, start=surface, terrain=terrain, tolerance_m=hand.CE04_TOLERANCE_M,
+                                      berm_m=hand.BERM_M, berms=berms), ())
+        outside = np.ones(surface.shape, dtype=bool)
+        outside[found.rows, found.cols] = False
+        self.assertTrue(np.array_equal(found.surface[outside], surface[outside]))
 
     def test_engine_insertion(self) -> None:
         """RF-032-09, RF-032-10, CE-032-01: la inserción «ampliar» del motor sobre **una banda dada** que cruza la berma de 410 m: la
-        del eje asentado a mano de este caso entre 60 y 140 m de eje (de 406 a 414 m; las piezas de ``hand.axis_pieces``, W = 8 m), en
+        del eje asentado a mano en la cara escalonada de este caso (``stepped``) entre 60 y 140 m de eje (de 406 a 414 m; las piezas de
+        ``hand.axis_pieces``, W = 8 m), en
         celdas de 0,5 m sobre la cara exacta de la corta. **Cada celda** (una de cada nueve, por el coste del oráculo) está a ≤ ``tan α·√2·dx``
         de la inserción continua del oráculo (``pit_guide_cells.continuous_insertion``: el escalón de la 013 del cono de ``hand.inserted``
-        por cada tramo entre bermas, sin bajar de la cara de α desde la banda; medido: 0,90 m, porque la cara del motor arranca en el centro
+        por cada tramo entre bermas, sin bajar de la cara de α desde la banda; medido: 1,02 m, porque la cara del motor arranca en el centro
         de la celda de la banda y no en el borde del polígono); **ninguna cara** de lo que cambia pasa de α (salvo redondeo); la berma de
         410 m **entronca** con la rampa donde su rasante está a esa cota (a menos de ``g·dx·√2``) y sigue entera con su ancho (sin un círculo
         de ``B/2 − dx``, una sola pieza a menos de ``B/2 + dx`` del entronque; y la comprobación del motor, T12, RF-032-18, no da ninguna
         berma estrecha); fuera de la ventana nada cambia; y el desmonte de más se queda
-        corto un 2,9 % frente al continuo en esas celdas (media celda por la altura de la pared).
+        corto un 2,7 % frente al continuo en esas celdas (media celda por la altura de la pared).
 
         **Con el anillo** (T10: el borde de las piezas con su cota, ``rings``; las celdas de fuera de la banda a ``RING_CELLS`` celdas de él,
         con su valor exacto, partido por las cotas de berma), lo mismo, y además cada celda a menos de 0,1 m de la inserción continua
-        (medido: 0,074 m, junto a los extremos de la banda) y el desmonte de más, el continuo a ≤ 0,1 % (medido: −0,055 %).
+        (medido: 0,082 m, junto a los extremos de la banda) y el desmonte de más, el continuo a ≤ 0,1 % (medido: −0,067 %).
 
-        **No es aún CE-032-01 de principio a fin** (guía → asiento → curvas → rasante → banda → inserción): el eje asentado en la cara
-        escalonada salta cada berma y no admite las curvas de la 017 (N-9, ``BermJumpTest``); esa comparación llega con la convergencia de la
-        DIFF-032c, que asienta en la cara general."""
+        CE-032-01 **de principio a fin** (guía → asiento en la cara general → curvas → rasante → banda → inserción), en
+        :meth:`test_engine_end_to_end` (T30)."""
         insert = import_geoblender("design.pit_guide_insert")
         grid_mod = import_geoblender("gis.grid")
-        seat = self.seat
+        seat = self.stepped
         part = (seat.s >= 60.0) & (seat.s <= 140.0)
         pieces = cells.split_at_levels(hand.axis_pieces(seat.axis[part], seat.z[part]), [410.0, 420.0])
         dx = 0.5
@@ -378,17 +442,18 @@ class AxisOnTheFaceTest(unittest.TestCase):
 
     def test_engine_figures(self) -> None:
         """RF-032-19, RF-032-20, CE-032-01: las cifras del motor sobre **la banda dada** de :meth:`test_engine_insertion` (con el anillo, en
-        celdas de 0,5 m; de principio a fin, con la convergencia de la DIFF-032c): el desmonte de más de cada banco (del de 400 m al de 450 m)
+        celdas de 0,5 m): el desmonte de más de cada banco (del de 400 m al de 450 m)
         y su total, los de la inserción continua del oráculo (``pit_guide_cells.continuous_insertion`` en las celdas a menos de tres de las que
-        cambian, repartida con ``bench_volumes``) a ≤ 0,1 % (medido: −0,044 a −0,064 %); ni terraplén, ni caballón, ni nada dejado; y el
+        cambian, repartida con ``bench_volumes``) a ≤ 0,1 % (medido: −0,055 a −0,080 %); ni terraplén, ni caballón, ni nada dejado; y el
         retranqueo de la coronación, ``W + margen`` = 8,5 m (cada banco de encima retrocede eso) a ≤ ``√2·dx`` (medido: 9,01 m, centro a
-        centro de celda). El desvío real (7,0687 m) y la longitud del eje (414,617 m) del asiento, en :meth:`test_engine_axis`."""
+        centro de celda). La banda dada es la del asiento en la cara escalonada (``stepped``), donde el borde del hueco va en la cara de cada
+        banco; el desvío real y la longitud del eje del asiento en la cara general, en :meth:`test_engine_axis`."""
         insert = import_geoblender("design.pit_guide_insert")
         report = import_geoblender("design.pit_guide_report")
         pit_surface = import_geoblender("design.pit_surface")
         morphology = import_geoblender("design.morphology")
         grid_mod = import_geoblender("gis.grid")
-        seat = self.seat
+        seat = self.stepped
         part = (seat.s >= 60.0) & (seat.s <= 140.0)
         pieces = cells.split_at_levels(hand.axis_pieces(seat.axis[part], seat.z[part]), [410.0, 420.0])
         dx = 0.5
@@ -419,33 +484,34 @@ class AxisOnTheFaceTest(unittest.TestCase):
 
 
 class ShiftedGuideTest(unittest.TestCase):
-    """CE-032-02: el primer tramo de la guía de CE-032-01 (50 m, paralelo al lado sur del fondo, a 6 m) desplazado hacia el hueco."""
+    """CE-032-02: el primer tramo de la guía de CE-032-01 (50 m, paralelo al lado sur del fondo, a 6 m) desplazado hacia el hueco, asentado
+    en la cara general de la corta (DIFF-032c): allí, el plano ``400 + (h/a)·D``."""
 
     def test_shifted_3_m_gives_the_same_axis(self) -> None:
-        """RF-032-04, CE-032-02: desplazado 3 m (dentro del desvío de 8 m) da el mismo eje a ≤ 10⁻⁹ m: el de la forma cerrada de la cara plana,
-        con el eje a ``4,5 + (z − 400)/tan α`` del pie y ``s = q·σ``."""
+        """RF-032-04, CE-032-02: desplazado 3 m (dentro del desvío de 10 m) da el mismo eje a ≤ 10⁻⁹ m: el de la forma cerrada de la cara
+        general plana, con el eje a ``4,5 + (z − 400)·a/h`` del pie y ``s = q·σ``, ``q = 1/√(1 − (g·a/h)²)``."""
         base = hand.ce01_seat(hand.ce02_guide(0.0))
         moved = hand.ce01_seat(hand.ce02_guide(hand.CE02_SHIFT_OK_M))
         self.assertLess(float(np.max(np.abs(base.axis - moved.axis))), TOL_M)
         self.assertLess(float(np.max(np.abs(base.z - moved.z))), TOL_M)
-        s, z, offset = hand.plane_seat_by_formula(base.sigma, z_start=400.0, offset0_m=-1.5)
+        s, z, offset = hand.plane_seat_by_formula(base.sigma, z_start=400.0, offset0_m=-1.5, tan_face=hand.GENERAL_SLOPE)
         self.assertLess(float(np.max(np.abs(base.s - s))), TOL_M)
         self.assertLess(float(np.max(np.abs(base.offset - offset))), TOL_M)
-        self.assertLess(float(np.max(np.abs(base.axis[:, 1] + 4.5 + (z - 400.0) / SQRT3))), TOL_M)
+        self.assertLess(float(np.max(np.abs(base.axis[:, 1] + 4.5 + (z - 400.0) / hand.GENERAL_SLOPE))), TOL_M)
 
     def test_shifted_beyond_the_deviation_is_rejected(self) -> None:
         """RF-032-04, CE-032-02: desplazado 12 m, se rechaza en la última estación, (55, 6), con el desvío que haría falta:
-        ``10,5 + 5·q/tan α`` = 13,3916 m."""
+        ``10,5 + 5·q·a/h`` = 15,9183 m."""
         with self.assertRaises(hand.SeatRejected) as caught:
             hand.ce01_seat(hand.ce02_guide(hand.CE02_SHIFT_FAR_M))
         self.assertEqual(caught.exception.station, 10)
         self.assertEqual(tuple(caught.exception.point), (55.0, 6.0))
-        self.assertAlmostEqual(caught.exception.needed_m, 10.5 + 5.0 * hand.DRIFT_Q / SQRT3, delta=TOL_M)
-        self.assertAlmostEqual(caught.exception.needed_m, 13.3916, delta=1e-4)
+        self.assertAlmostEqual(caught.exception.needed_m, 10.5 + 5.0 * hand.GENERAL_DRIFT_Q / hand.GENERAL_SLOPE, delta=TOL_M)
+        self.assertAlmostEqual(caught.exception.needed_m, 15.9183, delta=1e-4)
 
     def test_engine(self) -> None:
         """RF-032-04, CE-032-02: el motor da, con la guía desplazada 3 m, el mismo eje que sin desplazar y que el de a mano (≤ 1 mm en planta y
-        en cota); desplazada 12 m, el rechazo en la estación 10, (55, 6), con el desvío que haría falta, 13,3916 m (≤ 1 mm), y el máximo, 8 m."""
+        en cota); desplazada 12 m, el rechazo en la estación 10, (55, 6), con el desvío que haría falta, 15,9183 m (≤ 1 mm), y el máximo, 10 m."""
         messages = import_geoblender("design.messages")
         base = engine_seat(hand.ce02_guide(0.0))
         moved = engine_seat(hand.ce02_guide(hand.CE02_SHIFT_OK_M))
@@ -460,7 +526,7 @@ class ShiftedGuideTest(unittest.TestCase):
         self.assertEqual(error.code, "des.pit_guide_deviation")
         self.assertEqual(error.value, hand.CE01_DEVIATION_M)
         self.assertEqual((error.values["station"], error.values["x"], error.values["y"]), (10, 55.0, 6.0))
-        self.assertAlmostEqual(error.values["needed"], 10.5 + 5.0 * hand.DRIFT_Q / SQRT3, delta=MM)
+        self.assertAlmostEqual(error.values["needed"], 10.5 + 5.0 * hand.GENERAL_DRIFT_Q / hand.GENERAL_SLOPE, delta=MM)
 
 
 class SwitchbackLandingTurnoutTest(unittest.TestCase):
@@ -684,31 +750,36 @@ class FillAndOutsideTest(unittest.TestCase):
 
 
 class InsideTest(unittest.TestCase):
-    """CE-032-05: la rampa «dentro» en la pared de un banco (terreno a 410 m), de 400 a 408 m al 10 %, sin margen."""
+    """CE-032-05: la rampa «dentro» en la pared de un banco (terreno a 410 m), de 400 a 408 m al 10 %, con el margen de 0,5 m hacia el hueco
+    (DIFF-032b, spec 0.4; la cara general de un banco es la pared misma)."""
 
     def test_volumes_by_hand(self) -> None:
-        """RF-032-11, CE-032-05: no excava nada (0 m³) y deja 2.696,1 m³: los ``W·g·L²/2`` = 2.560 m³ de la cara trasladada ``W`` hacia el
-        hueco a lo largo de la rampa y el cono de su extremo; convergido a ≤ 10⁻⁴."""
+        """RF-032-11, CE-032-05: no excava nada (0 m³) y deja 2.856,87 m³: los ``(W + margen)·g·L²/2`` = 2.720 m³ de la cara trasladada
+        ``W`` más el margen hacia el hueco a lo largo de la rampa, la cuña entre el borde de la roca y la pared y el cono de su extremo;
+        convergido a ≤ 10⁻⁶ (con 0,05 m; con 0,2 m, a 2·10⁻⁴: la cuña del margen pide más que la cara). Sin margen (la spec 0.3),
+        2.696,1 m³."""
         cut, left = hand.ce05_volumes_m3(0.1)
-        _, coarse = hand.ce05_volumes_m3(0.2)
+        _, fine = hand.ce05_volumes_m3(0.05)
         self.assertEqual(cut, 0.0)
-        self.assertAlmostEqual(left, 2696.1, delta=0.05)
-        self.assertLess(abs(left / coarse - 1.0), 1e-4)
-        self.assertGreater(left, hand.WIDTH_M * float(hand.GRADIENT) * 80.0 ** 2 / 2)
+        self.assertAlmostEqual(left, 2856.87, delta=0.01)
+        self.assertLess(abs(left / fine - 1.0), 1e-6)
+        self.assertGreater(left, (hand.WIDTH_M + hand.CE05_MARGIN_M) * float(hand.GRADIENT) * 80.0 ** 2 / 2)
+        self.assertAlmostEqual(hand.ce05_volumes_m3(0.1, margin_m=0.0)[1], 2696.1, delta=0.05)
 
     def test_engine(self) -> None:
-        """RF-032-11, RF-032-20, CE-032-05: de principio a fin (guía → asiento «dentro» → eje → banda → celdas → inserción → cifras), el motor
-        no excava fuera de la corta sin rampa (0 m³, por debajo del volumen de media celda por la altura del banco), no retranquea la
-        coronación y deja el volumen de a mano (2.696,1 m³) a ≤ 0,1 % en celdas de 1, 0,5 y 0,25 m (medido: −0,041, −0,017 y −0,004 %), sin
-        terraplén; la rampa, 80 m al 10 %."""
+        """RF-032-11, RF-032-20, CE-032-05: de principio a fin (guía → asiento «dentro» con el margen hacia el hueco → eje → banda → celdas →
+        inserción → cifras), el motor no excava fuera de la corta sin rampa (0 m³, por debajo del volumen de media celda por la altura del
+        banco), no retranquea la coronación y deja el volumen de a mano (2.856,87 m³) a ≤ 0,1 % en celdas de 0,5 y 0,25 m (medido: −0,016 y
+        −0,003 %), sin terraplén; la rampa, 80 m al 10 %. En celdas de 1 m, a ≤ 1 % (medido: −0,63 %): la cuña de 0,25 m entre el borde de la
+        roca y la pared (8,7 m³) es más estrecha que la celda y sus centros caen en el borde de la banda."""
         _cut, left = hand.ce05_volumes_m3(0.1)
-        for dx in (1.0, 0.5, 0.25):
+        for dx, tolerance in ((1.0, 1e-2), (0.5, 1e-3), (0.25, 1e-3)):
             with self.subTest(celda=dx):
                 values = Inside1Bench(dx).figures().values
                 self.assertLessEqual(values["des.pit_guide_cut_m3"], dx * dx / 2.0 * hand.HEIGHT_M)
                 self.assertEqual((values["des.pit_guide_cut_m3"], values["des.pit_guide_setback_m"], values["des.pit_guide_fill_m3"]),
                                  (0.0, 0.0, 0.0))
-                self.assertLess(abs(values["des.pit_guide_left_m3"] / left - 1.0), 1e-3)
+                self.assertLess(abs(values["des.pit_guide_left_m3"] / left - 1.0), tolerance)
                 self.assertAlmostEqual(values["des.pit_guide_ramp_m"], 80.0, delta=MM)
 
 

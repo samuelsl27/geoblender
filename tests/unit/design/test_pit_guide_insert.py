@@ -301,9 +301,9 @@ class InsideTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.pieces, _window = hand.ce05_pieces()
+        cls.pieces, _window = hand.ce05_pieces(margin_m=0.0)
         cls.wall = hand.CE03_BENCH_WALL
-        _cut, cls.left_by_hand = hand.ce05_volumes_m3(0.1)
+        _cut, cls.left_by_hand = hand.ce05_volumes_m3(0.1, margin_m=0.0)
         cls.cases = {}
         for dx in (1.0, 0.5, 0.25):
             grid = make_grid(dx, west=-30.0, north=20.0, width=150.0, height=50.0)

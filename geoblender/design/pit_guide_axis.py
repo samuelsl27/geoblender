@@ -1,27 +1,33 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """El eje de una rampa por guía (spec 032; HU-032-1; plan 032 §5.3.1 y §5.4): por ahora, **el asiento en la cara** (T04; RF-032-04 con la
-DIFF-032a; A2), **las curvas horizontales** (T05; RF-032-05; A3), **la rasante** con sus rellanos y acuerdos y la comprobación del eje 3D
+DIFF-032a; A2), en la **cara general** y con el margen de cada modo (T30; la DIFF-032c y la DIFF-032b de la spec 0.4), **las curvas horizontales** (T05; RF-032-05; A3), **la rasante** con sus rellanos y acuerdos y la comprobación del eje 3D
 de la 017 (T06; RF-032-06 a 08; A4), **la revuelta en rellano** (T07; RF-032-13 y 15; A4), en bombilla donde el arco único no cabe (T29), y
 **la banda** (T08; RF-032-14; A5).
 
-**El asiento** (:func:`seat`). La cara es la superficie de la corta **sin rampas por guía** (H-1), una función de los puntos en planta
-(:data:`Face`; la de la rejilla del proyecto, :func:`grid_face`, por interpolación bilineal entre centros de celda, la misma regla que la 017).
+**La cara** (:data:`Face`, una función de los puntos en planta) es la **cara general** de la corta **sin rampas por guía** (H-1; RF-032-04 con
+la DIFF-032c, spec 0.4): la superficie reglada que une los **pies** de los bancos en «ampliar» (la escalonada queda toda por encima: la banda,
+en desmonte) y la que une las **crestas** en «dentro» (la escalonada queda toda por debajo: la banda, sobre lo que se deja). Es lisa: en la
+escalonada, el asiento saltaba cada berma que cruzaba (del pie de un banco al del de encima, en un tramo de ``w`` m) y en ese salto no cabía
+Rmín (T05). :func:`general_face` la construye con las polilíneas de los pies (y la coronación) o del pie del fondo y las crestas de la corta
+de la 018, reglada entre cada dos (con la distancia exacta a cada polilínea, arista a arista). :func:`grid_face`, la de una superficie de la
+rejilla por interpolación bilineal entre centros de celda (la regla de la 017; el frente de un avance).
+
+**El asiento** (:func:`seat`).
 En cada **estación** de la guía (``0, w, 2w, …`` y la última en su extremo, ``road_axis.stations_for`` de la 017) se busca por la **normal** de
 la guía (la del tramo; en un vértice, la bisectriz de las de sus dos tramos) el punto ``c`` de la curva de nivel de la cara a la cota de la
 rasante: el último punto de la normal, yendo hacia la roca, con la cara a esa cota o por debajo antes de pasarla (en una berma a su cota, el pie
 del banco de encima), y de los cruces que haya, el que deja el eje más cerca de la guía; barrido de :data:`SCAN_M` y bisección. Con la DIFF-032a:
 
-- en «ampliar» (``widen``), el **borde de la banda del lado del hueco** queda en ``c`` desplazado el margen hacia la roca, y el eje, a ``W/2``
-  más allá, hacia la roca: toda la banda en desmonte;
-- en «dentro» (``inside``), el **borde del lado de la roca** queda en ``c`` desplazado el margen (hacia la roca, la lectura literal de
-  RF-032-04; pendiente de Samuel, N-3: el sentido del margen de cada modo está **solo** en :data:`MARGIN_TOWARD_ROCK`), y el eje, a ``W/2``
-  hacia el hueco.
+- en «ampliar» (``widen``), el **borde de la banda del lado del hueco** queda en ``c`` desplazado el margen **hacia la roca**, y el eje, a
+  ``W/2`` más allá, hacia la roca: toda la banda en desmonte;
+- en «dentro» (``inside``), el **borde del lado de la roca** queda en ``c`` desplazado el margen **hacia el hueco** (DIFF-032b: hacia la roca
+  excavaría la franja del margen), y el eje, a ``W/2`` más allá, hacia el hueco. El sentido del margen de cada modo está **solo** en
+  :data:`MARGIN_TOWARD_ROCK`.
 
 La abscisa del eje es la longitud de la poligonal de sus puntos por las estaciones, y la cota, la de la rasante en esa abscisa
 (``z₀ + g·s`` hasta la cota tope y luego la tope; los rellanos, las revueltas y los acuerdos, T06 y T07). Como la rasante depende de la longitud
 y la longitud del asiento, se itera guía → asiento → longitud → rasante hasta que ninguna abscisa se mueve más de :data:`CONVERGED_M` (1 mm),
-con un tope de :data:`MAX_ITERATIONS` vueltas. **Al cruzar la cota de una berma, el asiento salta la berma** (del pie de un banco al del de
-encima) en el tramo de ``w`` m que la cruza: es lo que recoge el oráculo de la T01 con la misma regla de estaciones (N-4).
+con un tope de :data:`MAX_ITERATIONS` vueltas; el oráculo de la T01 usa la misma regla de estaciones.
 
 **La roca** es el lado de la guía hacia el que sube la cara (la media, en las estaciones, de la cara a un lado menos la cara al otro, a la
 distancia de búsqueda): la rampa no tiene un parámetro de lado.
@@ -39,9 +45,9 @@ perfil de pista; RF-017-13 y 14): el radio baja al que cabe si las tangentes no 
 es menor que Rmín, rechazo con el mensaje de la 017 (``des.road_radius_below_min``, con la capa de la guía, la rampa, el perfil, el vértice
 del eje asentado —su estación más uno—, los tramos, el radio que cabría y el lugar): **no baja de Rmín**. ``road_axis.plan_of_line`` da, en
 cada estación del eje con curvas, la abscisa del eje asentado que le corresponde y su cota. Un **vértice de revuelta** no se redondea aquí
-(A4, T07): el eje se parte en la estación más cercana al vértice de la guía y cada tramo se forma aparte. **Al cruzar una berma** el eje
-asentado la salta en un tramo de ``w`` m (N-4): la simplificación a ``margin_m/2`` no borra ese salto, y si en él no cabe Rmín, se rechaza
-como cualquier otro vértice.
+(A4, T07): el eje se parte en la estación más cercana al vértice de la guía y cada tramo se forma aparte. En una cara escalonada (no la
+general) el eje asentado salta cada berma en un tramo de ``w`` m: la simplificación a ``margin_m/2`` no borra ese salto, y si en él no cabe
+Rmín, se rechaza como cualquier otro vértice.
 
 **La rasante** (:func:`level_line`, :func:`guide_axis`; A4). Sobre la abscisa del eje: ``z₀ + g·s`` fuera de los rellanos; cada rellano
 intermedio, horizontal y de su longitud, desde donde la rasante alcanza su cota (o desde su abscisa, si se dio así), en el orden de sus
@@ -79,7 +85,9 @@ el **rellano final**, el ancho pedido (lo que pasa de ``W``, del lado de la roca
 de esos tramos y las intercaladas en los arcos (:data:`ARC_STEP_DEG`), con una estación **repetida** donde el ancho cambia de golpe (el de
 antes y el de después). Los bordes, con ``pit_ramp.Band`` (horizontales en su anchura, a la cota de la rasante); el polígono, con
 ``pit_band.band_polygon`` sin margen; las celdas, las de **centro dentro** (D-16 de la 013) con la cota de la rasante en la abscisa de su punto
-más próximo del eje (``quarry.axis_abscissa``, la regla de los corredores de la 014) y, en un apartadero, la suya. Rechazo:
+más próximo del eje (``quarry.axis_abscissa``, la regla de los corredores de la 014; donde esa regla no la da —la unión redonda de fuera
+de un vértice antes del plano del principio del eje o después del de su final, que en un eje que da la vuelta cae en medio de la banda—, la
+del punto más próximo de su poligonal, T30) y, en un apartadero, la suya. Rechazo:
 ``des.pit_guide_turnout_place`` (el apartadero que no cabe entero en un tramo del eje entre sus extremos y las revueltas).
 
 **El borde de la banda con su cota** (``BandCells.rings``; A6 y A7). La inserción siembra también un anillo de celdas justo fuera de la
@@ -126,6 +134,7 @@ __all__ = [
     "ARC_STEP_DEG",
     "BAND_SIDES",
     "CONVERGED_M",
+    "FACE_CELL_M",
     "ISLAND_RAYS",
     "MARGIN_TOWARD_ROCK",
     "MAX_ITERATIONS",
@@ -147,6 +156,7 @@ __all__ = [
     "check_switchback_vertices",
     "check_switchbacks",
     "fit_curves",
+    "general_face",
     "grid_face",
     "guide_axis",
     "level_line",
@@ -165,9 +175,9 @@ SCAN_M = 0.25
 """El paso (m) del barrido de la normal con que se busca la curva de nivel antes de la bisección."""
 REACH_EXTRA_M = 10.0
 """Lo que se busca por la normal (m) más allá del desvío máximo y del desplazamiento del eje, para decir el desvío que haría falta."""
-MARGIN_TOWARD_ROCK: Mapping[str, float] = MappingProxyType({"widen": 1.0, "inside": 1.0})
-"""El sentido del margen de cada modo (+1 hacia la roca, −1 hacia el hueco): **hacia la roca en los dos**, como dice RF-032-04 (0.3). En
-«dentro» está pendiente de Samuel (N-3: la propuesta es hacia el hueco); es el único sitio que cambiar."""
+MARGIN_TOWARD_ROCK: Mapping[str, float] = MappingProxyType({"widen": 1.0, "inside": -1.0})
+"""El sentido del margen de cada modo (+1 hacia la roca, −1 hacia el hueco; RF-032-01 y 04 con la DIFF-032b, spec 0.4): hacia la roca en
+«ampliar» (toda la banda en desmonte) y hacia el hueco en «dentro» (la banda sobre lo que se deja, sin excavar la franja del margen)."""
 _BISECTIONS = 40
 """Las bisecciones del cruce: ``SCAN_M/2⁴⁰`` < 10⁻¹² m."""
 _VERTEX_TOL_M = 1e-9
@@ -221,6 +231,137 @@ def grid_face(surface: np.ndarray, grid: Grid) -> Face:
     def face(points: np.ndarray) -> np.ndarray:
         p = np.asarray(points, dtype=np.float64)
         return sample_terrain(values, grid, p[..., 0], p[..., 1])
+
+    return face
+
+
+_FACE_CHUNK = 4096
+"""Los puntos que se miden de una vez contra todos los tramos de una poligonal (la memoria de las distancias, puntos × tramos)."""
+FACE_CELL_M = 8.0
+"""El lado (m) de las celdas con que :func:`general_face` indexa cada polilínea: en cada celda, solo los tramos que pueden ser el más
+próximo de alguno de sus puntos."""
+
+
+class _Ring:
+    """Una polilínea cerrada de la cara general, local y sin tramos nulos, con su índice por celdas de :data:`FACE_CELL_M` (perezoso: cada
+    celda se mide la primera vez que un punto cae en ella). En cada celda, desde su centro ``c``: la distancia ``d_c`` a la polilínea, si
+    ``c`` está dentro y los tramos a ``d_c + 2·h`` de ``c`` como mucho (``h``, media diagonal): el más próximo de cualquier punto de la celda
+    está entre ellos (``d(p) ≤ d_c + h``). Si ``d_c > h`` la polilínea no entra en la celda y todos sus puntos están dentro o fuera como
+    ``c``. Dentro o fuera de un punto, por el **tramo más próximo**: a la izquierda de él en un anillo antihorario (a la derecha en uno
+    horario) si el más próximo cae dentro del tramo; en un vértice, dentro si el vértice es entrante."""
+
+    def __init__(self, local: np.ndarray) -> None:
+        step = np.roll(local, -1, axis=0) - local
+        keep = (step * step).sum(axis=1) > 0.0
+        self.start = local[keep]
+        self.step = np.roll(self.start, -1, axis=0) - self.start
+        self.length2 = (self.step * self.step).sum(axis=1)
+        x, y = self.start[:, 0], self.start[:, 1]
+        self.orient = 1.0 if float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))) > 0.0 else -1.0
+        before = np.roll(self.step, 1, axis=0)
+        self.turn = self.orient * (before[:, 0] * self.step[:, 1] - before[:, 1] * self.step[:, 0])
+        self.cells: dict[tuple[int, int], tuple[float, bool, np.ndarray]] = {}
+
+    def _nearest(self, points: np.ndarray, edges: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """``(distancia, dentro)`` de cada punto ``(n, 2)`` con los tramos ``edges`` (índices; el más próximo está entre ellos)."""
+        start, step, length2 = self.start[edges], self.step[edges], self.length2[edges]
+        rel = points[:, None, :] - start[None, :, :]
+        u = np.clip((rel[..., 0] * step[:, 0] + rel[..., 1] * step[:, 1]) / length2, 0.0, 1.0)
+        gap = np.hypot(rel[..., 0] - u * step[:, 0], rel[..., 1] - u * step[:, 1])
+        best = np.argmin(gap, axis=1)
+        pick = np.arange(len(points))
+        k, at = edges[best], u[pick, best]
+        side = self.orient * (self.step[k, 0] * (points[:, 1] - self.start[k, 1]) - self.step[k, 1] * (points[:, 0] - self.start[k, 0]))
+        vertex = np.where(at >= 1.0, (k + 1) % len(self.start), k)
+        corner = (at <= 0.0) | (at >= 1.0)
+        turn = self.turn[vertex]
+        inside = np.where(corner & (turn != 0.0), turn < 0.0, side > 0.0)
+        return gap[pick, best], inside
+
+    def _cell(self, key: tuple[int, int]) -> tuple[float, bool, np.ndarray]:
+        found = self.cells.get(key)
+        if found is None:
+            centre = (np.array(key, dtype=np.float64) + 0.5) * FACE_CELL_M
+            everything = np.arange(len(self.start))
+            (distance,), (inside,) = self._nearest(centre[None, :], everything)
+            rel = centre - self.start
+            u = np.clip((rel[:, 0] * self.step[:, 0] + rel[:, 1] * self.step[:, 1]) / self.length2, 0.0, 1.0)
+            gap = np.hypot(rel[:, 0] - u * self.step[:, 0], rel[:, 1] - u * self.step[:, 1])
+            near = everything[gap <= distance + 2.0 * _HALF_DIAGONAL_M + _VERTEX_TOL_M]
+            found = (float(distance), bool(inside), near)
+            self.cells[key] = found
+        return found
+
+    def measure(self, points: np.ndarray, keys: np.ndarray, *, distance: bool) -> tuple[np.ndarray, np.ndarray]:
+        """``(distancia, dentro)`` de los puntos ``(n, 2)`` de las celdas ``keys`` (``(n, 2)`` enteros); sin ``distance``, solo dentro (la
+        distancia, ``NaN`` donde no hizo falta medirla)."""
+        out = np.full(len(points), np.nan)
+        inside = np.zeros(len(points), dtype=bool)
+        unique, inverse = np.unique(keys, axis=0, return_inverse=True)
+        order = np.argsort(inverse.ravel(), kind="stable")
+        bounds = np.searchsorted(inverse.ravel()[order], np.arange(len(unique) + 1))
+        for number, key in enumerate(map(tuple, unique.tolist())):
+            far, centre_inside, near = self._cell(key)
+            mine = order[bounds[number]:bounds[number + 1]]
+            if not distance and far > _HALF_DIAGONAL_M:
+                inside[mine] = centre_inside
+                continue
+            for begin in range(0, len(mine), _FACE_CHUNK):
+                index = mine[begin:begin + _FACE_CHUNK]
+                out[index], inside[index] = self._nearest(points[index], near)
+        return out, inside
+
+
+_HALF_DIAGONAL_M = FACE_CELL_M * math.sqrt(2.0) / 2.0
+
+
+def general_face(lines: Sequence[tuple[float, np.ndarray]]) -> Face:
+    """La **cara general** de una corta sin rampa (RF-032-04 con la DIFF-032c; ver el módulo) a partir de sus polilíneas ``lines``: pares
+    ``(cota m, anillo (k, 2) absoluto)`` en cotas que suben y anillos **anidados** (cada uno dentro del siguiente), cerrados (sin repetir el
+    primer vértice), en cualquier sentido. En «ampliar», los pies de los bancos de la 018 y la coronación; en «dentro», el pie del fondo y las
+    crestas. En un punto entre el anillo ``k`` (fuera de él) y el ``k + 1`` (dentro), la cota reglada ``z_k + (z_k+1 − z_k)·d_k/(d_k +
+    d_k+1)``, con ``d`` la distancia exacta a cada anillo (tramo a tramo): en anillos desplazados de un fondo convexo, la recta entre los dos.
+    Dentro del primero, su cota; fuera del último, la suya; ``NaN`` en un punto que no es finito. Todo en el marco local del primer vértice
+    del primer anillo (ADR-0005), con cada anillo indexado por celdas de :data:`FACE_CELL_M` (la cara se evalúa muchas veces en los mismos
+    sitios: el barrido y la bisección del asiento). Las polilíneas no se modifican. ``ValueError`` (error del programa) con menos de dos
+    polilíneas, cotas que no suben o un anillo de menos de tres vértices distintos o con algo que no es finito."""
+    if len(lines) < 2:
+        raise ValueError(f"la cara general necesita al menos dos polilíneas, no {len(lines)}")
+    levels = np.array([float(level) for level, _ring in lines], dtype=np.float64)
+    if not np.all(np.isfinite(levels)) or np.any(np.diff(levels) <= 0.0):
+        raise ValueError(f"las cotas de las polilíneas de la cara general tienen que subir, no {levels.tolist()}")
+    given = [np.asarray(ring, dtype=np.float64) for _level, ring in lines]
+    for ring in given:
+        if ring.ndim != 2 or ring.shape[1] != 2 or len(ring) < 3 or not np.all(np.isfinite(ring)):
+            raise ValueError(f"cada polilínea de la cara general es un anillo (k ≥ 3, 2) finito, no uno de forma {ring.shape}")
+    origin = given[0][0].copy()
+    rings = [_Ring(ring - origin) for ring in given]
+    if any(len(ring.start) < 3 for ring in rings):
+        raise ValueError("cada polilínea de la cara general necesita al menos tres vértices distintos")
+    count = len(rings)
+
+    def face(points: np.ndarray) -> np.ndarray:
+        p = np.asarray(points, dtype=np.float64)
+        flat = p.reshape(-1, 2) - origin
+        out = np.full(len(flat), np.nan)
+        good = np.flatnonzero(np.all(np.isfinite(flat), axis=1))
+        if good.size:
+            here = flat[good]
+            keys = np.floor(here / FACE_CELL_M).astype(np.int64)
+            inside = np.stack([ring.measure(here, keys, distance=False)[1] for ring in rings])
+            outer = np.where(inside.any(axis=0), np.argmax(inside, axis=0), count)
+            value = np.where(outer == 0, levels[0], levels[-1])
+            for k in range(1, count):
+                mine = np.flatnonzero(outer == k)
+                if mine.size == 0:
+                    continue
+                d0, _ = rings[k - 1].measure(here[mine], keys[mine], distance=True)
+                d1, _ = rings[k].measure(here[mine], keys[mine], distance=True)
+                total = d0 + d1
+                share = np.divide(d0, total, out=np.zeros_like(d0), where=total > 0.0)
+                value[mine] = levels[k - 1] + (levels[k] - levels[k - 1]) * share
+            out[good] = value
+        return out.reshape(p.shape[:-1])
 
     return face
 
@@ -1511,6 +1652,27 @@ def _band_edges(band: GuideBand) -> tuple[np.ndarray, np.ndarray]:
     return edges, flags
 
 
+def _nearest_chord(grid: Grid, rows: slice, cols: slice, mask: np.ndarray, path: np.ndarray, chord: np.ndarray) -> np.ndarray:
+    """La abscisa (m, a lo largo de la poligonal ``path`` de abscisas ``chord`` en sus vértices) del punto más próximo de ella a los centros de
+    las celdas ``mask`` de la ventana ``rows`` × ``cols`` de ``grid``; a igual distancia, el tramo anterior. Para las celdas de la banda que la
+    regla de la 014 deja sin abscisa (:func:`band_cells`)."""
+    r, c = np.nonzero(mask)
+    x = grid.west + (cols.start + c + 0.5) * grid.dx - path[0, 0]
+    y = grid.north - (rows.start + r + 0.5) * grid.dy - path[0, 1]
+    local = path - path[0]
+    start, step = local[:-1], np.diff(local, axis=0)
+    length2 = (step * step).sum(axis=1)
+    found = np.empty(len(r))
+    for begin in range(0, len(r), _FACE_CHUNK):
+        px, py = x[begin:begin + _FACE_CHUNK, None], y[begin:begin + _FACE_CHUNK, None]
+        u = np.clip(((px - start[:, 0]) * step[:, 0] + (py - start[:, 1]) * step[:, 1]) / np.where(length2 > 0.0, length2, 1.0), 0.0, 1.0)
+        gap = np.hypot(px - start[:, 0] - u * step[:, 0], py - start[:, 1] - u * step[:, 1])
+        best = np.argmin(gap, axis=1)
+        pick = np.arange(len(best))
+        found[begin:begin + _FACE_CHUNK] = chord[best] + u[pick, best] * (chord[best + 1] - chord[best])
+    return found
+
+
 def band_cells(band: GuideBand, grid: Grid) -> BandCells:
     """Las celdas de ``band`` en la rejilla ``grid`` (A5): las de centro dentro de su polígono (D-16 de la 013) en la ventana de la rejilla
     que lo contiene, con la abscisa de su punto más próximo del eje (``quarry.axis_abscissa``, la regla de los corredores de la 014, sobre
@@ -1542,6 +1704,9 @@ def band_cells(band: GuideBand, grid: Grid) -> BandCells:
     chord = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(path, axis=0).T))])
     reach = max(float(np.max(band.left_m)), float(np.max(band.right_m)), *(band.half_width_m + item.width_m for item in band.turnouts))
     sigma, _unclipped = axis_abscissa([path], reach + math.hypot(grid.dx, grid.dy), grid, (rows, cols))
+    lost = inside & ~np.isfinite(sigma)
+    if np.any(lost):
+        sigma[lost] = _nearest_chord(grid, rows, cols, lost, path, chord)
     inside &= np.isfinite(sigma)
     abscissa[inside] = np.interp(sigma[inside], chord, along)
     level[inside] = band.levels.at(abscissa[inside])

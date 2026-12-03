@@ -67,6 +67,59 @@ class PitTest(unittest.TestCase):
         self.assertLess(float(np.max(np.abs(found - [400.0, 410.0, 410.0, 415.0, 420.0]))), TOL_M)
 
 
+class GeneralFaceTest(unittest.TestCase):
+    """La cara general de la corta sin rampa (RF-032-04 con la DIFF-032c, spec 0.4)."""
+
+    pit = hand.ce01_pit()
+    distances = np.linspace(0.0, 75.0, 3001)
+    points = np.column_stack([np.full_like(distances, 30.0), -distances])
+    """Al sur del lado sur del fondo de CE-032-01, a ``D`` = 0 a 75 m de él."""
+
+    def test_widen_joins_the_feet(self) -> None:
+        """RF-032-04 (DIFF-032c): en «ampliar», la de los pies: ``z₀ + (h/a)·D`` (a la cota de cada pie en ``k·a``), nunca por encima de ``S`` (se
+        separa de ella ``h·B/a`` = 4,641 m como mucho, en cada cresta), y la cara del último banco y el terreno más allá de su pie."""
+        found = self.pit.general(self.points, "widen")
+        surface = self.pit.surface(self.points)
+        self.assertLessEqual(float(np.max(found - surface)), TOL_M)
+        feet = np.arange(6) * hand.RUN_M
+        self.assertLess(float(np.max(np.abs(self.pit.general(np.column_stack([np.full(6, 30.0), -feet]), "widen") - (400.0 + 10.0 * np.arange(6))))),
+                        TOL_M)
+        below = self.distances <= 5 * hand.RUN_M
+        self.assertLess(float(np.max(np.abs(found[below] - (400.0 + hand.GENERAL_SLOPE * self.distances[below])))), TOL_M)
+        self.assertLess(float(np.max(np.abs(found[~below] - surface[~below]))), TOL_M)
+        self.assertAlmostEqual(float(np.max(surface - found)), hand.BERM_M * hand.GENERAL_SLOPE, delta=0.01)
+
+    def test_inside_joins_the_crests(self) -> None:
+        """RF-032-04 (DIFF-032c): en «dentro», la de las crestas: la cara del primer banco hasta su cresta y luego ``z₀ + (h/a)·(D + B)`` (a la
+        cota de cada cresta en ``k·a + h/tan α``) hasta la coronación, nunca por debajo de ``S``."""
+        found = self.pit.general(self.points, "inside")
+        surface = self.pit.surface(self.points)
+        self.assertGreaterEqual(float(np.min(found - surface)), -TOL_M)
+        crests = np.arange(6) * hand.RUN_M + 10.0 / SQRT3
+        at = self.pit.general(np.column_stack([np.full(6, 30.0), -crests]), "inside")
+        self.assertLess(float(np.max(np.abs(at - (410.0 + 10.0 * np.arange(6))))), TOL_M)
+        first = self.distances <= 10.0 / SQRT3
+        self.assertLess(float(np.max(np.abs(found[first] - surface[first]))), TOL_M)
+
+    def test_one_bench_is_the_wall_itself(self) -> None:
+        """RF-032-04 (DIFF-032c): con un solo banco, las dos caras generales son la pared misma (los casos de CE-032-03 y 05)."""
+        one = hand.PolygonPit(np.array(hand.CE01_FLOOR), benches=1)
+        for mode in ("widen", "inside"):
+            with self.subTest(modo=mode):
+                self.assertLess(float(np.max(np.abs(one.general(self.points, mode) - one.surface(self.points)))), TOL_M)
+        with self.assertRaises(ValueError):
+            one.general(self.points, "fuera")
+
+    def test_the_seat_on_it_does_not_jump_the_berms(self) -> None:
+        """RF-032-04 (DIFF-032c), CE-032-01: el asiento de CE-032-01 en la cara general tiene la curva de nivel a ``D = (z − 400)·a/h`` del fondo
+        en todas sus estaciones (sin el salto de berma de la cara escalonada); el borde, 0,5 m más allá por la normal; y toda la banda en desmonte."""
+        seat = hand.ce01_seat()
+        self.assertLess(float(np.max(np.abs(self.pit.distance(seat.contour) - (seat.z - 400.0) / hand.GENERAL_SLOPE))), 1e-9)
+        self.assertLess(float(np.max(np.abs(np.hypot(*(seat.edge - seat.contour).T) - hand.MARGIN_M))), 1e-9)
+        for points in (seat.edge, seat.axis, seat.axis + hand.WIDTH_M / 2 * seat.normal):
+            self.assertTrue(bool(np.all(self.pit.surface(points) >= seat.z - 1e-9)))
+
+
 class GradeTest(unittest.TestCase):
     def test_grade_with_an_intermediate_and_a_final_landing(self) -> None:
         """RF-032-06: de 400 a 409 m al 10 % con un rellano de 20 m a 405 m y uno final de 25 m: 90 m con pendiente, 135 m de eje, la cota
@@ -128,12 +181,13 @@ class PlaneSeatTest(unittest.TestCase):
         self.assertAlmostEqual(hand.DRIFT_Q, 1.0 / math.sqrt(1.0 - (0.1 / SQRT3) ** 2), delta=1e-15)
 
     def test_inside_matches_the_closed_form(self) -> None:
-        """RF-032-04 (DIFF-032a): en «dentro», el borde del lado de la roca en la curva de nivel más 0,5 m y el eje 4 m hacia el hueco: el
-        desvío ``−5,5 + (z − 400)/tan α``."""
+        """RF-032-04 (DIFF-032a y DIFF-032b): en «dentro», el borde del lado de la roca 0,5 m **hacia el hueco** de la curva de nivel y el eje
+        4 m más allá: el desvío ``−6,5 + (z − 400)/tan α``."""
         found = hand.seat(self.guide, self.face.surface, self.grade, deviation_m=10.0, rock="left", mode="inside")
-        s, z, offset = hand.plane_seat_by_formula(found.sigma, z_start=400.0, offset0_m=-5.5)
+        s, z, offset = hand.plane_seat_by_formula(found.sigma, z_start=400.0, offset0_m=-6.5)
         self.assertLess(float(np.max(np.abs(found.offset - offset))), TOL_M)
         self.assertLess(float(np.max(np.abs(found.z - z))), TOL_M)
+        self.assertLess(float(np.max(np.abs(found.edge[:, 1] - found.contour[:, 1] + 0.5))), TOL_M)
 
     def test_shifting_the_guide_along_its_normal_gives_the_same_axis(self) -> None:
         """RF-032-04, CE-032-02: la guía desplazada 3 m por su normal hacia el hueco (dentro de un desvío de 12 m) da el mismo eje a ≤ 10⁻⁹ m."""
