@@ -72,7 +72,7 @@ from .pit_surface import PitSurface, bench_volumes
 from .preview import Notice
 from .zones import polygons_cells
 
-__all__ = ["CHECK_STEP", "FIGURES_STEP", "FILL_TOLERANCE_SOURCE", "INSERT_PHASE", "PHASE", "RAMP_STEP", "SEAT_STEP", "STEP_TEXT", "GuidedPit",
+__all__ = ["CHECK_STEP", "FIGURES_STEP", "FILL_TOLERANCE_SOURCE", "INSERT_PHASE", "PHASE", "RAMP_STEP", "SEAT_STEP", "STEP_TEXT", "SURFACE_STEP", "GuidedPit",
            "GuidedRamp", "general_face_of", "guide_steps", "ramp_of", "ramp_path", "stretches_of"]
 
 PHASE = "pit_guide"
@@ -92,6 +92,8 @@ CHECK_STEP = "Comprobando la rampa por guía «{name}»…"
 """El texto del paso con que empiezan las comprobaciones de una rampa, ya insertada (T34: el último paso, partido)."""
 FIGURES_STEP = "Calculando las cifras de la rampa por guía «{name}»…"
 """El texto del paso con que empiezan las cifras de una rampa (T34)."""
+SURFACE_STEP = "Rehaciendo el volumen de la corta con las rampas por guía…"
+"""El texto del paso del reparto por bancos de la corta con las rampas (T34)."""
 _TOUCH_CELLS = 1
 """Dos bandas se tocan si una celda de una es vecina (de las ocho) de una de la otra (H-4)."""
 
@@ -378,9 +380,10 @@ def _paced[T](work: Generator[None, None, T], step: Progress) -> Generator[Progr
             yield step
 
 
-def _with(job: PitJob, before: PitSurface, values: np.ndarray) -> PitSurface:
+def _with(job: PitJob, before: PitSurface, values: np.ndarray, step: Progress) -> Generator[Progress, None, PitSurface]:
     """La superficie de la corta ``before`` con ``values`` (la rejilla entera con las rampas): su recinto, sus celdas de corte, su volumen y su reparto por
-    bancos, de nuevo, como ``pit_surface``; lo que no cambia, igual."""
+    bancos, de nuevo, como ``pit_surface``; lo que no cambia, igual. Cede ``step`` antes del reparto por bancos (T34: en la rejilla del volumen
+    esperado, cada mitad es de unos 0,1 s)."""
     grid = job.grid
     surface = np.array(values, dtype=np.float64)
     with np.errstate(invalid="ignore"):
@@ -390,6 +393,7 @@ def _with(job: PitJob, before: PitSurface, values: np.ndarray) -> PitSurface:
     stepped = np.where(enclosure, np.where(changed, surface, before.stepped), np.nan)
     rows = np.where(cut_cells, job.start - surface, 0.0)
     cut_m3 = math.fsum(rows.sum(axis=1).tolist()) * grid.cell_area
+    yield step
     levels, by_bench = bench_volumes(job.start, surface, grid.cell_area, job.anchor_m, job.height_m)
     return PitSurface(surface, stepped, enclosure, np.array(before.blocked, dtype=bool), cut_cells, cut_m3, levels, by_bench, before.triangles, before.points)
 
@@ -421,5 +425,6 @@ def guide_steps(job: PitJob, polylines: Sequence[Polyline], surface: PitSurface,
         guided = yield from _one(job, polylines, item, pit, current, owners, [ramp.name for ramp in done], budget_s)
         done.append(guided)
         current = np.asarray(guided.inserted.surface, dtype=np.float64)
+    found = yield from _with(job, surface, current, Progress(PHASE, count, count, SURFACE_STEP))
     yield Progress(PHASE, count, count, "Rampas por guía insertadas")
-    return GuidedPit(_with(job, surface, current), surface, tuple(done))
+    return GuidedPit(found, surface, tuple(done))
