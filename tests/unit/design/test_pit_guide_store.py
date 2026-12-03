@@ -273,6 +273,39 @@ class CrossTest(unittest.TestCase):
         self.assertIn("x", error.values)
 
 
+class SwitchbackNextToAStationTest(unittest.TestCase):
+    """RF-032-05, RF-032-13 (regresión del hito H2, spec 032, T19): la revuelta de una guía cuyo vértice cae a centímetros de una estación de la 017."""
+
+    def test_the_axis_does_not_double_back_next_to_the_switchback(self) -> None:
+        """Una corta de tres bancos (10 m, 45°, berma 10 m) desde un fondo de 120 × 40 m y una guía de cinco vértices que dobla la esquina suroeste y vuelve con una
+        revuelta en el cuarto, a 139,727 m de su comienzo (la estación de 140 m, la del tramo de salida, queda a 0,273 m). Antes se asentaba esa estación con la normal de su tramo y el
+        vértice con la bisectriz: los dos puntos quedaban cambiados de orden y el eje, con un tramo de centímetros que volvía atrás, se rechazaba con
+        ``des.road_radius_below_min`` (radio de 0,005 m) en un vértice que nadie dibujó. Ahora la estación pasa al vértice: la corta se calcula con su revuelta."""
+        found = grid_mod.Grid(ORIGIN[0] - 130.0, ORIGIN[1] + 90.0, DX, DX, 130, 90)
+        guide = ((-64.5, 15.0), (-70.0, -27.0), (-20.0, -40.0), (25.0, -48.0), (-30.0, -62.0))
+        legs = np.hypot(*np.diff(np.asarray(guide), axis=0).T)
+        self.assertAlmostEqual(float(np.sum(legs[:3])), 139.727, delta=1e-3)
+        profile = road_profiles.RoadProfile("pista_rampa", "PISTA RAMPA", 2.0, 3.0, 0.5, 1.5, 12.0, 5.0, 10.0, 12.0, 8.0, 53.0, 31.0, 48.0,
+                                            "Pista de transporte")
+        ramp = pit_ramp_def.check_ramp(RAMP.upper(), RAMP, ramp_values(levels={"start": "floor", "top": 418.0}, deviation_m=8.0, landings={"intermediate": [{"level": 403.0, "length": 8.0}], "final": None}, switchbacks={
+            "vertices": [4], "inner_radius": 6.0, "widening": 2.0, "gradient_pct": 10.0}), max_gradient_pct=12.0, road_profile_name="PISTA RAMPA")
+        floor = absolute(((-60.0, -20.0), (60.0, -20.0), (60.0, 20.0), (-60.0, 20.0)))
+        request = pit_model.PitRequest(name="Corta revuelta", fields=road_model.LayerFields("gis_fea_fondos", "nombre"), mode="up", start="terreno",
+                                       level_field="cota_m", ramps=(RAMP,))
+        outcome, _texts = run(pit_model.PitJob(
+            request=request, code="PIT-001", grid=found, start=np.full(found.shape, TOP), cut_allowed=np.ones(found.shape, bool),
+            fill_allowed=np.zeros(found.shape, bool), untouchable=np.zeros(found.shape, bool), sources=(pit_model.PitSource("fondo", floor, FLOOR),),
+            params=pit_model.PitParams(arc_tol_m=pd.HYPOTHESES.arc_m, simplify_m=pd.HYPOTHESES.simplify_m),
+            profile=model.BenchProfile("banco_ancho", "BANCO ANCHO", H, 45.0, 10.0, FLOOR), road_profiles=(profile,),
+            guides=(pit_model.GuideRamp(ramp, guide_layer(guide), LAYER),)))
+        values = {item.key: item.value for item in outcome.figures if item.key.startswith("des.pit_guide_")}
+        self.assertEqual(values["des.pit_guide_switchbacks"], 1.0)
+        self.assertGreaterEqual(values["des.pit_guide_radius_min_m"], 8.0)
+        (path,) = outcome.ramps
+        self.assertIn("switchback", path.stretches)
+        self.assertAlmostEqual(float(path.axis[-1, 2]), 418.0, delta=1e-9)
+
+
 class FakeReader:
     """Un ``PitReader`` de prueba: los valores de dos rampas (una espiral y una por guía) y la capa de la guía."""
 

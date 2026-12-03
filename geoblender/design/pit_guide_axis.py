@@ -377,19 +377,26 @@ def _stations(points: np.ndarray, station_m: float, breaks: Sequence[int] = ()
               ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """``(σ, puntos, normales a la derecha, tramo, normales de los tramos)`` de las estaciones de la guía (``points``, locales): la normal del
     tramo; en un vértice interior, la bisectriz de las de sus dos tramos. Los vértices de revuelta (``breaks``, sus índices en ``points``)
-    son también estaciones (si no lo son ya), para que el eje se parta exactamente en ellos (A3, A4)."""
+    son también estaciones (si no lo son ya), para que el eje se parta exactamente en ellos (A3, A4): la estación interior más próxima, si
+    está a menos de medio paso, **pasa** al vértice (no se añade otra a su lado). Una estación a centímetros del vértice se asentaría con la
+    normal de su tramo y el vértice con la bisectriz: los dos puntos asentados pueden quedar cambiados de orden y el eje, con un tramo de
+    centímetros que vuelve atrás, donde no cabe ninguna curva (``des.road_radius_below_min`` en un vértice que nadie dibujó)."""
     legs = np.diff(points, axis=0)
     lengths = np.hypot(legs[:, 0], legs[:, 1])
     units = legs / lengths[:, None]
     right = np.column_stack([units[:, 1], -units[:, 0]])
     cum = np.concatenate([[0.0], np.cumsum(lengths)])
     sigma = np.array(stations_for(float(cum[-1]), station_m))
+    taken: set[float] = set()
     for j in breaks:
         near = int(np.argmin(np.abs(sigma - cum[j])))
-        if abs(sigma[near] - cum[j]) <= _VERTEX_TOL_M:
+        gap = abs(sigma[near] - cum[j])
+        inner = 0 < near < len(sigma) - 1 and float(sigma[near]) not in taken
+        if gap <= _VERTEX_TOL_M or (inner and gap < station_m / 2.0):
             sigma[near] = cum[j]
         else:
             sigma = np.sort(np.append(sigma, cum[j]))
+        taken.add(float(cum[j]))
     leg = np.clip(np.searchsorted(cum, sigma, side="right") - 1, 0, len(legs) - 1)
     found = points[leg] + (sigma - cum[leg])[:, None] * units[leg]
     normals = right[leg].copy()
