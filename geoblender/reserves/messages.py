@@ -767,6 +767,28 @@ CATALOG: tuple[Message, ...] = (
         "warning",
     ),
     Message(
+        "res.advance_ramp_fill",
+        "The guided ramp «{ramp}» of the advance «{advance}» runs on fill for {length} m, from {start} to {end} m of its axis, around {place}: {value} m³ above what "
+        "supports it, more than the tolerance of {tolerance} m. Nothing is corrected: move its guide, change its mode or its levels.",
+        "La rampa por guía «{ramp}» del avance «{advance}» va en terraplén {length} m, de {start} a {end} m de su eje, en torno a {place}: {value} m³ por encima de lo "
+        "que la apoya, más que la tolerancia de {tolerance} m. No se corrige nada: mueva su guía, cambie su modo o sus cotas.",
+        "warning",
+    ),
+    Message(
+        "res.advance_ramp_berm_narrow",
+        "The guided ramp «{ramp}» of the advance «{advance}» leaves the berm of the bench {bench} around {place} {value} m wide, narrower than the {berm} m of its "
+        "profile. The berm is not changed: move the guide of the ramp or widen the berm.",
+        "La rampa por guía «{ramp}» del avance «{advance}» deja la berma del banco {bench} en torno a {place} con {value} m de ancho, menos que los {berm} m de su "
+        "perfil. No se cambia la berma: mueva la guía de la rampa o ensanche la berma.",
+        "warning",
+    ),
+    Message(
+        "res.advance_ramp_not_held",
+        "The advance «{advance}» no longer has the guided ramp «{value}»: nothing is removed. Open the order again to see the ramps of the advances as they are now.",
+        "El avance «{advance}» ya no tiene la rampa por guía «{value}»: no se quita nada. Vuelva a abrir la orden para ver las rampas de los avances como están ahora.",
+        "error",
+    ),
+    Message(
         "res.advance_capacity_deficit",
         "In the period «{period}» the swollen waste, {waste} m³, passes the capacity of the fill and the dump, "
         "{capacity} m³: deficit of {value} m³. The plan can still be created.",

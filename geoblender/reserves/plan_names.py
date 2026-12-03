@@ -36,7 +36,7 @@ PREFIX = "res_"
 """El comienzo de los nombres de los datos de ``res`` (el de los lectores de títulos)."""
 _NUMBER = re.compile(r"(\d+)\D*$")
 _PHASE_FAMILIES = (declared.PHASE_LAYER, declared.PHASE_VERTICES, declared.PHASE_FINDINGS)
-_PLAN_FAMILIES = (declared.ADVANCE_CONTOURS, declared.ADVANCE_TABLE, declared.ADVANCE_FINDINGS, declared.ADVANCE_PROPOSAL, declared.ADVANCE_TONNAGE_TABLE)
+_PLAN_FAMILIES = (declared.ADVANCE_CONTOURS, declared.ADVANCE_TABLE, declared.ADVANCE_FINDINGS, declared.ADVANCE_PROPOSAL, declared.ADVANCE_TONNAGE_TABLE, declared.ADVANCE_RAMPS)
 _PERIOD_FAMILIES = (declared.ADVANCE_EXCAVATION, declared.ADVANCE_SURFACE)
 
 
@@ -138,7 +138,8 @@ def title(_project: Any, conn: sqlite3.Connection, version_uid: str, name: str) 
             if code == declared.ADVANCE_CONTOURS:
                 return shown
             return {declared.ADVANCE_TABLE: tr("Cubication of the advances of «{name}»", name=shown), declared.ADVANCE_FINDINGS: tr("Findings of the advances of «{name}»", name=shown),
-                    declared.ADVANCE_PROPOSAL: tr("Proposed area of the advances of «{name}»", name=shown), declared.ADVANCE_TONNAGE_TABLE: tr("Tonnage of the advances of «{name}»", name=shown)}[code]
+                    declared.ADVANCE_PROPOSAL: tr("Proposed area of the advances of «{name}»", name=shown), declared.ADVANCE_TONNAGE_TABLE: tr("Tonnage of the advances of «{name}»", name=shown),
+                    declared.ADVANCE_RAMPS: tr("Guided ramps of the advances of «{name}»", name=shown)}[code]
     for code in _PERIOD_FAMILIES:
         prefix = declared.FAMILIES_BY_CODE[code].prefix
         if name.startswith(prefix):

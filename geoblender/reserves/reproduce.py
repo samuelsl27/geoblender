@@ -34,7 +34,7 @@ mismo que la orden** sin recibir el proyecto ni escribir en él:
 - ``res.advances`` (spec 022, T32: :func:`reproduce_advances`): con el plan, la partición, las superficies, las capas de arranque y de contornos fijados, la columna y los parámetros
   congelados (``reserves.advance_frozen``: el mismo trabajo que armó la operación, sin proyecto) y los avances fijados a mano de sus ajustes, los mismos pasos que la orden
   (``reserves.advance_run.advance_calculate_steps``, **sin pesar**: los K no son de ``res.advances``) y, en la carpeta de trabajo, las ocho rejillas ``res_exc_`` y ``res_mdt_`` (los
-  temporales del cálculo: el mismo fichero que instala «Crear»), las capas ``res_pad_``, ``res_apx_`` y, si las hay, ``res_afn_`` y la tabla ``res_adv_``, cada una con el papel con que la anotó
+  temporales del cálculo: el mismo fichero que instala «Crear»), las capas ``res_pad_``, ``res_apx_`` y, si las hay, ``res_afn_`` y ``res_arl_`` (spec 032, T32), y la tabla ``res_adv_``, cada una con el papel con que la anotó
   la operación, y sus cifras (``reserves.advance_create.plan_figures``);
 - ``res.advance_tonnage`` (spec 022, T33: :func:`reproduce_advance_tonnage`): con la tabla de los avances, la columna, las tablas del plan, la partida y las superficies declaradas y los parámetros
   congelados (densidad, K y porcentajes), el mismo cálculo que la operación (``reserves.advance_tonnage_op.frozen_tonnage_steps``, sin proyecto) y, en la carpeta de trabajo, la tabla ``res_atn_`` con el
@@ -442,6 +442,9 @@ def _advances_steps(request: ReproduceRequest, budget_s: float) -> Iterator[Prog
     if kept:
         findings = advance_layer.finding_rows(kept)
         outputs.append(_layer_output(request, declared.ADVANCE_FINDINGS, code, lambda conn, table: advance_layer.write_finding_layer(conn, table, findings, srs_id=srs, label=label), crs))
+    ramps = advance_layer.ramp_rows(prepared.job, calculation.calibration)
+    if ramps:  # spec 032, T32
+        outputs.append(_layer_output(request, declared.ADVANCE_RAMPS, code, lambda conn, table: advance_layer.write_ramp_layer(conn, table, ramps, srs_id=srs, label=label), crs))
     outputs.append(_advance_table_output(request, code, advance_table_rows(calculation), crs))
     for grid in outcome.grids:
         family = declared.ADVANCE_EXCAVATION if grid.role == "excavation" else declared.ADVANCE_SURFACE

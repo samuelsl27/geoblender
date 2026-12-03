@@ -334,6 +334,8 @@ ADVANCE_CODES: dict[str, str] = {
     "res.advance_start_value": "error",
     # Spec 032, T31: la rampa por guía de un avance que lo saca de la tolerancia
     "res.advance_ramp_off_target": "warning",
+    # Spec 032, T32: los hallazgos de la rampa por guía de un avance y quitarla de él
+    "res.advance_ramp_fill": "warning", "res.advance_ramp_berm_narrow": "warning", "res.advance_ramp_not_held": "error",
 }
 
 

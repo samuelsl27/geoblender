@@ -86,6 +86,8 @@ _TYPES: Mapping[str, str] = {
     "res.advance_berm_unchecked": "Berm not checked",
     "res.advance_bench_no_access": "Bench without a connected berm",
     "res.advance_turn_on_fill": "Turning curve on a fill",
+    "res.advance_ramp_fill": "Guided ramp on fill",
+    "res.advance_ramp_berm_narrow": "Berm narrowed by a guided ramp",
     "res.advance_capacity_deficit": "Capacity deficit",
     "res.advance_no_capacity": "No fill or dump declared",
     "res.advance_no_restored": "No restored surface",

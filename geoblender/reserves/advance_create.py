@@ -16,7 +16,7 @@ creable ⇒ rechazo sin escribir nada**), :func:`create_advances_steps` (y :func
   parámetros (``advances_params``: **ningún K**, P-8: cambiar uno no rehace los avances);
 * **las salidas**, ya calculadas: ``res_exc_<plan>_<periodo>`` (la excavación de cada avance: **los mismos temporales que escribió «Calcular»**, instalados con ``ResultWriter.adopt_grid``, sin
   reescribir un bit; ``NaN`` fuera de la ventana del plan), ``res_mdt_<plan>_<periodo>`` (el MDT de cada avance, una superficie de la versión de la que parten las pistas por su nombre),
-  ``res_pad_<plan>`` (los contornos por frente y periodo con sus fechas), ``res_adv_<plan>`` (:func:`advance_table_rows`: la cubicación de cada avance de la 011, las áreas «a dos estados» y los pasos del MDT,
+  ``res_pad_<plan>`` (los contornos por frente y periodo con sus fechas), ``res_arl_<plan>`` (spec 032, T32: las líneas de las rampas por guía de los avances, solo si las hay), ``res_adv_<plan>`` (:func:`advance_table_rows`: la cubicación de cada avance de la 011, las áreas «a dos estados» y los pasos del MDT,
   con el avance y el frente; **solo volúmenes y áreas, nada con K**), ``res_afn_<plan>`` (los hallazgos, solo si los hay) y ``res_apx_<plan>`` (**la capa propuesta, editable a mano en QGIS**: P-10);
 * **las cifras** (:func:`plan_figures`) CALCULADO con tipo y marcas, **todas con ``{"plan": código}`` en su ámbito** (hallazgo de T28 y T29: una cifra vigente es la última de su clave y su ámbito en la
   versión, y sin el código del plan dos planes de una versión se pisarían las cifras al congelar): por frente y periodo la posición, lo alcanzado, el objetivo y la diferencia; por periodo la fecha
@@ -272,7 +272,7 @@ def written_findings(calculation: AdvanceCalculation) -> tuple[Any, ...]:
 
 def stage_outputs(out: ResultWriter, calculation: AdvanceCalculation, title: str, *, scale: Callable[[int], int] = lambda step: step, total: int = CREATE_STEPS) -> Generator[Progress, None, None]:
     """Prepara en ``out`` **sin escribir nada** las salidas de ``calculation`` (spec 022, T31 y T32): los contornos, la capa propuesta (**editable**), los hallazgos que escribe ``res.advances``
-    (:func:`written_findings`; solo si los hay), la tabla de los avances y las rejillas ya escritas (adoptadas, no reescritas), con un ``Progress`` tras cada una (de 1 a 4; ``scale`` lleva el paso al
+    (:func:`written_findings`; solo si los hay), las líneas de sus rampas por guía (``res_arl_``, spec 032, T32; solo si las hay), la tabla de los avances y las rejillas ya escritas (adoptadas, no reescritas), con un ``Progress`` tras cada una (de 1 a 4; ``scale`` lleva el paso al
     ``done`` que se da, de 0 a ``total``). Lo mismo al crear (``out`` diferida) y al recalcular (``out`` con la operación abierta, ``reserves.advance_recompute``), que solo cambian la escala del avance."""
     prepared = calculation.prepared
     outcome = calculation.outcome
@@ -289,6 +289,9 @@ def stage_outputs(out: ResultWriter, calculation: AdvanceCalculation, title: str
     if kept:
         findings = advance_layer.finding_rows(kept)
         out.layer(declared.ADVANCE_FINDINGS, code, lambda conn, table: advance_layer.write_finding_layer(conn, table, findings, srs_id=srs, label=label))
+    ramps = advance_layer.ramp_rows(prepared.job, calculation.calibration)
+    if ramps:  # spec 032, T32: las líneas de las rampas por guía de los avances, solo si las hay
+        out.layer(declared.ADVANCE_RAMPS, code, lambda conn, table: advance_layer.write_ramp_layer(conn, table, ramps, srs_id=srs, label=label))
     yield Progress(_PHASE, scale(3), total, "Preparando la tabla de los avances…")
     yield from _drive(out.advance_table_steps(code, advance_table_rows(calculation)), Progress(_PHASE, scale(3), total, "Preparando la tabla de los avances…"))
     yield Progress(_PHASE, scale(4), total, "Preparando las excavaciones y los MDT…")

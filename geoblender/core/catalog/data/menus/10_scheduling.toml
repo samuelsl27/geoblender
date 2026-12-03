@@ -136,6 +136,16 @@ background = true
 frequency = 1
 
 [[menu.group.item]]
+key = "geoblender.res_remove_advance_ramp"
+label.en = "Remove a ramp from an advance…"
+label.es = "Quitar una rampa de un avance…"
+description.en = "Remove a guided ramp from the advance of a plan that has it, without deleting its definition or its guide: the advances of the plan are left out of date until they are recomputed"
+description.es = "Quita una rampa por guía del avance de un plan que la tiene, sin borrar su definición ni su guía: los avances del plan quedan obsoletos hasta que se recalculan"
+entry = "032"
+action = "D"
+frequency = 1
+
+[[menu.group.item]]
 key = "geoblender.res_ask_advance_tonnage"
 label.en = "Ask for the tonnage again…"
 label.es = "Volver a pedir las toneladas…"

@@ -282,7 +282,7 @@ class ProjectFormatDocTest(unittest.TestCase):
 
 
 PLAN_PREFIXES = ("advance_", "phases_", "plan_")
-PLAN_FAMILY_CODES = ("phs", "pvx", "pfn", "exc", "mdt", "pad", "adv", "afn", "apx", "atn")
+PLAN_FAMILY_CODES = ("phs", "pvx", "pfn", "exc", "mdt", "pad", "adv", "afn", "apx", "atn", "arl")
 PLAN_TABLES = ("res_plan", "res_plan_period", "res_plan_front", "res_plan_fill")
 OPERATION_ORDERS = {
     provenance.PHASES: ("res_define_phases", "res_check_phases", "res_repair_phases", "res_report_phase_vertices"),
@@ -418,7 +418,8 @@ class PhasesAndAdvancesFormatTest(unittest.TestCase):
         phases_layer = import_geoblender("reserves.phases_layer")
         advance_layer = import_geoblender("reserves.advance_layer")
         for code, columns in (("phs", phases_layer.PHASE_COLUMNS), ("pvx", phases_layer.VERTEX_COLUMNS), ("pfn", phases_layer.FINDING_COLUMNS),
-                              ("pad", advance_layer.CONTOUR_COLUMNS), ("apx", advance_layer.PROPOSAL_COLUMNS), ("afn", advance_layer.FINDING_COLUMNS)):
+                              ("pad", advance_layer.CONTOUR_COLUMNS), ("apx", advance_layer.PROPOSAL_COLUMNS), ("afn", advance_layer.FINDING_COLUMNS),
+                              ("arl", advance_layer.RAMP_COLUMNS)):
             with self.subTest(layer=code):
                 self.assertIn(f"res_{code}_<nombre>_<vNN>", tables)
                 for column in columns:

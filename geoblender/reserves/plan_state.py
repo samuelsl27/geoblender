@@ -11,6 +11,7 @@ Cinco preguntas, contestadas **solo leyendo**, de las que depende que una orden 
   «Exportar el plan…» puede exportar y la lista de sus planes;
 - :func:`suggest_partition` y :func:`missing_phases` (T62; M-4; UI-03, UI-09): qué partición propone «Avances por periodo…» (la más reciente que tiene todas las fases que pide el plan) y qué fases del dominio de
   un frente no tiene la elegida (lo que el diálogo avisa **antes** de calcular);
+- :func:`has_advance_ramps` (spec 032, T32): si algún avance de algún plan nombra una rampa por guía con los valores de una versión (lo que «Quitar una rampa de un avance…» puede quitar);
 - :func:`has_surfaces` (T43): si hay alguna superficie (una rejilla viva del proyecto o de la versión que no es un resultado de ``res``) de la que partir: lo que «Avances por periodo…» necesita.
 
 Una tabla que falta (un proyecto que nunca tuvo un plan, un esquema 2 sin versiones o sin datos) contesta «no», no un error: lo que falla de verdad (un disco que se va, una base bloqueada) lo ve
@@ -29,7 +30,8 @@ from ..gis.provenance import FEATURES as GIS_FEATURES
 from ..gis.provenance import FAMILIES_BY_CODE as GIS_FAMILIES
 from . import provenance as declared
 
-__all__ = ["PartitionInfo", "advance_codes", "has_advances", "has_feature_layers", "has_phases", "has_plan", "has_surfaces", "missing_phases", "partitions", "suggest_partition"]
+__all__ = ["PartitionInfo", "advance_codes", "has_advance_ramps", "has_advances", "has_feature_layers", "has_phases", "has_plan", "has_surfaces", "missing_phases", "partitions",
+           "suggest_partition"]
 
 _LIVE = tuple(str(status) for status in LIVE_STATUSES)
 """Los estados de un dato que ocupa su nombre (``core.datasets.LIVE_STATUSES``)."""
@@ -159,6 +161,17 @@ def has_plan(conn: sqlite3.Connection) -> bool:
     from .plan_store import PLAN_TABLE  # al usarlo: no al registrar (RNF-001-03)
 
     return _exists(conn, PLAN_TABLE) and conn.execute(f"SELECT 1 FROM {PLAN_TABLE} LIMIT 1").fetchone() is not None
+
+
+def has_advance_ramps(conn: sqlite3.Connection, version_uid: str) -> bool:
+    """Si algún avance de algún plan nombra una rampa por guía con los valores de la versión ``version_uid`` (spec 032, T32): un valor ``res.plan.{p}.ramps.{f}.{i}`` con algún código, el de la
+    versión o, si la versión no lo tiene, el del proyecto. Sin la tabla de parámetros, no."""
+    if not _exists(conn, "gb_parameter"):
+        return False
+    sql = ("SELECT 1 FROM gb_parameter AS p WHERE p.key GLOB 'res.plan.*.ramps.*.*' AND p.value IS NOT NULL AND trim(p.value, ' \"') <> '' AND p.value <> 'null' "
+           "AND ((p.scope = 'version' AND p.scope_uid = ?) OR (p.scope = 'project' AND NOT EXISTS ("
+           "SELECT 1 FROM gb_parameter AS q WHERE q.key = p.key AND q.scope = 'version' AND q.scope_uid = ?))) LIMIT 1")
+    return conn.execute(sql, (version_uid, version_uid)).fetchone() is not None
 
 
 def suggest_partition(candidates: Sequence[tuple[str, Collection[str]]], needed: Collection[str], active: str | None = None) -> str | None:

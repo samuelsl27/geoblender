@@ -48,7 +48,8 @@ TEN = (*EIGHT, CARRY, ASK)
 PROVISIONAL: tuple[str, ...] = ()
 """Las que aún cubre su provisional: ninguna desde la T43 (las tres de las fases, T40; los vértices y la cubicación por fase, T41; «Plan de avances…», T42; las dos últimas, T43)."""
 SCHEDULING = "GEOBLENDER_MT_ui_scheduling"
-MENU_ORDER = (DEFINE, CHECK, REPAIR, "geoblender.res_create_phases_from_shells", VERTICES, VOLUMES, "geoblender.res_edit_production", STAGES, ADVANCES, CARRY, ASK, EXPORT,
+MENU_ORDER = (DEFINE, CHECK, REPAIR, "geoblender.res_create_phases_from_shells", VERTICES, VOLUMES, "geoblender.res_edit_production", STAGES, ADVANCES, CARRY,
+              "geoblender.res_remove_advance_ramp", ASK, EXPORT,
               "geoblender.res_animate_phases")
 """Las órdenes de R-50, R-49, R-51 y R-54 del menú, en el orden de BS §8.10."""
 NO_PROJECT = "Abra un proyecto"

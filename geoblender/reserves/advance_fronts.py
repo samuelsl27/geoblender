@@ -31,8 +31,10 @@ con su perfil, las comprobaciones —la banda fuera del dominio del frente es un
 va en :attr:`PlanCalibration.ramps` (:class:`AdvanceRamp`) **por avance**. **La calibración no se rehace** (las posiciones son las del frente sin rampas: la rampa se inserta
 después de calibrar), pero **su desmonte de más cuenta en lo alcanzado** (spec 032, T31; RF-022-12; decisión menor de la sesión principal, revisable): del primer avance con
 rampas de un frente en adelante, lo alcanzado es ``V(E'[k])`` (el mismo kernel, :meth:`~reserves.advance_calibrate.KernelEvaluator.measure_steps`) y, si con ello la diferencia
-pasa de la tolerancia del periodo (H-5) y sin la rampa no pasaba, el aviso ``res.advance_ramp_off_target`` con la rampa, el avance y lo alcanzado. Sin rampas por guía, nada
-cambia (bit a bit).
+pasa de la tolerancia del periodo (H-5) y sin la rampa no pasaba, el aviso ``res.advance_ramp_off_target`` con la rampa, el avance y lo alcanzado. **Los hallazgos de cada
+rampa** (spec 032, T32; RF-032-16 y 18; los de ``design.pit_guide_report.check``: la banda fuera del dominio del frente ya es un rechazo, RF-032-17) van con los del plan, tras ese
+aviso y en el orden de las rampas: el tramo en terraplén (``res.advance_ramp_fill``, con su longitud, sus abscisas y su volumen) y la berma que deja estrecha
+(``res.advance_ramp_berm_narrow``, con el banco y el ancho que queda), cada uno con el frente, el avance y su lugar. Sin rampas por guía, nada cambia (bit a bit).
 """
 
 from __future__ import annotations
@@ -45,9 +47,11 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from ..core.i18n import format_number
+from .messages import Fixed
 from ..core.project.model import Progress
 from .advance_calendar import FrontTarget, front_targets, schedule
 from .advance_calibrate import FrontCalibration, KernelEvaluator, _evaluate, _progress, solve_front_steps
+from .phases_model import place_text
 from .plan_model import AdvanceFinding, AdvanceJob, AdvanceResult, PeriodDates
 from .volumes import STEP_BUDGET_S, step_budget
 
@@ -169,7 +173,7 @@ def _work(job: AdvanceJob, budget_s: float) -> Generator[str, None, PlanCalibrat
     calibrations, ramp_findings = yield from _ramps_reached(job, evaluators, calibrations, window, excavations, ramps)
     results = tuple(next(item for item in calibration.results if item.period == period.code)
                     for period in plan.periods for calibration in calibrations)
-    findings = (*(item for calibration in calibrations for item in calibration.findings), *ramp_findings)
+    findings = (*(item for calibration in calibrations for item in calibration.findings), *ramp_findings, *_guide_findings(job, ramps))
     coordinates = tuple(FrontCoordinate(front.code, evaluators[front.code].window, evaluators[front.code].domain, evaluators[front.code].coordinate)
                         for front in ordered if not evaluators[front.code].empty)
     return PlanCalibration(plan.code, dates, tuple(calibrations), results, window, excavations, findings, coordinates, ramps)
@@ -296,6 +300,35 @@ def _guide_ramps(job: AdvanceJob, evaluators: dict[str, KernelEvaluator], window
         part.flags.writeable = False
         placed.append(part)
     return window, tuple(placed), tuple(found)
+
+
+def _guide_findings(job: AdvanceJob, ramps: tuple[AdvanceRamp, ...]) -> tuple[AdvanceFinding, ...]:
+    """Los hallazgos de cada rampa por guía (véase el módulo; spec 032, T32): de cada una, en su orden, sus tramos en terraplén (``res.advance_ramp_fill``) y sus bermas estrechas
+    (``res.advance_ramp_berm_narrow``) como avisos del avance, con el frente y su lugar."""
+    if not ramps:
+        return ()
+    from ..design.pit_guide_front import FILL_TOLERANCE_M  # solo con rampas por guía: el plan sin ellas no carga la cadena de la 032
+
+    plan = job.plan
+    names = {period.code: period.shown for period in plan.periods}
+    found: list[AdvanceFinding] = []
+    for item in ramps:
+        guided = item.ramp
+        advance = f"{plan.front(item.front).shown} · {names[item.period]}"
+        fills = iter(guided.fills)
+        for finding in guided.findings:
+            place = (float(finding.place[0]), float(finding.place[1]))
+            where = place_text(*place)
+            if finding.kind == "ramp_fill":
+                stretch = next(fills)
+                found.append(AdvanceFinding("res.advance_ramp_fill", item.period, item.front, place, length_m=stretch.length_m, volume_m3=stretch.volume_m3, values={
+                    "ramp": guided.name, "advance": advance, "length": Fixed(stretch.length_m, 2), "start": Fixed(stretch.start_m, 2), "end": Fixed(stretch.end_m, 2), "place": where,
+                    "value": Fixed(stretch.volume_m3, 1), "tolerance": Fixed(FILL_TOLERANCE_M, 2)}))
+            elif finding.kind == "berm_width":
+                found.append(AdvanceFinding("res.advance_ramp_berm_narrow", item.period, item.front, place, values={
+                    "ramp": guided.name, "advance": advance, "bench": "" if finding.bench is None else finding.bench, "place": where, "value": Fixed(float(finding.value or 0.0), 2),
+                    "berm": Fixed(float(finding.limit or 0.0), 2)}))
+    return tuple(found)
 
 
 def _measure(evaluator: KernelEvaluator, surface: np.ndarray, message: str) -> Generator[str, None, float]:

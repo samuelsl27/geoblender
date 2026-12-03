@@ -88,14 +88,14 @@ from .pit_guide_axis import (
     switchback_turns,
 )
 from .pit_guide_insert import Inserted, insert_steps
-from .pit_guide_report import FIGURE_KEYS, FILL_TOLERANCE_M, BenchVolumes, axis_figures, check, crown_setback_m, ramp_volumes
+from .pit_guide_report import FIGURE_KEYS, FILL_TOLERANCE_M, BenchVolumes, FillStretch, axis_figures, check, crown_setback_m, fill_stretches, ramp_volumes
 from .pit_guide_store import ramp_path
 from .pit_model import Finding, RampPath
 from .pit_ramp_def import PIT_RAMP_GUIDE, PitRampDef, check_ramp, guide_values
 from .road_profiles import RoadProfile
 
-__all__ = ["FACE_TOL_M", "PHASE", "READ_COMMON", "CarriedGuide", "FrontGuided", "FrontRamp", "FrozenRampSource", "GuidedFront", "ProjectRampSource", "RampSource", "RampsRead",
-           "carried_guide_steps", "front_face", "front_steps", "read_front_ramps"]
+__all__ = ["FACE_TOL_M", "PHASE", "READ_COMMON", "CarriedGuide", "FrontGuided", "FrontRamp", "FrozenRampSource", "GuidedFront", "ProjectRampSource", "RampLine", "RampSource",
+           "RampsRead", "carried_guide_steps", "front_face", "front_steps", "ramp_lines", "read_front_ramps"]
 
 PHASE = "pit_guide_front"
 """La fase de los pasos de las rampas por guía de un frente."""
@@ -132,8 +132,9 @@ class FrontRamp:
 class FrontGuided:
     """Una rampa por guía insertada en el frente de un avance: su ``code`` y su ``name``, el modo, la guía leída, el asiento, el eje, la banda y
     sus celdas, la inserción, los hallazgos (``findings``, los de la 018), sus cifras (``values``, por la clave de
-    ``pit_guide_report.FIGURE_KEYS``, en su orden; ``None``: no existe), sus volúmenes por banco (``benches``) y su eje y su banda como fila de
-    ``des_prl_`` (``path``)."""
+    ``pit_guide_report.FIGURE_KEYS``, en su orden; ``None``: no existe), sus volúmenes por banco (``benches``), su eje y su banda como fila de
+    ``des_prl_`` (``path``) y (spec 032, T32) los tramos en terraplén de los hallazgos ``ramp_fill`` (``fills``: los de
+    ``pit_guide_report.fill_stretches`` con el mismo apoyo y la misma tolerancia, en su orden, uno por hallazgo), con su longitud y su abscisa."""
 
     code: str
     name: str
@@ -148,6 +149,7 @@ class FrontGuided:
     values: Mapping[str, float | int | None]
     benches: tuple[BenchVolumes, ...]
     path: RampPath
+    fills: tuple[FillStretch, ...] = ()
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -313,6 +315,7 @@ def _one(surface: np.ndarray, grid: Grid, item: FrontRamp, *, plain: np.ndarray,
     berms = tuple((int(round((level - anchor_m) / height_m)), level) for level in levels if floor_m + _LEVEL_TOL < level <= crest_m + _LEVEL_TOL)
     found = check(band, cells, inserted, grid, start=surface, terrain=before, tolerance_m=FILL_TOLERANCE_M, berm_m=berm_m, berms=berms,
                   cut_allowed=domain)
+    fills = fill_stretches(cells, grid, surface if inserted.mode == "widen" else before, tolerance_m=FILL_TOLERANCE_M, length_m=band.length_m)
     figures: dict[str, float | int | None] = axis_figures(axis, band, deviation_m=seated.deviation_m)
     figures["des.pit_guide_setback_m"] = crown_setback_m(inserted, grid, start=surface, terrain=before)
     volumes = ramp_volumes(inserted, grid, start=surface, terrain=before, anchor_m=anchor_m, height_m=height_m)
@@ -320,7 +323,42 @@ def _one(surface: np.ndarray, grid: Grid, item: FrontRamp, *, plain: np.ndarray,
     owners[mask & (owners == 0)] = len(names) + 1
     return FrontGuided(ramp.code, ramp.name, values.mode, guide, seated, axis, band, cells, inserted, found,
                        MappingProxyType({key: figures[key] for key in FIGURE_KEYS}), volumes.benches,
-                       ramp_path(band, anchor_m=anchor_m, height_m=height_m, turns=axis.turns))
+                       ramp_path(band, anchor_m=anchor_m, height_m=height_m, turns=axis.turns), fills)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class RampLine:
+    """Una línea de una rampa por guía de un avance para su capa (spec 032, T32; RF-032-23): su ``kind`` (``ramp``, el eje; ``band``, el anillo de la banda; ``switchback`` o
+    ``landing``, el trozo de eje de una revuelta o de un rellano: los tipos de ``design.pit_layer.KINDS``), sus vértices ``points`` ``(n, 3)`` (absolutos, con la cota de la
+    rasante en la Z; de solo lectura), su cota (``z_m``: la de una línea llana; ``None`` si sube) y si es un anillo (``closed``: sin repetir el primer vértice)."""
+
+    kind: str
+    points: np.ndarray
+    z_m: float | None
+    closed: bool
+
+    @property
+    def length_m(self) -> float:
+        """Su longitud en planta (m; la de un anillo, cerrado)."""
+        points = np.vstack([self.points, self.points[:1]]) if self.closed else self.points
+        return float(np.hypot(*np.diff(points[:, :2], axis=0).T).sum())
+
+
+def ramp_lines(ramp: FrontGuided) -> tuple[RampLine, ...]:
+    """Las líneas de la rampa por guía ``ramp`` de un avance, en el orden de las capas de cortas (spec 032, T18 y T32; RF-032-23): su eje (``ramp``, por estaciones) y, tras él,
+    el anillo de su banda y sus revueltas y sus rellanos en el orden del eje (``design.pit_layer.guide_lines``, la misma regla que ``des_pit_<vNN>``). Solo lee."""
+    from .pit_layer import RampBand, guide_lines  # al usarlo: las capas de cortas no se cargan con el plan
+
+    path = ramp.path
+    axis = np.array(path.axis, dtype=np.float64)
+    axis.flags.writeable = False
+    found = [RampLine("ramp", axis, None, False)]
+    band = RampBand(path.code, path.bench, path.axis, path.left_m, path.right_m, tuple(path.stretches or (None,) * len(path.axis)))
+    for kind, points, level, closed in guide_lines(band):
+        line = np.array(points, dtype=np.float64)
+        line.flags.writeable = False
+        found.append(RampLine(kind, line, level, closed))
+    return tuple(found)
 
 
 def _within(inserted: Inserted, domain: np.ndarray, surface: np.ndarray, before: np.ndarray, grid: Grid) -> Inserted:

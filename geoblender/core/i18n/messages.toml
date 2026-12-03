@@ -14643,6 +14643,21 @@ es = "Curva de revuelta sobre relleno"
 ["Capacity deficit"]
 es = "Déficit de capacidad"
 
+["Guided ramp on fill"]
+es = "Rampa por guía en terraplén"
+
+["Berm narrowed by a guided ramp"]
+es = "Berma estrechada por una rampa por guía"
+
+["Guided ramps of the advances of «{name}»"]
+es = "Rampas por guía de los avances de «{name}»"
+
+["guided ramps of the advances"]
+es = "rampas por guía de los avances"
+
+["No advance has a guided ramp in this version: {path}"]
+es = "Ningún avance tiene una rampa por guía en esta versión: {path}"
+
 ["No fill or dump declared"]
 es = "Sin relleno ni escombrera declarados"
 
@@ -16614,3 +16629,51 @@ es = "{vertices} vértices, sin revueltas"
 
 ["Guide «{name}» saved as a layer of the project with {vertices} vertices: it is chosen in the dialog of the ramp"]
 es = "Guía «{name}» guardada como capa del proyecto con {vertices} vértices: queda elegida en el diálogo de la rampa"
+
+["Guided ramp of an advance"]
+es = "Rampa por guía de un avance"
+
+["Guided ramp to remove and the advance that has it (plan, front and period)"]
+es = "Rampa por guía que se quita y el avance que la tiene (plan, frente y periodo)"
+
+["Who decides to remove the ramp (empty: the person of the session)"]
+es = "Quién decide quitar la rampa (vacío: la persona de la sesión)"
+
+["Document, standard, person, operation or algorithm the change comes from (empty: the decider)"]
+es = "Documento, norma, persona, operación o algoritmo del que sale el cambio (vacío: quien decide)"
+
+["Why the ramp is removed from the advance (recorded in the history of the value; empty: which ramp was removed)"]
+es = "Por qué se quita la rampa del avance (queda en el historial del valor; vacío: qué rampa se quitó)"
+
+["The guided ramp «{ramp}» of the advance «{advance}»"]
+es = "La rampa por guía «{ramp}» del avance «{advance}»"
+
+["No ramp"]
+es = "Ninguna rampa"
+
+["No advance has a guided ramp in this version"]
+es = "Ningún avance tiene una rampa por guía en esta versión"
+
+["Remove the ramp"]
+es = "Quitar la rampa"
+
+["The guided ramp «{ramp}» is removed from the advance «{advance}»: only the value of the plan changes."]
+es = "Se quita la rampa por guía «{ramp}» del avance «{advance}»: solo cambia el valor del plan."
+
+["Its definition and its guide are not deleted: it can be added again with «Guided ramp…»."]
+es = "No se borran su definición ni su guía: se puede volver a añadir con «Rampa por guía…»."
+
+["The advances of the plan «{plan}» are left out of date until «Recompute the stale results», which calculates them without it. Ctrl+Z does not undo it."]
+es = "Los avances del plan «{plan}» quedan obsoletos hasta «Recalcular lo obsoleto», que los calcula sin ella. Ctrl+Z no lo deshace."
+
+["Choose the guided ramp of an advance to remove"]
+es = "Elija la rampa por guía de un avance que quitar"
+
+["Guided ramp «{ramp}» removed from the advance «{advance}»"]
+es = "Rampa por guía «{ramp}» quitada del avance «{advance}»"
+
+["The guided ramp «{ramp}» is removed from the advance «{advance}»: its advances are out of date until «Recompute the stale results»"]
+es = "Rampa por guía «{ramp}» quitada del avance «{advance}»: sus avances quedan obsoletos hasta «Recalcular lo obsoleto»"
+
+["Remove a guided ramp from the advance of a plan that has it, without deleting its definition or its guide: the advances of the plan are left out of date until they are recomputed"]
+es = "Quita una rampa por guía del avance de un plan que la tiene, sin borrar su definición ni su guía: los avances del plan quedan obsoletos hasta que se recalculan"

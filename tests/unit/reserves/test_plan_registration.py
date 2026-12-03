@@ -60,8 +60,10 @@ FAMILIES = {  # código: (tipo de dato, almacén, papel de salida, extensión, l
     "afn": ("vector", "gpkg", "advance_findings", "", "res.advances"),
     "apx": ("vector", "gpkg", "advance_proposal", "", "res.advances"),
     "atn": ("table", "gpkg", "advance_tonnage", "", "res.advance_tonnage"),
+    "arl": ("vector", "gpkg", "advance_ramps", "", "res.advances"),
 }
-"""Las diez familias nuevas (plan 022 §5.2.3). ``apx`` (la capa propuesta de P-10) es la única editable a mano en QGIS."""
+"""Las diez familias nuevas (plan 022 §5.2.3) y, de la spec 032 (T32), las líneas de las rampas por guía de los avances (``arl``). ``apx`` (la capa propuesta de P-10) es la única editable a mano
+en QGIS."""
 
 
 def never(request: Any) -> Any:
@@ -90,7 +92,7 @@ class PlanTypesTest(unittest.TestCase):
         expected = {
             "res.phases": ("version", True, ("phs", "pvx", "pfn")),
             "res.edit_plan": ("project", False, ()),
-            "res.advances": ("version", True, ("exc", "mdt", "pad", "adv", "afn", "apx")),
+            "res.advances": ("version", True, ("exc", "mdt", "pad", "adv", "afn", "apx", "arl")),
             "res.advance_tonnage": ("version", True, ("atn",)),
         }
         for op_type, (scope, repeats, outputs) in expected.items():

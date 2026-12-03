@@ -14,7 +14,11 @@ por guía de 10 % entre 1.066 y 1.074 m en el frente del primer avance (valores 
 - (spec 032, T33) **la rampa traída al avance siguiente**: su guía, llevada a la cara del siguiente (``carried_guide_steps``), y su asiento en el frente **sin ninguna rampa por
   guía**, en un frente que avanza más que el desvío y con la rampa del primero cruzando el mismo tramo de cara;
 - (spec 032, T22; CE-032-07) **la rampa hasta la coronación**: la cresta más alta del frente es la del terreno (no la celda excavada más alta) y la
-  cara general sube por encima de él, así que una rampa del fondo a la cota del terreno se asienta y la accesibilidad de la 017 llega por ella.
+  cara general sube por encima de él, así que una rampa del fondo a la cota del terreno se asienta y la accesibilidad de la 017 llega por ella;
+- (spec 032, T32; RF-032-16, 18 y 23) **los hallazgos y las líneas de la rampa de un avance**: una rampa en «dentro» en un avance que avanza menos que su
+  banda va **en terraplén** sobre lo que excavó el anterior y da su hallazgo con los del plan (``res.advance_ramp_fill``, con su longitud, sus abscisas y
+  su volumen, los del tramo); la berma estrecha, el suyo (``res.advance_ramp_berm_narrow``); y su eje, su banda, sus revueltas y sus rellanos salen como las
+  filas de la capa del plan (``res_arl_``), en el orden de las capas de cortas.
 """
 
 from __future__ import annotations
@@ -44,6 +48,10 @@ messages = import_geoblender("design.messages")
 vector = import_geoblender("gis.vector")
 gis_grid = import_geoblender("gis.grid")
 road_access = import_geoblender("design.road_access")
+advance_layer = import_geoblender("reserves.advance_layer")
+plan_findings = import_geoblender("reserves.plan_findings")
+pit_model = import_geoblender("design.pit_model")
+i18n = import_geoblender("core.i18n")
 
 ORIGIN = np.array([case_data.ORIGIN_X, case_data.ORIGIN_Y])
 PROFILE = case_data.PROFILE
@@ -418,6 +426,91 @@ class CrownTest(unittest.TestCase):
             fronts.calibrate_plan(job)
         self.assertEqual(caught.exception.code, "des.pit_guide_top_above_crest")
         self.assertIn("1100 m", caught.exception.text)
+
+
+FILL_YEARS = (1.0, 0.25, 1.0, 1.0)
+"""Los años de los periodos del caso de la rampa en terraplén: el segundo, de un cuarto de año, para que el frente avance menos (4,23 m) que lo que la banda de una rampa en «dentro»
+se aparta de su cara hacia el hueco (el margen y la sección, 8,5 m): la banda queda sobre lo que excavó el primero, por debajo de su rasante."""
+
+
+class RampFindingsTest(unittest.TestCase):
+    """RF-032-16, 18, 22 y 23 (spec 032, T32): los hallazgos y las líneas de la rampa por guía de un avance."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        case = case_data.make_case(magnitude="m3", production=100000.0, tolerance_pct=0.01, years=FILL_YEARS)
+        plain = fronts.calibrate_plan(case.job)
+        cls.advanced = plain.results[1].position_m - plain.results[0].position_m
+        cls.job = with_guides(case, ("f1", "a2", front_ramp("r2", mode="inside", x=INSIDE_X + cls.advanced)))
+        cls.calibration = fronts.calibrate_plan(cls.job)
+        cls.plain = plain
+
+    def setUp(self) -> None:
+        self.addCleanup(i18n.set_language, i18n.language())
+        i18n.set_language("es")
+
+    def test_a_a_ramp_on_fill_gives_its_finding_with_the_ones_of_the_plan(self) -> None:
+        """RF-032-16, RF-032-22: la rampa en «dentro» del segundo avance, sobre lo que excavó el primero, va en terraplén: su hallazgo (el de ``pit_guide_report.check``, con la tolerancia de
+        D-8) sale con los del plan como ``res.advance_ramp_fill`` del frente y del avance, con la longitud, las abscisas y el volumen de su tramo (``FrontGuided.fills``), su lugar y su texto
+        (la rampa, el avance, la longitud, el volumen y la tolerancia); su tipo, «Rampa por guía en terraplén»; y su fila de ``res_afn_`` lleva la longitud y el volumen. Sin rampas, ninguno."""
+        self.assertLess(self.advanced, 8.5)
+        (item,) = self.calibration.ramps
+        (finding,) = item.ramp.findings
+        (stretch,) = item.ramp.fills
+        self.assertEqual(finding.kind, pit_model.FindingKind.RAMP_FILL)
+        self.assertEqual(finding.value, stretch.volume_m3)
+        self.assertGreater(stretch.volume_m3, 100.0)
+        self.assertGreater(stretch.length_m, 10.0)
+        found = [entry for entry in self.calibration.findings if entry.code == "res.advance_ramp_fill"]
+        self.assertEqual(len(found), 1)
+        (entry,) = found
+        self.assertEqual((entry.front, entry.period, entry.severity), ("f1", "a2", "warning"))
+        self.assertEqual((entry.length_m, entry.volume_m3), (stretch.length_m, stretch.volume_m3))
+        self.assertEqual(entry.place, tuple(float(value) for value in finding.place))
+        text = entry.text("es")
+        for part in ("«R2»", "«Frente 1 · A2»", "en terraplén", i18n.format_number(stretch.length_m, 2), i18n.format_number(stretch.volume_m3, 1), "0,50 m"):
+            self.assertIn(part, text)
+        self.assertNotIn("res.", entry.text("en"))
+        self.assertEqual(plan_findings.type_text("res.advance_ramp_fill"), "Rampa por guía en terraplén")
+        (row,) = [row for row in advance_layer.finding_rows(self.calibration.findings) if row.code == "res.advance_ramp_fill"]
+        self.assertEqual((row.advance, row.front, row.length_m, row.volume_m3, row.place), ("a2", "f1", stretch.length_m, stretch.volume_m3, entry.place))
+        self.assertEqual(row.text, text)
+        self.assertFalse([entry for entry in self.plain.findings if entry.code.startswith(("res.advance_ramp_fill", "res.advance_ramp_berm"))])
+
+    def test_b_a_berm_left_narrow_by_the_ramp_gives_its_finding(self) -> None:
+        """RF-032-18, RF-032-22: la berma que la rampa deja estrecha (``FindingKind.BERM_WIDTH`` de ``check``) sale como ``res.advance_ramp_berm_narrow`` del frente y del avance, con el
+        banco, el ancho que queda y el de su perfil en el texto; su tipo, «Berma estrechada por una rampa por guía»."""
+        (item,) = self.calibration.ramps
+        place = (500_030.25, 4_400_040.75)
+        narrow = pit_model.Finding(pit_model.FindingKind.BERM_WIDTH, 2.25, 3.5, place, 2, detail="R2")
+        ramp = fronts.AdvanceRamp(item.front, item.period, dataclasses.replace(item.ramp, findings=(narrow,), fills=()))
+        (entry,) = fronts._guide_findings(self.job, (ramp,))
+        self.assertEqual((entry.code, entry.front, entry.period, entry.place, entry.length_m, entry.volume_m3), ("res.advance_ramp_berm_narrow", "f1", "a2", place, None, None))
+        text = entry.text("es")
+        for part in ("«R2»", "banco 2", "2,25 m", "3,50 m", i18n.format_number(500_030.25, 2)):
+            self.assertIn(part, text)
+        self.assertEqual(plan_findings.type_text("res.advance_ramp_berm_narrow"), "Berma estrechada por una rampa por guía")
+        self.assertEqual(fronts._guide_findings(self.job, ()), ())
+
+    def test_c_its_axis_and_band_are_the_lines_of_the_layer_of_the_plan(self) -> None:
+        """RF-032-23 (spec 032, T32): ``design.pit_guide_front.ramp_lines`` da el eje de la rampa (sus estaciones, con la rasante en la Z) y, tras él, el anillo de su banda (cerrado, a los
+        semianchos de cada estación) en el orden de las capas de cortas; ``reserves.advance_layer.ramp_rows`` las numera en el plan con el frente, el periodo y la rampa por su nombre; sin rampas,
+        ninguna fila."""
+        (item,) = self.calibration.ramps
+        lines = front_module.ramp_lines(item.ramp)
+        self.assertEqual([line.kind for line in lines], ["ramp", "band"])
+        np.testing.assert_array_equal(lines[0].points, item.ramp.path.axis)
+        self.assertFalse(lines[0].closed)
+        self.assertIsNone(lines[0].z_m)
+        self.assertTrue(lines[1].closed)
+        self.assertAlmostEqual(lines[0].length_m, float(item.values["des.pit_guide_axis_m"]), delta=0.01)  # la poligonal de las estaciones frente al eje con sus arcos
+        width = 2.0 * float(np.mean(item.ramp.path.half_width_m))
+        self.assertAlmostEqual(lines[1].length_m, 2.0 * lines[0].length_m + 2.0 * width, delta=0.5)
+        rows = advance_layer.ramp_rows(self.job, self.calibration)
+        self.assertEqual([(row.front, row.front_name, row.period, row.period_name, row.ramp, row.ramp_name, row.kind, row.ordinal) for row in rows],
+                         [("f1", "Frente 1", "a2", "A2", "r2", "R2", "ramp", 1), ("f1", "Frente 1", "a2", "A2", "r2", "R2", "band", 2)])
+        self.assertEqual({row.bench for row in rows}, {item.ramp.path.bench})
+        self.assertEqual(advance_layer.ramp_rows(self.job, self.plain), ())
 
 
 class RejectionTest(unittest.TestCase):

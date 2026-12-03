@@ -62,6 +62,7 @@ from . import (
     res_plan,
     res_plan_advances,
     res_plan_carry,
+    res_plan_ramp,
     res_plan_edit,
     res_plan_findings,
     ui,
@@ -89,6 +90,7 @@ classes += res_plan.classes  # las fases y los avances (spec 022, T39 a T41): su
 classes += res_plan_edit.classes  # el plan de avances (T42): «Plan de avances…» y los diálogos de sus filas, tras las anteriores
 classes += res_plan_advances.classes  # «Avances por periodo…» y «Exportar el plan…» (T43), tras las anteriores
 classes += res_plan_carry.classes  # «Traer las pistas al avance siguiente…» (T65), tras las anteriores
+classes += res_plan_ramp.classes  # «Quitar una rampa de un avance…» (spec 032, T32), tras las anteriores
 classes += res_plan_findings.classes  # «Hallazgos del plan…» (T44), la ventana de los hallazgos con «Ir a», tras las anteriores
 classes += des_dump.classes  # los destinos del estéril y el balance de tierras (spec 031, T28): sus órdenes con su clase real (el cuerpo, de la T29 a la T31), tras las de la 022
 classes += res_balance.classes  # «Balance de tierras…» (T28), tras las de des_dump

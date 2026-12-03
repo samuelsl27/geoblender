@@ -18,7 +18,10 @@ con sus huecos por ``reserves.phases_vector.group_rings``; los vértices que est
   como contornos fijados, con el código), el nombre de ambos, la fecha de fin y una ``nota`` libre. Una tabla de proyecto normal: el cambio de su geometría la deja obsoleta (y lo que la consume) por el grafo
   de la 008.
 - ``res_afn_<plan>_<vNN>`` (:func:`write_finding_layer`; ``POINT`` en el lugar del hallazgo, sin geometría si no tiene lugar; solo si los hay): los hallazgos con su avance, su frente, su área, su longitud, su
-  volumen, la diferencia máxima y su texto en español.
+  volumen, la diferencia máxima y su texto en español (también los de las rampas por guía de cada avance: spec 032, T32).
+- ``res_arl_<plan>_<vNN>`` (:func:`write_ramp_layer`; ``LINESTRING`` **con Z**; solo si el plan tiene rampas por guía; spec 032, T32, RF-032-23): de cada rampa por guía de cada avance (:func:`ramp_rows`), su
+  eje, el anillo de su banda y sus revueltas y sus rellanos (``design.pit_guide_front.ramp_lines``: los tipos y el orden de ``des_pit_<vNN>`` de las cortas), con el frente, el periodo, la rampa, el banco en que
+  empieza, el tipo, el orden, la cota de una línea llana y la longitud; QGIS la pinta por tipo con los colores y los nombres de las capas de cortas (``reserves.plan_styles``).
 
 **El GeoTIFF de un avance, a petición** (spec 022, T35; RF-022-26, RF-006-24; D-29 de la 011; :func:`export_advance_surface_steps`, :func:`export_advance_surface`): el MDT de un avance (``res_mdt_``) o, si se
 pide, su excavación (``res_exc_``), la rejilla registrada (Float64 con NaN) como GeoTIFF del perfil ``deliverable`` de la 006 (Float32, −9999; o ``project``, Float64 exacta) con el CRS y la referencia vertical
@@ -67,9 +70,11 @@ __all__ = [
     "FINDING_COLUMNS",
     "MDT_QUANTITIES",
     "PROPOSAL_COLUMNS",
+    "RAMP_COLUMNS",
     "GRID_KINDS",
     "ContourRow",
     "FindingRow",
+    "RampRow",
     "contour_row",
     "contour_rows",
     "export_advance_surface",
@@ -81,9 +86,12 @@ __all__ = [
     "proposal_rows",
     "read_contour_layer",
     "read_finding_layer",
+    "read_ramp_layer",
+    "ramp_rows",
     "write_contour_layer",
     "write_finding_layer",
     "write_proposal_layer",
+    "write_ramp_layer",
 ]
 
 CONTOUR_COLUMNS: tuple[ColumnDef, ...] = (
@@ -101,18 +109,27 @@ FINDING_COLUMNS: tuple[ColumnDef, ...] = (
     ColumnDef("code", "TEXT", True), ColumnDef("severity", "TEXT", True), ColumnDef("advance", "TEXT", True, "''"), ColumnDef("front", "TEXT", True, "''"), ColumnDef("area_m2", "DOUBLE", False),
     ColumnDef("length_m", "DOUBLE", False), ColumnDef("volume_m3", "DOUBLE", False), ColumnDef("max_diff_m", "DOUBLE", False), ColumnDef("text", "TEXT", True))
 """Las columnas de ``res_afn_`` además de ``fid`` y ``geom``."""
+RAMP_COLUMNS: tuple[ColumnDef, ...] = (
+    ColumnDef("front", "TEXT", True), ColumnDef("front_name", "TEXT", True, "''"), ColumnDef("period", "TEXT", True), ColumnDef("period_name", "TEXT", True, "''"),
+    ColumnDef("ramp", "TEXT", True), ColumnDef("ramp_name", "TEXT", True, "''"), ColumnDef("bench", "INTEGER", True), ColumnDef("kind", "TEXT", True), ColumnDef("ordinal", "INTEGER", True),
+    ColumnDef("z_m", "DOUBLE", False), ColumnDef("length_m", "DOUBLE", True))
+"""Las columnas de ``res_arl_`` además de ``fid`` y ``geom`` (spec 032, T32): el código y el nombre del frente, del periodo y de la rampa, el banco en que empieza la rampa, el tipo de línea (``kind``: los de las
+capas de cortas, ``ramp``, ``band``, ``switchback`` o ``landing``), su orden en el plan (desde 1), su cota (la de una línea llana; vacía si sube) y su longitud en planta (m)."""
 _TITLES = {
     "pad": {"front": "Frente", "front_name": "Nombre del frente", "period": "Periodo", "period_name": "Nombre del periodo", "start_date": "Inicio", "end_date": "Fin", "years": "Años",
             "position_m": "Posición (m)", "reached": "Alcanzado", "target": "Objetivo", "diff_pct": "Diferencia (%)", "magnitude": "Magnitud", "fixed": "Fijado"},
     "apx": {"frente": "Frente", "periodo": "Periodo", "front_name": "Nombre del frente", "period_name": "Nombre del periodo", "end_date": "Fin", "nota": "Nota"},
     "afn": {"code": "Código", "severity": "Gravedad", "advance": "Avance", "front": "Frente", "area_m2": "Área (m²)", "length_m": "Longitud (m)", "volume_m3": "Volumen (m³)",
             "max_diff_m": "Diferencia máxima (m)", "text": "Texto"},
+    "arl": {"front": "Frente", "front_name": "Nombre del frente", "period": "Periodo", "period_name": "Nombre del periodo", "ramp": "Rampa", "ramp_name": "Nombre de la rampa", "bench": "Banco",
+            "kind": "Tipo", "ordinal": "Orden", "z_m": "Cota (m)", "length_m": "Longitud (m)"},
 }
-_IDENTIFIERS = {"pad": "Contornos de los avances", "apx": "Área avanzada propuesta", "afn": "Hallazgos de los avances"}
+_IDENTIFIERS = {"pad": "Contornos de los avances", "apx": "Área avanzada propuesta", "afn": "Hallazgos de los avances", "arl": "Rampas por guía de los avances"}
 _DESCRIPTIONS = {
     "pad": "Contornos de los avances por frente y periodo, de Geoblender: una salida de la operación de los avances, no editable a mano",
     "apx": "Área avanzada de cada avance propuesta por Geoblender: editable a mano en QGIS (el cambio de su geometría deja obsoletos los avances que la usan como contorno fijado)",
     "afn": "Hallazgos de los avances, de Geoblender: una salida de la operación de los avances, no editable a mano",
+    "arl": "Ejes, bandas, revueltas y rellanos de las rampas por guía de los avances, de Geoblender: una salida de la operación de los avances, no editable a mano",
 }
 MDT_QUANTITIES: Mapping[str, tuple[str, str]] = {
     **{f"mdt_{step}_area_m2": (step, "m2") for step in ("start", "excavation", "fill", "dump", "restoration")},
@@ -180,6 +197,31 @@ class FindingRow:
     def values(self) -> tuple[Any, ...]:
         """Los valores de las columnas de :data:`FINDING_COLUMNS`, en su orden."""
         return (self.code, self.severity, self.advance, self.front, self.area_m2, self.length_m, self.volume_m3, self.max_diff_m, self.text)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class RampRow:
+    """Una línea de una rampa por guía de un avance en ``res_arl_`` (spec 032, T32): el código y el nombre de su ``front``, de su ``period`` y de su ``ramp``, el ``bench`` en que empieza la rampa, su ``kind``
+    (``ramp``, ``band``, ``switchback`` o ``landing``), su ``ordinal`` en el plan (desde 1), su cota (``z_m``: ``None`` si sube), su longitud en planta y sus ``points`` ``(n, 3)`` absolutos con la cota
+    de la rasante en la Z (``closed``: un anillo sin repetir el primer vértice, que se cierra al escribirlo)."""
+
+    front: str
+    front_name: str
+    period: str
+    period_name: str
+    ramp: str
+    ramp_name: str
+    bench: int
+    kind: str
+    ordinal: int
+    z_m: float | None
+    length_m: float
+    points: np.ndarray
+    closed: bool = False
+
+    def values(self) -> tuple[Any, ...]:
+        """Los valores de las columnas de :data:`RAMP_COLUMNS`, en su orden."""
+        return (self.front, self.front_name, self.period, self.period_name, self.ramp, self.ramp_name, self.bench, self.kind, self.ordinal, self.z_m, self.length_m)
 
 
 # --- Del plano de celdas a polígonos -----------------------------------------------------------------------------------------------------
@@ -276,6 +318,26 @@ def finding_rows(findings: Iterable[AdvanceFinding]) -> tuple[FindingRow, ...]:
     return tuple(FindingRow(item.code, item.severity, item.period, item.front, item.area_m2, item.length_m, item.volume_m3, item.max_diff_m, item.text("es"), item.place) for item in findings)
 
 
+def ramp_rows(job: AdvanceJob, calibration: Any) -> tuple[RampRow, ...]:
+    """Las filas de ``res_arl_`` de las rampas por guía de ``calibration`` (``PlanCalibration.ramps``, en el orden de los periodos y los frentes; spec 032, T32): de cada una, su eje y, tras él, el anillo
+    de su banda y sus revueltas y sus rellanos (``design.pit_guide_front.ramp_lines``), con los nombres del plan de ``job``. Ninguna sin rampas. Solo lee."""
+    ramps = tuple(getattr(calibration, "ramps", ()))
+    if not ramps:
+        return ()
+    from ..design.pit_guide_front import ramp_lines  # solo con rampas por guía: el plan sin ellas no carga la cadena de la 032
+
+    plan = job.plan
+    periods = {period.code: period.shown for period in plan.periods}
+    found: list[RampRow] = []
+    for item in ramps:
+        front = plan.front(item.front)
+        guided = item.ramp
+        for line in ramp_lines(guided):
+            found.append(RampRow(front.code, front.shown, item.period, periods[item.period], guided.code, guided.name, int(guided.path.bench), line.kind, len(found) + 1, line.z_m,
+                                 line.length_m, np.asarray(line.points, dtype=np.float64), line.closed))
+    return tuple(found)
+
+
 def mdt_rows(steps: Iterable[Any], net_m3: float, period: str) -> tuple[AdvanceRow, ...]:
     """Las filas de ``res_adv_`` de los pasos de la composición del MDT del avance ``period`` (``steps``: ``MdtStep`` de ese periodo, en su orden) y de su neto ``net_m3``: el área y el volumen de cada
     paso (:data:`MDT_QUANTITIES`) y el neto, todo del conjunto (dominio «*», frente ``*``; el paso, en la nota)."""
@@ -294,14 +356,14 @@ def _exists(conn: sqlite3.Connection, table: str) -> bool:
     return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone() is not None
 
 
-def _create(conn: sqlite3.Connection, table: str, family: str, geometry: str, srs_id: int, columns: tuple[ColumnDef, ...], label: str) -> None:
-    """Crea la capa ``table`` si no existe (sin Z, en el CRS ``srs_id`` del proyecto) con los títulos de sus columnas y la deja vacía (se reescribe entera)."""
+def _create(conn: sqlite3.Connection, table: str, family: str, geometry: str, srs_id: int, columns: tuple[ColumnDef, ...], label: str, *, has_z: bool = False) -> None:
+    """Crea la capa ``table`` si no existe (sin Z salvo ``has_z``, en el CRS ``srs_id`` del proyecto) con los títulos de sus columnas y la deja vacía (se reescribe entera)."""
     if _exists(conn, table):
         found = conn.execute("SELECT srs_id FROM gpkg_geometry_columns WHERE table_name = ?", (table,)).fetchone()
         if found is None or int(found[0]) != srs_id:
             raise ValueError(f"«{table}» no es una capa del SRS {srs_id}")
     else:
-        create_feature_table(conn, table, geometry, srs_id, False, columns, f"{_IDENTIFIERS[family]} {label}".strip(), _DESCRIPTIONS[family])
+        create_feature_table(conn, table, geometry, srs_id, has_z, columns, f"{_IDENTIFIERS[family]} {label}".strip(), _DESCRIPTIONS[family])
         set_column_titles(conn, table, _TITLES[family])
     conn.execute(f'DELETE FROM "{table}"')
     conn.execute("DELETE FROM sqlite_sequence WHERE name = ?", (table,))
@@ -348,6 +410,23 @@ def write_finding_layer(conn: sqlite3.Connection, table: str, rows: Iterable[Fin
     return len(found)
 
 
+def write_ramp_layer(conn: sqlite3.Connection, table: str, rows: Iterable[RampRow], *, srs_id: int, label: str = "") -> int:
+    """Escribe ``res_arl_`` ``table`` **entera** con ``rows`` (``LINESTRING`` **con Z**: la geometría absoluta en float64 y la cota de la rasante en la Z; un anillo, cerrado) como
+    :func:`write_contour_layer` (spec 032, T32); devuelve cuántas filas. ``TypeError`` si una fila no es una :class:`RampRow`."""
+    found = tuple(rows)
+    for item in found:
+        if not isinstance(item, RampRow):
+            raise TypeError(f"una fila de las rampas de los avances es una RampRow, no {item!r}")
+    _create(conn, table, "arl", "LINESTRING", srs_id, RAMP_COLUMNS, label, has_z=True)
+
+    def line(item: RampRow) -> np.ndarray:
+        points = np.asarray(item.points, dtype=np.float64)
+        return np.vstack([points, points[:1]]) if item.closed else points
+
+    _insert(conn, table, RAMP_COLUMNS, ((encode_geometry("LINESTRING", line(item), srs_id, True), item.values()) for item in found))
+    return len(found)
+
+
 # --- Leer lo escrito (spec 022, T37; RF-022-30) --------------------------------------------------------------------------------------------
 
 
@@ -382,6 +461,20 @@ def read_finding_layer(conn: sqlite3.Connection, table: str) -> tuple[FindingRow
         code, severity, advance, front, area, length, volume, max_diff, text = values
         found.append(FindingRow(str(code), str(severity), str(advance), str(front), None if area is None else float(area), None if length is None else float(length),
                                 None if volume is None else float(volume), None if max_diff is None else float(max_diff), str(text), place))
+    return tuple(found)
+
+
+def read_ramp_layer(conn: sqlite3.Connection, table: str) -> tuple[RampRow, ...]:
+    """Las filas de ``res_arl_`` ``table`` por ``fid`` (ninguna si la tabla no existe), con sus vértices ``(n, 3)`` tal como se guardaron (un anillo, cerrado: ``closed`` es falso). Solo lee."""
+    if not _exists(conn, table):
+        return ()
+    names = ", ".join(column.name for column in RAMP_COLUMNS)
+    found = []
+    for blob, *values in conn.execute(f'SELECT geom, {names} FROM "{table}" ORDER BY fid'):
+        points = np.ascontiguousarray(np.asarray(decode_geometry(bytes(blob)).coords, dtype=np.float64))
+        front, front_name, period, period_name, ramp, ramp_name, bench, kind, ordinal, z_m, length = values
+        found.append(RampRow(str(front), str(front_name), str(period), str(period_name), str(ramp), str(ramp_name), int(bench), str(kind), int(ordinal),
+                             None if z_m is None else float(z_m), float(length), points))
     return tuple(found)
 
 

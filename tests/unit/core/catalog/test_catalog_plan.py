@@ -36,9 +36,10 @@ PLAN_COMMANDS = {  # orden → (rótulo en inglés, rótulo en español, acción
 PHASES_GROUP = ("geoblender.res_define_phases", "geoblender.res_check_phases", "geoblender.res_repair_phases", "geoblender.res_create_phases_from_shells",
                 "geoblender.res_report_phase_vertices", "geoblender.res_compute_phase_volumes")
 """El grupo «Fases» del menú Planificación, en su orden."""
-ADVANCES_GROUP = ("geoblender.res_edit_production", "geoblender.res_edit_stages", "geoblender.res_compute_advances", "geoblender.res_carry_roads", "geoblender.res_ask_advance_tonnage", "geoblender.res_export_plan_csv",
+ADVANCES_GROUP = ("geoblender.res_edit_production", "geoblender.res_edit_stages", "geoblender.res_compute_advances", "geoblender.res_carry_roads",
+                  "geoblender.res_remove_advance_ramp", "geoblender.res_ask_advance_tonnage", "geoblender.res_export_plan_csv",
                   "geoblender.res_animate_phases")
-"""El grupo «Avance y producción», en su orden."""
+"""El grupo «Avance y producción», en su orden (con «Quitar una rampa de un avance…», de la spec 032, T32, tras «Traer las pistas al avance siguiente…»)."""
 PHASE_CONTEXT = ("geoblender.res_compute_phase_volumes", "geoblender.res_check_phases", "geoblender.res_repair_phases", "geoblender.res_report_phase_vertices",
                  "geoblender.ui_show_context_panel", "geoblender.res_animate_phases")
 """El menú contextual «Fase ▾», en su orden (PC §3.12)."""

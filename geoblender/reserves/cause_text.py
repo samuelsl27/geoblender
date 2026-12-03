@@ -48,6 +48,7 @@ _PREFIXES: tuple[tuple[str, str, bool], ...] = (
     ("res_phs_", "phases", True), ("res_pvx_", "vertices of the phases", True), ("res_pfn_", "findings of the phases", True),
     ("res_exc_", "excavation of the advance", True), ("res_mdt_", "DTM of the advance", True), ("res_pad_", "contours of the advances", True), ("res_adv_", "advances", True),
     ("res_afn_", "findings of the advances", True), ("res_apx_", "proposed advanced area", True), ("res_atn_", "tonnage of the advances", True),
+    ("res_arl_", "guided ramps of the advances", True),
     ("res_chkv_", "grid of the non-compliances", True), ("res_bal_", "balance", True),
 )
 """Los datos con nombre de persona detrás del prefijo (una cubicación, sus toneladas, las fases, los avances, un balance…) y la curva de un destino, de la que solo se dice qué es (el código del destino no se

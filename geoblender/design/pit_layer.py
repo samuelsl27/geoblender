@@ -65,6 +65,7 @@ __all__ = [
     "create_pit_layer_table",
     "create_sky_layer_table",
     "expanded_table",
+    "guide_lines",
     "layer_differences",
     "marked_pits",
     "pit_data",
@@ -606,6 +607,17 @@ def _stretch_lines(band: RampBand) -> list[tuple[str, np.ndarray]]:
     return found
 
 
+def guide_lines(band: RampBand) -> tuple[tuple[str, np.ndarray, float | None, bool], ...]:
+    """Las líneas de la banda de una rampa por guía ``band`` que van a las capas tras su eje (spec 032, T18; RF-032-23), en su orden: el anillo de la banda (``band``, :func:`band_ring`, cerrado y sin
+    cota propia) y, en el orden del eje, sus revueltas y sus rellanos (:data:`STRETCH_KINDS`: el trozo de eje de cada uno, con su cota si es llano), cada una como ``(tipo, vértices (n, 3), cota o None,
+    cerrada)``. Lo usan las capas de cortas y (spec 032, T32) la capa de las rampas de los avances (``design.pit_guide_front.ramp_lines``)."""
+    found: list[tuple[str, np.ndarray, float | None, bool]] = [("band", band_ring(band.points, band.left_m, band.right_m), None, True)]
+    for kind, stretch in _stretch_lines(band):
+        level = float(stretch[0, 2]) if bool(np.all(stretch[:, 2] == stretch[0, 2])) else None
+        found.append((kind, stretch, level, False))
+    return tuple(found)
+
+
 _RAMP_COLUMNS = ("ramp", "bench", "x", "y", "level_m")
 _GUIDE_COLUMNS = ("left_m", "right_m", "stretch")
 
@@ -760,14 +772,10 @@ def pit_layer_rows_steps(sources: Sequence[PitSource]) -> Generator[Progress, No
             band = bands.get((ramp, bench))
             if band is None:
                 continue
-            ring = band_ring(band.points, band.left_m, band.right_m)
-            ordinal += 1
-            lines.append(PitLayerRow(source.code, source.name, source.state, bench, "band", ring, ordinal=ordinal, ramp=ramp, length_m=_length(_closed(ring, True)),
-                                     closed=True))
-            for kind, stretch in _stretch_lines(band):
+            for kind, line, level, closed in guide_lines(band):
                 ordinal += 1
-                level = float(stretch[0, 2]) if bool(np.all(stretch[:, 2] == stretch[0, 2])) else None
-                lines.append(PitLayerRow(source.code, source.name, source.state, bench, kind, stretch, ordinal=ordinal, ramp=ramp, z_m=level, length_m=_length(stretch)))
+                lines.append(PitLayerRow(source.code, source.name, source.state, bench, kind, line, ordinal=ordinal, ramp=ramp, z_m=level,
+                                         length_m=_length(_closed(line, closed)), closed=closed))
         for part, line in enumerate(source.skyline, start=1):
             sky.append(SkyLayerRow(source.code, source.name, source.state, part, _length(np.asarray(line.points)), line.points))
     return tuple(lines), tuple(sky)

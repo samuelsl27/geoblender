@@ -139,6 +139,8 @@ __all__ = [
     "ADVANCE_FINDINGS_ROLE",
     "ADVANCE_PROPOSAL",
     "ADVANCE_PROPOSAL_ROLE",
+    "ADVANCE_RAMPS",
+    "ADVANCE_RAMPS_ROLE",
     "ADVANCE_SURFACE",
     "ADVANCE_SURFACE_ROLE",
     "ADVANCE_TABLE",
@@ -327,6 +329,9 @@ ADVANCE_FINDINGS = "afn"
 """Los hallazgos de los avances (``res_afn_<nombre>``)."""
 ADVANCE_PROPOSAL = "apx"
 """La capa propuesta del área avanzada de cada avance (``res_apx_<nombre>``): **editable a mano en QGIS** (P-10)."""
+ADVANCE_RAMPS = "arl"
+"""Las líneas de las rampas por guía de los avances (spec 032, T32; RF-032-23): el eje, el anillo de la banda, las revueltas y los rellanos de cada una, con su frente y su periodo
+(``res_arl_<nombre>``)."""
 ADVANCE_TONNAGE_TABLE = "atn"
 """Las toneladas, el esponjado, el estéril, la capacidad y el déficit de los avances (``res_atn_<nombre>``)."""
 PHASES_ROLE = "phases"
@@ -338,6 +343,7 @@ ADVANCE_CONTOURS_ROLE = "advance_contours"
 ADVANCES_ROLE = "advances"
 ADVANCE_FINDINGS_ROLE = "advance_findings"
 ADVANCE_PROPOSAL_ROLE = "advance_proposal"
+ADVANCE_RAMPS_ROLE = "advance_ramps"
 ADVANCE_TONNAGE_ROLE = "advance_tonnage"
 
 # El balance de tierras (spec 031; plan 031 §5.2.3).
@@ -409,6 +415,8 @@ FAMILIES: tuple[DatasetFamily, ...] = (
                   "", "Hallazgos de los avances"),
     DatasetFamily(ADVANCE_PROPOSAL, "vector", Store.GPKG, GPKG_LAYER.id, ADVANCE_PROPOSAL_ROLE,
                   "", "Área avanzada propuesta", qgis_editable=True),
+    DatasetFamily(ADVANCE_RAMPS, "vector", Store.GPKG, GPKG_LAYER.id, ADVANCE_RAMPS_ROLE,
+                  "", "Rampas por guía de los avances"),
     DatasetFamily(ADVANCE_TONNAGE_TABLE, "table", Store.GPKG, GPKG_LAYER.id,
                   ADVANCE_TONNAGE_ROLE, "", "Toneladas de los avances"),
     # El balance de tierras (spec 031; plan 031 §5.2.3)
@@ -533,7 +541,7 @@ OPERATION_TYPES: tuple[OperationType, ...] = (
     OperationType(EDIT_PLAN, "Edit of the advances plan", "project", False, ()),
     OperationType(ADVANCES, "Advances by period", "version", True, (),
                   (ADVANCE_EXCAVATION, ADVANCE_SURFACE, ADVANCE_CONTOURS, ADVANCE_TABLE,
-                   ADVANCE_FINDINGS, ADVANCE_PROPOSAL)),
+                   ADVANCE_FINDINGS, ADVANCE_PROPOSAL, ADVANCE_RAMPS)),
     OperationType(ADVANCE_TONNAGE, "Tonnage of the advances", "version", True, (),
                   (ADVANCE_TONNAGE_TABLE,)),
     # La spec 031 (plan 031 §5.2.3); el balance declara su orden desde la T31

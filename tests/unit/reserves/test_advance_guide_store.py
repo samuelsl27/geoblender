@@ -19,6 +19,9 @@ Lo puro (``Plan`` con sus rampas por avance; ``design.pit_guide_front.read_front
   valores) y **recalcular la calcula sobre el avance siguiente**.
 - (spec 032, T33) traída **sin mover la guía a mano** (``reserves.advance_carry_guide``), su guía copiada va a la cara del avance siguiente y recalcular la calcula allí, aunque el
   frente avance más que el desvío y la rampa del primero cruce el mismo tramo de cara.
+- (spec 032, T32; RF-032-23) «Crear» escribe **la capa de las rampas del plan** (``res_arl_``: el eje y la banda de cada una, con la rasante en la Z) con el estilo por tipo de las capas de
+  cortas, de solo lectura; sin rampas, no la escribe; y (RF-032-21, 22) **quitar la rampa de un avance** por su nombre (``reserves.advance_ramps``), sin el panel de parámetros, deja los
+  avances obsoletos con su causa y anota quién, la fuente y el motivo; la que ya no es de ese avance se rechaza sin escribir nada.
 
 Valores de prueba inventados (HIPÓTESIS): una rampa al 10 % de 1.076 a 1.085 m en «ampliar», con una pista de 8 m de sección.
 """
@@ -44,6 +47,12 @@ from tests.unit.reserves import milestone_advance_prepare as prep
 from tests.unit.reserves import milestone_advance_reproduce as reproduce_tests
 
 advance_carry = import_geoblender("reserves.advance_carry")
+advance_layer = import_geoblender("reserves.advance_layer")
+advance_ramps = import_geoblender("reserves.advance_ramps")
+plan_state = import_geoblender("reserves.plan_state")
+plan_styles = import_geoblender("reserves.plan_styles")
+res_messages = import_geoblender("reserves.messages")
+cstyles = import_geoblender("core.constraints.styles")
 advance_create = import_geoblender("reserves.advance_create")
 plan_store = import_geoblender("reserves.plan_store")
 road_carry = import_geoblender("design.road_carry")
@@ -333,6 +342,81 @@ class CreatedTest(_GuideCase):
         warned = [finding for finding in self.created.calculation.findings if finding.code == "res.advance_ramp_off_target"]
         self.assertEqual({(finding.front, finding.period) for finding in warned}, {("f1", "a1"), ("f1", "a2")})
         self.assertIn("RAMPA CREADA", warned[0].text("es"))
+
+
+    def test_d_create_writes_the_layer_of_the_ramps_with_the_style_by_kind(self) -> None:
+        """RF-032-23, UI-31, RF-008-56: ``res_arl_<plan>_v01`` es una salida de ``res.advances`` con el eje y el anillo de la banda de la rampa (``advance_layer.ramp_rows``, ``LINESTRING`` con
+        Z: la cota de cada vértice, la de la rasante), con su estilo por defecto escrito con la operación —una regla por tipo de línea de una rampa por guía con los nombres de las capas de
+        cortas y otra para lo demás; el eje rotulado con la rampa y el periodo— y todos sus campos de solo lectura; el plan sin rampas no la tiene."""
+        table = f"res_arl_{self.plan.code}_v01"
+        record = self.dataset(f"res_arl_{self.plan.code}")
+        self.assertIsNotNone(record)
+        self.assertEqual(record.locator, table)
+        self.assertIn(record.name, {name for name, _role in self.outputs(self.created.operation_uid)})
+        self.assertIsNone(self.dataset(f"res_arl_{self.plain.code}"))
+        with self.project.read() as conn:
+            stored = advance_layer.read_ramp_layer(conn, table)
+            ((geometry_type, z),) = conn.execute("SELECT geometry_type_name, z FROM gpkg_geometry_columns WHERE table_name = ?", (table,)).fetchall()
+            ((name, qml),) = conn.execute("SELECT styleName, styleQML FROM layer_styles WHERE f_table_name = ? AND useAsDefault = 1", (table,)).fetchall()
+        (item,) = self.created.calculation.calibration.ramps
+        self.assertEqual((geometry_type, z), ("LINESTRING", 1))
+        self.assertEqual([(row.front, row.period, row.ramp, row.ramp_name, row.kind, row.ordinal) for row in stored],
+                         [("f1", "a1", "rampa_creada", "RAMPA CREADA", "ramp", 1), ("f1", "a1", "rampa_creada", "RAMPA CREADA", "band", 2)])
+        np.testing.assert_array_equal(stored[0].points, item.ramp.path.axis)
+        np.testing.assert_array_equal(stored[1].points[0], stored[1].points[-1])
+        self.assertEqual(name, plan_styles.RAMPS_STYLE_NAME)
+        for kind in plan_styles.RAMP_KINDS:
+            self.assertIn(f'label="{cstyles.PIT_KIND_COLORS[kind][0]}"', qml)
+        self.assertIn('isExpression="1"', qml)
+        self.assertEqual(qml.count('editable="0"'), len(advance_layer.RAMP_COLUMNS) + 1)
+
+    def outputs(self, uid: str) -> set[tuple[str, str]]:
+        return {(str(name), str(role)) for name, role in self.rows(
+            "SELECT d.name, io.role FROM gb_operation_io AS io JOIN gb_dataset AS d ON d.uid = io.item_uid WHERE io.operation_uid = ? AND io.direction = 'out' "
+            "AND io.item_kind = 'dataset'", uid)}
+
+
+class RemoveRampTest(_GuideCase):
+    """RF-032-21, RF-032-22, RF-015-16 (spec 032, T32): quitar la rampa de un avance por su nombre, sin el panel de parámetros."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        probe = cls.blank()
+        cls.plan = probe.guided_plan("rampa_creada")
+        cls.uid = probe.made_plain(cls.plan, "quitar").operation_uid
+        cls.key = params.ramps_key(cls.plan.code, "f1", "a1")
+
+    def test_removing_the_ramp_leaves_the_advances_stale_with_who_and_why(self) -> None:
+        """RF-032-22: ``advance_ramps`` da la rampa del avance con el plan, el frente y el periodo por su nombre y la clave de su valor; ``has_advance_ramps`` lo sabe. ``remove_advance_ramp``
+        la quita (el valor de la versión, vacío) con la fuente, el decisor y el motivo, deja los avances obsoletos con esa clave por causa (RF-015-16) y la definición de la rampa sigue en el
+        proyecto; quitarla otra vez se rechaza sin escribir nada."""
+        with self.project.read() as conn:
+            found = advance_ramps.advance_ramps(self.project, self.v1.uid, conn=conn)
+            self.assertTrue(plan_state.has_advance_ramps(conn, self.v1.uid))
+        (ref,) = found
+        self.assertEqual((ref.plan, ref.front, ref.period, ref.ramp, ref.key), (self.plan.code, "f1", "a1", "rampa_creada", self.key))
+        self.assertEqual(ref.advance_name, f"{self.plan.shown} · F1 · A1")
+        self.assertEqual(self.stale_causes(self.uid), set())
+        self.clock.advance(minutes=1)
+        left = advance_ramps.remove_advance_ramp(self.project, ref, version_uid=self.v1.uid, source="Acta de obra", decided_by="Directora facultativa",
+                                                 reason="La rampa pasa al avance siguiente")
+        type(self).snapshot()
+        self.assertIsNone(left)
+        with self.project.read() as conn:
+            row = core_params.ParameterStore(self.project).get(self.key, version=self.v1.uid, conn=conn)
+            self.assertFalse(plan_state.has_advance_ramps(conn, self.v1.uid))
+            self.assertEqual(advance_ramps.advance_ramps(self.project, self.v1.uid, conn=conn), ())
+            self.assertIn("rampa_creada", pit_ramp_def.ramp_names(conn))
+        self.assertIsNone(row.value)
+        self.assertEqual((row.source, row.decided_by, row.reason, str(row.kind)), ("Acta de obra", "Directora facultativa", "La rampa pasa al avance siguiente", "ADOPTADO"))
+        self.assertEqual(self.stale_causes(self.uid), {(PARAMETER, self.key)})
+        with self.assertRaises(res_messages.ResError) as caught:
+            advance_ramps.remove_advance_ramp(self.project, ref, version_uid=self.v1.uid, source="Acta", decided_by="Directora", reason="Otra vez")
+        self.assertEqual(caught.exception.code, "res.advance_ramp_not_held")
+        self.assertUntouched()
+        with self.assertRaises(ValueError):
+            advance_ramps.remove_advance_ramp(self.project, ref, version_uid=self.v1.uid, source=" ", decided_by="Directora", reason="Otra vez")
 
 
 class ChangesTest(_GuideCase):

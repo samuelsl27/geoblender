@@ -108,10 +108,13 @@ ADVANCES = "geoblender.res_compute_advances"
 EXPORT = "geoblender.res_export_plan_csv"
 ASK_TONNAGE = "geoblender.res_ask_advance_tonnage"
 CARRY = "geoblender.res_carry_roads"
+REMOVE_RAMP = "geoblender.res_remove_advance_ramp"
+"""«Quitar una rampa de un avance…» (spec 032, T32): su clase está en ``bl.ops.res_plan_ramp``."""
 LOAD_INTO_VIEW = "geoblender.core_load_into_view"
 """La orden que carga en la vista lo escrito (T60, H3-5): su camino en los menús sale del catálogo."""
-COMMANDS: tuple[str, ...] = (DEFINE, CHECK, REPAIR, VERTICES, STAGES, ADVANCES, VOLUMES, EXPORT, ASK_TONNAGE, CARRY)
-"""Las diez órdenes de R-50 (``bl_idname``): las siete de RF-022-28, «Exportar el plan…», desde la T54 (A-8) «Volver a pedir las toneladas…» y, desde la T65 (RF-022-31), «Traer las pistas al avance siguiente…»."""
+COMMANDS: tuple[str, ...] = (DEFINE, CHECK, REPAIR, VERTICES, STAGES, ADVANCES, VOLUMES, EXPORT, ASK_TONNAGE, CARRY, REMOVE_RAMP)
+"""Las diez órdenes de R-50 (``bl_idname``): las siete de RF-022-28, «Exportar el plan…», desde la T54 (A-8) «Volver a pedir las toneladas…» y, desde la T65 (RF-022-31), «Traer las pistas al avance siguiente…»;
+y, de la spec 032 (T32), «Quitar una rampa de un avance…», en el mismo menú."""
 
 # --- Los motivos ----------------------------------------------------------------------------------------------------------------
 
@@ -222,9 +225,25 @@ def _carry_roads(_context: Any = None, _cmd: Any = None) -> str:
     return _edit_reason() or _no_advances_reason()
 
 
+def _no_advance_ramps_reason() -> str:
+    """«No hay rampas por guía en los avances de esta versión: …» si ningún avance de ningún plan nombra una (spec 032, T32), o ""; sin versión activa, «Elija antes la versión activa: …»."""
+    version_uid = scene_versions.active_version()
+    if not version_uid:
+        return tr("Choose the active version first: Project ▸ Versions ▸ Active version")
+    if not _asked(lambda conn: plan_state.has_advance_ramps(conn, version_uid)):
+        return tr("No advance has a guided ramp in this version: {path}", path=_where("geoblender.des_pit_guide_ramp"))
+    return ""
+
+
+def _remove_ramp(_context: Any = None, _cmd: Any = None) -> str:
+    """«Quitar una rampa de un avance…» (spec 032, T32) **escribe** (cambia un valor del plan en la versión): pide el proyecto en escritura, la versión activa editable y algún avance con una rampa por
+    guía; no pide que los avances estén creados (quitarla de un plan sin calcular también vale)."""
+    return _edit_reason() or _no_advance_ramps_reason()
+
+
 CHECKS: dict[str, commands.Check] = {
     DEFINE: _edit, REPAIR: _edit, STAGES: _edit, CHECK: _check, VERTICES: _readable_partition, VOLUMES: _partition, ADVANCES: _advances, EXPORT: _export, ASK_TONNAGE: _ask_tonnage,
-    CARRY: _carry_roads,
+    CARRY: _carry_roads, REMOVE_RAMP: _remove_ramp,
 }
 """La comprobación de «no aplicable ahora» de cada orden (``bl.ui.commands.register_check``)."""
 

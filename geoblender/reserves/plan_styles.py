@@ -2,7 +2,7 @@
 """El estilo de QGIS de las capas de las fases y de los avances (spec 022, T35; HU-022-5; RF-022-14 y RF-022-26; RF-008-56; UI-31; plan 022 §5.2.3; ADR-0034).
 
 QGIS aplica sin preguntar el estilo **por defecto** que una capa de un GeoPackage tiene en ``layer_styles``. :func:`style_for` da el de cada capa que escribe «Crear» (``res_phs_``, ``res_pvx_``,
-``res_pfn_``, ``res_pad_``, ``res_afn_`` y ``res_apx_``) **leyendo su contenido** (las fases y los periodos de cada una son abiertos); ``reserves.store.ResultWriter.commit`` lo escribe en la misma
+``res_pfn_``, ``res_pad_``, ``res_afn_``, ``res_apx_`` y, de la spec 032, ``res_arl_``) **leyendo su contenido** (las fases y los periodos de cada una son abiertos); ``reserves.store.ResultWriter.commit`` lo escribe en la misma
 transacción que la capa (``core.constraints.styles.write_layer_styles``), así que una capa que se reescribe (recalcular, T28 y T32) rehace su estilo.
 
 **Color y rótulo** (UI-31): cada estilo es un renderizador por reglas cuyo **rótulo de leyenda** dice qué es y cuyo **color** lo distingue, y rotula el mapa con el campo que lo nombra:
@@ -12,6 +12,8 @@ transacción que la capa (``core.constraints.styles.write_layer_styles``), así 
 - ``res_pfn_`` y ``res_afn_``: una regla por gravedad («Error», «Aviso») y otra para lo demás; el mapa lleva el ``code`` del hallazgo.
 - ``res_pad_`` y ``res_apx_``: una regla por **periodo, en el orden de sus fechas**, con su nombre y **su fecha de fin** y un color por periodo (los mismos en las dos capas); el mapa lleva el frente, el
   periodo y la fecha (``res_pad_``) o el frente y el periodo (``res_apx_``).
+- ``res_arl_`` (spec 032, T32; RF-032-23): **el estilo por tipo de las rampas de las capas de cortas** (T18): una regla por tipo de línea de una rampa por guía —«Rampa» (el eje), «Banda de rampa»,
+  «Revuelta» y «Rellano», con los colores y los nombres de ``core.constraints.styles.PIT_KIND_COLORS``— y otra para lo demás; el mapa rotula el eje con la rampa y el periodo.
 
 **Editable o no** (RF-008-56, P-10): en las capas de salida **todos** los campos llevan ``editable="0"`` (QGIS los da por de solo lectura en el formulario y la tabla) y la nota de la capa dice que la
 regenera Geoblender y que no se edita a mano; la propuesta de los avances (``res_apx_``) **no marca ningún campo** y su nota dice que se corrige a mano y que cambiar su geometría deja obsoleto lo que la
@@ -27,7 +29,7 @@ import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from types import MappingProxyType
 
-from ..core.constraints.styles import QGIS_VERSION, StyleRow
+from ..core.constraints.styles import PIT_KIND_COLORS, QGIS_VERSION, StyleRow
 
 __all__ = [
     "ADVANCE_FINDINGS_STYLE_NAME",
@@ -38,6 +40,8 @@ __all__ = [
     "PHASES_STYLE_NAME",
     "PHASE_FINDINGS_STYLE_NAME",
     "PROPOSAL_STYLE_NAME",
+    "RAMP_KINDS",
+    "RAMPS_STYLE_NAME",
     "VERTEX_LABEL",
     "VERTICES_STYLE_NAME",
     "WARNING_LABEL",
@@ -51,6 +55,7 @@ PHASE_FINDINGS_STYLE_NAME = "Hallazgos de las fases"
 CONTOURS_STYLE_NAME = "Contornos de los avances"
 ADVANCE_FINDINGS_STYLE_NAME = "Hallazgos de los avances"
 PROPOSAL_STYLE_NAME = "Área avanzada propuesta"
+RAMPS_STYLE_NAME = "Rampas de los avances"
 """Los nombres de los estilos (como mucho 30 caracteres, ``TEXT(30)`` de QGIS): por ellos se reconoce el que escribió Geoblender."""
 VERTEX_LABEL = "Vértice de fase"
 ERROR_LABEL = "Error"
@@ -58,7 +63,7 @@ WARNING_LABEL = "Aviso"
 OTHER_PHASE_LABEL = "Otra fase"
 OTHER_PERIOD_LABEL = "Otro periodo"
 OTHER_LABEL = "Otro"
-FAMILIES: tuple[str, ...] = ("phs", "pvx", "pfn", "pad", "afn", "apx")
+FAMILIES: tuple[str, ...] = ("phs", "pvx", "pfn", "pad", "afn", "apx", "arl")
 """Las familias de ``reserves.provenance`` con capa de estilo."""
 PALETTE: tuple[tuple[int, int, int], ...] = (
     (0, 114, 178), (213, 94, 0), (0, 158, 115), (204, 121, 167), (230, 159, 0), (86, 180, 233), (140, 86, 30), (86, 54, 140), (200, 40, 40), (60, 60, 60), (120, 170, 40), (30, 200, 210))
@@ -72,16 +77,23 @@ _PROPOSAL_ALPHA = 40
 _OUTLINE_MM = 0.5
 _LINE_MM = 0.7
 _PROPOSAL_MM = 0.9
-_NAME = re.compile(r"res_(?P<family>phs|pvx|pfn|pad|afn|apx)_[a-z0-9_]+_v[0-9]+")
+_RAMP_MM = 0.9
+"""El ancho de las líneas de las rampas (mm): el de las capas de cortas."""
+RAMP_KINDS: tuple[str, ...] = ("ramp", "band", "switchback", "landing")
+"""Los tipos de línea de ``res_arl_`` (spec 032, T32): los de una rampa por guía en las capas de cortas, con sus colores y sus nombres (``PIT_KIND_COLORS``)."""
+_PIT_OTHER = ("Otro tipo", (110, 110, 110))
+_NAME = re.compile(r"res_(?P<family>phs|pvx|pfn|pad|afn|apx|arl)_[a-z0-9_]+_v[0-9]+")
 _STYLE_NAMES: Mapping[str, str] = MappingProxyType({
-    "phs": PHASES_STYLE_NAME, "pvx": VERTICES_STYLE_NAME, "pfn": PHASE_FINDINGS_STYLE_NAME, "pad": CONTOURS_STYLE_NAME, "afn": ADVANCE_FINDINGS_STYLE_NAME, "apx": PROPOSAL_STYLE_NAME})
+    "phs": PHASES_STYLE_NAME, "pvx": VERTICES_STYLE_NAME, "pfn": PHASE_FINDINGS_STYLE_NAME, "pad": CONTOURS_STYLE_NAME, "afn": ADVANCE_FINDINGS_STYLE_NAME, "apx": PROPOSAL_STYLE_NAME,
+    "arl": RAMPS_STYLE_NAME})
 _DESCRIPTIONS: Mapping[str, str] = MappingProxyType({
     "phs": "Geoblender: un color y un rótulo por fase, con su nombre en el mapa (no se edita a mano)",
     "pvx": "Geoblender: los vértices replanteables de las fases, con su número global en el mapa (no se edita a mano)",
     "pfn": "Geoblender: los hallazgos de las fases por gravedad, con su código en el mapa (no se edita a mano)",
     "pad": "Geoblender: un color y un rótulo con la fecha por periodo de avance, con el frente y el periodo en el mapa (no se edita a mano)",
     "afn": "Geoblender: los hallazgos de los avances por gravedad, con su código en el mapa (no se edita a mano)",
-    "apx": "Geoblender: el área avanzada propuesta de cada frente y periodo, con los colores de los contornos (editable a mano)"})
+    "apx": "Geoblender: el área avanzada propuesta de cada frente y periodo, con los colores de los contornos (editable a mano)",
+    "arl": "Geoblender: un color por tipo de línea de las rampas por guía de los avances (eje, banda, revuelta, rellano), como en las capas de cortas (no se edita a mano)"})
 _NOTES: Mapping[str, str] = MappingProxyType({
     "phs": "Fases de esta versión (Geoblender): la regenera Geoblender al crear o recalcular la partición y no se edita a mano; si la edita, Geoblender la bloquea. Para cambiar una fase, "
            "defina o repare las fases.",
@@ -91,7 +103,9 @@ _NOTES: Mapping[str, str] = MappingProxyType({
            "Geoblender la bloquea.",
     "afn": "Hallazgos de los avances de esta versión (Geoblender): no se edita a mano; si la edita, Geoblender la bloquea.",
     "apx": "Área avanzada propuesta por Geoblender para cada frente y periodo: es editable a mano; corrija el polígono de un avance y recalcule. Cambiar su geometría deja obsoleto el plan que la "
-           "usa como contorno fijado."})
+           "usa como contorno fijado.",
+    "arl": "Rampas por guía de los avances de esta versión (Geoblender): el eje, la banda, las revueltas y los rellanos de cada una, con la rasante en la Z; la regenera Geoblender al crear o "
+           "recalcular los avances y no se edita a mano (para cambiar una rampa, mueva su guía o sus valores y recalcule). Si la edita, Geoblender la bloquea."})
 _CATEGORIES = "Symbology|Labeling|Forms|Notes"
 _DOCTYPE = "<!DOCTYPE qgis PUBLIC 'http://mrcc.com/qgis.dtd' 'SYSTEM'>\n"
 _POLYGON, _LINE, _POINT = "fill", "line", "marker"
@@ -100,7 +114,7 @@ _PLACEMENT = {_POLYGON: 1, _LINE: 2, _POINT: 1}
 
 
 def family_of(table: object) -> str | None:
-    """La familia (``phs``, ``pvx``, ``pfn``, ``pad``, ``afn`` o ``apx``) de la capa ``table`` (``res_phs_<código>_<vNN>``…) o ``None`` si no es una de las capas de las fases y los avances."""
+    """La familia (``phs``, ``pvx``, ``pfn``, ``pad``, ``afn``, ``apx`` o ``arl``) de la capa ``table`` (``res_phs_<código>_<vNN>``…) o ``None`` si no es una de las capas de las fases y los avances."""
     found = _NAME.fullmatch(table) if isinstance(table, str) else None
     return None if found is None else found["family"]
 
@@ -212,6 +226,11 @@ def style_for(conn: sqlite3.Connection, table: str) -> StyleRow | None:
         qml = _qml(family, _POINT, [(VERTEX_LABEL, "TRUE", _VERTEX_COLOR)], _labeling("number", expression=False, kind=_POINT), fields, size_mm=1.8)
     elif family in ("pfn", "afn"):
         qml = _qml(family, _POINT, _by_severity(), _labeling("code", expression=False, kind=_POINT), fields)
+    elif family == "arl":
+        items = [(PIT_KIND_COLORS[kind][0], f'"kind" = {_sql(kind)}', PIT_KIND_COLORS[kind][1]) for kind in RAMP_KINDS]
+        items.append((_PIT_OTHER[0], "ELSE", _PIT_OTHER[1]))
+        expression = "CASE WHEN \"kind\" = 'ramp' THEN \"ramp_name\" || ' · ' || \"period_name\" END"
+        qml = _qml(family, _LINE, items, _labeling(expression, expression=True, kind=_LINE), fields, width_mm=_RAMP_MM)
     elif family == "pad":
         items = _by_period(conn, table, "period", "period_name")
         expression = "\"front_name\" || ' · ' || \"period_name\" || ' · ' || \"end_date\""
