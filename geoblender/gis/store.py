@@ -1579,9 +1579,11 @@ class ResultWriter:
         vista, spec 032, T17; RF-032-24, D-9) como una capa de entidades del proyecto: la tabla
         ``gis_fea_<nombre>``, con la misma forma que la de una capa importada (:meth:`features`)
         y sus coordenadas en el CRS del proyecto, pero sin entrada (no es lo importado de nada:
-        ni inmutable ni con el uid corto de una entrada). Así la ofrecen y la leen las mismas
-        funciones que a una importada (:func:`list_gis_datasets`, :func:`load_features`). Solo
-        la escribe una operación de otro módulo: en una de la topografía, ``ValueError``."""
+        ni inmutable ni con el uid corto de una entrada) y **editable a mano en QGIS** (RF-008-56;
+        RF-032-21: mover la guía en QGIS deja obsoleto lo que la lee, sin bloquear la capa). Así
+        la ofrecen y la leen las mismas funciones que a una importada (:func:`list_gis_datasets`,
+        :func:`load_features`). Solo la escribe una operación de otro módulo: en una de la
+        topografía, ``ValueError``."""
         if not isinstance(layer, FeatureLayer):
             raise TypeError(f"las entidades son una FeatureLayer de gis.vector, no {layer!r}")
         self._check_open()
@@ -1591,7 +1593,8 @@ class ResultWriter:
         family = FAMILIES_BY_CODE[FEATURES]
         dataset = dataset_name(FEATURES, name)
         spec = DatasetSpec(dataset, MODULE, family.kind, family.store, dataset,
-                           reader=family.reader, role=family.role, crs_epsg=self._crs.epsg)
+                           reader=family.reader, role=family.role, crs_epsg=self._crs.epsg,
+                           qgis_editable=True)
         rows, arrays = _feature_table(layer, self._crs.epsg)
         planned = self._plan_table(FEATURES, name, rows, _extent(arrays), False,
                                    layout=_layout(FEATURES, layer.column_defs,

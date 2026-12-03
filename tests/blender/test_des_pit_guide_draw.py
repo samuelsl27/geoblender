@@ -11,8 +11,8 @@ proyecto). Los valores son **de prueba**, inventados.
   superficie); un clic fuera no añade nada y lo dice; ``R`` marca y desmarca la revuelta en el último (no en el primero), Retroceso quita el
   último y su marca; la barra de estado dice las teclas y lo que hay; la vista dibuja los números y las revueltas con su texto; orbitar pasa a
   Blender.
-- RF-032-24 (b): Intro guarda la guía como **capa de líneas del proyecto con su nombre** (la operación de proyecto ``des.draw_pit_guide``,
-  con la capa ``gis_fea_…`` como una importada: la lista de capas de líneas la ofrece y la corta la lee) y vuelve el diálogo de la rampa **con
+- RF-032-24, RF-032-21 (b): Intro guarda la guía como **capa de líneas del proyecto con su nombre** (la operación de proyecto ``des.draw_pit_guide``,
+  con la capa ``gis_fea_…`` como una importada, **editable en QGIS** (E6): la lista de capas de líneas la ofrece y la corta la lee) y vuelve el diálogo de la rampa **con
   la capa elegida**, su línea y las revueltas, y lo que tenía escrito.
 - UI-16, UI-17 (c): Esc y conmutar a Blender no dejan rastro: ni operaciones, ni datos, ni dibujo, ni texto en la barra; vuelve el diálogo
   como estaba (con Esc).
@@ -221,6 +221,7 @@ class GuideDrawTest(unittest.TestCase):
         dataset = "gis_fea_guia_rampa_este"
         records = {record.name: record for record in self.gis_store.list_gis_datasets(self.project)}
         self.assertIn(dataset, records)
+        self.assertTrue(records[dataset].qgis_editable, "RF-032-21, E6: la guía dibujada se edita en QGIS sin que se bloquee (hito H2, T19)")
         with self.project.read() as conn:
             ops = conn.execute("SELECT op_type, status FROM gb_operation ORDER BY rowid DESC LIMIT 1").fetchall()
             count = int(conn.execute("SELECT count(*) FROM gb_operation").fetchone()[0])
