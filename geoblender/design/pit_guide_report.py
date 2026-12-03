@@ -60,7 +60,8 @@ volumen en m³; el límite, 0 m³; en el detalle, la rampa, la longitud y el tra
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+import time
+from collections.abc import Generator, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 
@@ -80,8 +81,8 @@ from .pit_surface import bench_volumes
 from .provenance import PIT_GUIDE_FIGURES, pit_guide_figures
 
 __all__ = ["BERM_TOL_CELLS", "FIGURE_KEYS", "FILL_TOLERANCE_M", "GAP_CELLS", "REJECTIONS", "BenchVolumes", "FillStretch", "GuideFigures",
-           "NarrowBerm", "RampVolumes", "axis_figures", "check", "check_limits", "crown_setback_m", "figures", "fill_stretches", "narrow_berms",
-           "ramp_volumes"]
+           "NarrowBerm", "RampVolumes", "axis_figures", "check", "check_limits", "crown_setback_m", "crown_setback_steps", "figures", "figures_steps",
+           "fill_stretches", "narrow_berms", "ramp_volumes"]
 
 FILL_TOLERANCE_M: float = 0.5
 """Lo que la rasante puede quedar por encima de su apoyo sin ir en terraplén (m): **HIPÓTESIS** de D-8 de la spec 032 (la de D-6 de la
@@ -537,7 +538,22 @@ def ramp_volumes(inserted: Inserted, grid: Grid, *, start: np.ndarray, terrain: 
 def crown_setback_m(inserted: Inserted, grid: Grid, *, start: np.ndarray, terrain: np.ndarray) -> float | None:
     """El retranqueo máximo de la coronación por la rampa insertada ``inserted`` (RF-032-19; el método, en el módulo), con la corta sin rampa
     ``start`` y el terreno de partida ``terrain`` (m, de la forma de ``grid``): m, a ≤ una celda; 0 si la rampa no la retranquea; ``None`` si
-    no hay corta en la ventana con la que medirlo. ``ValueError`` si una forma no casa."""
+    no hay corta en la ventana con la que medirlo. ``ValueError`` si una forma no casa. El de :func:`crown_setback_steps` de una vez."""
+    return _drained(crown_setback_steps(inserted, grid, start=start, terrain=terrain, budget_s=math.inf))
+
+
+def _drained[T](work: Generator[None, None, T]) -> T:
+    while True:
+        try:
+            next(work)
+        except StopIteration as done:
+            return done.value
+
+
+def crown_setback_steps(inserted: Inserted, grid: Grid, *, start: np.ndarray, terrain: np.ndarray, budget_s: float
+                        ) -> Generator[None, None, float | None]:
+    """:func:`crown_setback_m` **por pasos** (T34; RNF-032-04): cede el hilo (``yield``) cuando pasan ``budget_s`` segundos, entre bloques de las
+    celdas retranqueadas (cada una se mide aparte y el máximo no depende del orden: el mismo valor, bit a bit)."""
     pad = int(math.ceil(float(inserted.reach_m) / grid.dx)) + 1
     r0, r1, _ = inserted.rows.indices(grid.nrows)
     c0, c1, _ = inserted.cols.indices(grid.ncols)
@@ -556,18 +572,35 @@ def crown_setback_m(inserted: Inserted, grid: Grid, *, start: np.ndarray, terrai
     if not edge.any():
         return None
     scale = np.array([grid.dy, grid.dx])
-    return float(_nearest(np.argwhere(fresh) * scale, np.argwhere(edge) * scale, math.inf).max())
+    points, others = np.argwhere(fresh) * scale, np.argwhere(edge) * scale
+    block = max(1, _BLOCK_PAIRS // len(others))
+    since = time.perf_counter()
+    found = -math.inf
+    for first in range(0, len(points), block):
+        found = max(found, float(_nearest(points[first:first + block], others, math.inf).max()))
+        if time.perf_counter() - since >= budget_s:
+            yield
+            since = time.perf_counter()
+    return found
 
 
 def figures(pit_code: str, axis: GuideAxis, band: GuideBand, inserted: Inserted, grid: Grid, *, deviation_m: float, start: np.ndarray,
             terrain: np.ndarray, anchor_m: float, height_m: float) -> GuideFigures:
+    """Las cifras de :func:`figures_steps` de una vez (sin ceder el hilo)."""
+    return _drained(figures_steps(pit_code, axis, band, inserted, grid, deviation_m=deviation_m, start=start, terrain=terrain, anchor_m=anchor_m,
+                                  height_m=height_m, budget_s=math.inf))
+
+
+def figures_steps(pit_code: str, axis: GuideAxis, band: GuideBand, inserted: Inserted, grid: Grid, *, deviation_m: float, start: np.ndarray,
+                  terrain: np.ndarray, anchor_m: float, height_m: float, budget_s: float) -> Generator[None, None, GuideFigures]:
     """**A10** (RF-032-19, RF-032-20): las cifras de la rampa por guía del eje ``axis`` con su banda ``band``, insertada (``inserted``) en la
     corta ``pit_code`` (``PIT-001``) sin rampa ``start`` con el terreno de partida ``terrain`` en ``grid``: :func:`axis_figures` (con el
     desvío real del asiento ``deviation_m``), :func:`crown_setback_m` y los totales de :func:`ramp_volumes` (con las rodajas ``anchor_m`` y
     ``height_m`` de la corta; el terraplén, todo, sin tolerancia), con su ámbito ``{"pit": pit_code, "ramp": axis.code}``.
-    ``ValueError`` si una forma no casa o un número no es válido (errores del programa)."""
+    ``ValueError`` si una forma no casa o un número no es válido (errores del programa). **Por pasos** (T34; RNF-032-04): el retranqueo
+    (:func:`crown_setback_steps`) cede el hilo cuando pasan ``budget_s`` segundos."""
     values: dict[str, float | int | None] = axis_figures(axis, band, deviation_m=deviation_m)
-    values["des.pit_guide_setback_m"] = crown_setback_m(inserted, grid, start=start, terrain=terrain)
+    values["des.pit_guide_setback_m"] = yield from crown_setback_steps(inserted, grid, start=start, terrain=terrain, budget_s=budget_s)
     volumes = ramp_volumes(inserted, grid, start=start, terrain=terrain, anchor_m=anchor_m, height_m=height_m)
     values.update({f"des.pit_guide_{kind}_m3": getattr(volumes, f"{kind}_m3") for kind in _VOLUME_KINDS})
     ordered = {key: values[key] for key in FIGURE_KEYS}

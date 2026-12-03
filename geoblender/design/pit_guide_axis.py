@@ -106,7 +106,8 @@ Python puro (nivel 8): numpy y lo de ``design``.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping, Sequence
+import time
+from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING
@@ -140,6 +141,7 @@ __all__ = [
     "MAX_ITERATIONS",
     "REACH_EXTRA_M",
     "SCAN_M",
+    "SEAT_BLOCK",
     "BandCells",
     "CurvedAxis",
     "Face",
@@ -161,6 +163,7 @@ __all__ = [
     "guide_axis",
     "level_line",
     "seat",
+    "seat_steps",
     "switchback_turns",
 ]
 
@@ -260,59 +263,121 @@ class _Ring:
         self.orient = 1.0 if float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))) > 0.0 else -1.0
         before = np.roll(self.step, 1, axis=0)
         self.turn = self.orient * (before[:, 0] * self.step[:, 1] - before[:, 1] * self.step[:, 0])
-        self.cells: dict[tuple[int, int], tuple[float, bool, np.ndarray]] = {}
+        # El índice por celdas (T34): los códigos de las celdas ya medidas, ordenados, con el número de cada una (``slots``) y, por número,
+        # la distancia de su centro, si su centro está dentro y sus tramos candidatos (``near[first:first + count]``, en orden creciente).
+        self.codes = np.empty(0, dtype=np.int64)
+        self.slots = np.empty(0, dtype=np.int64)
+        self.far = np.empty(0, dtype=np.float64)
+        self.centre_inside = np.empty(0, dtype=bool)
+        self.first = np.empty(0, dtype=np.int64)
+        self.count = np.empty(0, dtype=np.int64)
+        self.near = np.empty(0, dtype=np.int64)
 
-    def _nearest(self, points: np.ndarray, edges: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """``(distancia, dentro)`` de cada punto ``(n, 2)`` con los tramos ``edges`` (índices; el más próximo está entre ellos)."""
+    def _nearest(self, points: np.ndarray, edges: np.ndarray, valid: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """``(distancia, dentro, distancias a cada tramo)`` de cada punto ``(n, 2)`` con sus tramos ``edges`` (``(n, m)`` índices, en orden
+        creciente; el más próximo está entre ellos); ``valid`` (``(n, m)``), los que cuentan de cada fila (los demás, de relleno, no). En un
+        empate, el primero de la fila (la regla de ``argmin``)."""
         start, step, length2 = self.start[edges], self.step[edges], self.length2[edges]
-        rel = points[:, None, :] - start[None, :, :]
-        u = np.clip((rel[..., 0] * step[:, 0] + rel[..., 1] * step[:, 1]) / length2, 0.0, 1.0)
-        gap = np.hypot(rel[..., 0] - u * step[:, 0], rel[..., 1] - u * step[:, 1])
+        rel = points[:, None, :] - start
+        u = np.clip((rel[..., 0] * step[..., 0] + rel[..., 1] * step[..., 1]) / length2, 0.0, 1.0)
+        gap = np.hypot(rel[..., 0] - u * step[..., 0], rel[..., 1] - u * step[..., 1])
+        if valid is not None:
+            gap[~valid] = np.inf
         best = np.argmin(gap, axis=1)
         pick = np.arange(len(points))
-        k, at = edges[best], u[pick, best]
+        k, at = edges[pick, best], u[pick, best]
         side = self.orient * (self.step[k, 0] * (points[:, 1] - self.start[k, 1]) - self.step[k, 1] * (points[:, 0] - self.start[k, 0]))
         vertex = np.where(at >= 1.0, (k + 1) % len(self.start), k)
         corner = (at <= 0.0) | (at >= 1.0)
         turn = self.turn[vertex]
         inside = np.where(corner & (turn != 0.0), turn < 0.0, side > 0.0)
-        return gap[pick, best], inside
+        return gap[pick, best], inside, gap
 
-    def _cell(self, key: tuple[int, int]) -> tuple[float, bool, np.ndarray]:
-        found = self.cells.get(key)
-        if found is None:
-            centre = (np.array(key, dtype=np.float64) + 0.5) * FACE_CELL_M
-            everything = np.arange(len(self.start))
-            (distance,), (inside,) = self._nearest(centre[None, :], everything)
-            rel = centre - self.start
-            u = np.clip((rel[:, 0] * self.step[:, 0] + rel[:, 1] * self.step[:, 1]) / self.length2, 0.0, 1.0)
-            gap = np.hypot(rel[:, 0] - u * self.step[:, 0], rel[:, 1] - u * self.step[:, 1])
-            near = everything[gap <= distance + 2.0 * _HALF_DIAGONAL_M + _VERTEX_TOL_M]
-            found = (float(distance), bool(inside), near)
-            self.cells[key] = found
-        return found
+    def _index(self, codes: np.ndarray) -> None:
+        """Mide las celdas de ``codes`` (ordenados, sin repetir) que aún no están en el índice: desde el centro ``c`` de cada una, la distancia a
+        la polilínea, si ``c`` está dentro y los tramos a ``d_c + 2·h`` de ``c`` como mucho, todas a la vez (por tandas de :data:`_FACE_WORK`
+        distancias)."""
+        known = np.searchsorted(self.codes, codes)
+        found = known < len(self.codes)
+        found[found] = self.codes[known[found]] == codes[found]
+        new = codes[~found]
+        if new.size == 0:
+            return
+        edges = len(self.start)
+        everything = np.arange(edges)
+        batch = max(1, _FACE_WORK // edges)
+        far, centre_inside, counts, near = [], [], [], []
+        for begin in range(0, len(new), batch):
+            part = new[begin:begin + batch]
+            keys = np.column_stack([part // _KEY_SPAN - _KEY_LIMIT, part % _KEY_SPAN - _KEY_LIMIT])
+            centre = (keys.astype(np.float64) + 0.5) * FACE_CELL_M
+            distance, inside, gap = self._nearest(centre, np.broadcast_to(everything, (len(part), edges)))
+            close = gap <= (distance + 2.0 * _HALF_DIAGONAL_M + _VERTEX_TOL_M)[:, None]
+            far.append(distance)
+            centre_inside.append(inside)
+            counts.append(close.sum(axis=1))
+            near.append(np.nonzero(close)[1])
+        count = np.concatenate(counts).astype(np.int64)
+        first = len(self.near) + np.concatenate([[0], np.cumsum(count)[:-1]]).astype(np.int64)
+        slots = len(self.far) + np.arange(len(new), dtype=np.int64)
+        self.far = np.concatenate([self.far, *far])
+        self.centre_inside = np.concatenate([self.centre_inside, *centre_inside])
+        self.first = np.concatenate([self.first, first])
+        self.count = np.concatenate([self.count, count])
+        self.near = np.concatenate([self.near, *near]).astype(np.int64)
+        codes_all = np.concatenate([self.codes, new])
+        slots_all = np.concatenate([self.slots, slots])
+        order = np.argsort(codes_all, kind="stable")
+        self.codes, self.slots = codes_all[order], slots_all[order]
 
     def measure(self, points: np.ndarray, keys: np.ndarray, *, distance: bool) -> tuple[np.ndarray, np.ndarray]:
         """``(distancia, dentro)`` de los puntos ``(n, 2)`` de las celdas ``keys`` (``(n, 2)`` enteros); sin ``distance``, solo dentro (la
         distancia, ``NaN`` donde no hizo falta medirla)."""
+        unique, inverse = cell_codes(keys)
+        return self.measure_codes(points, unique, inverse, distance=distance)
+
+    def measure_codes(self, points: np.ndarray, unique: np.ndarray, inverse: np.ndarray, *, distance: bool) -> tuple[np.ndarray, np.ndarray]:
+        """:meth:`measure` con las celdas ya codificadas (:func:`cell_codes`): todos los puntos a la vez, cada uno contra los tramos candidatos
+        de su celda en su orden (relleno el resto de la fila), y así las mismas distancias y el mismo dentro o fuera que celda a celda."""
         out = np.full(len(points), np.nan)
-        inside = np.zeros(len(points), dtype=bool)
-        unique, inverse = np.unique(keys, axis=0, return_inverse=True)
-        order = np.argsort(inverse.ravel(), kind="stable")
-        bounds = np.searchsorted(inverse.ravel()[order], np.arange(len(unique) + 1))
-        for number, key in enumerate(map(tuple, unique.tolist())):
-            far, centre_inside, near = self._cell(key)
-            mine = order[bounds[number]:bounds[number + 1]]
-            if not distance and far > _HALF_DIAGONAL_M:
-                inside[mine] = centre_inside
-                continue
-            for begin in range(0, len(mine), _FACE_CHUNK):
-                index = mine[begin:begin + _FACE_CHUNK]
-                out[index], inside[index] = self._nearest(points[index], near)
+        if len(points) == 0:
+            return out, np.zeros(0, dtype=bool)
+        self._index(unique)
+        cell = self.slots[np.searchsorted(self.codes, unique)][inverse]
+        inside = self.centre_inside[cell].copy()
+        need = np.arange(len(points)) if distance else np.flatnonzero(self.far[cell] <= _HALF_DIAGONAL_M)
+        if need.size == 0:
+            return out, inside
+        need = need[np.argsort(cell[need], kind="stable")]
+        widest = int(self.count[cell[need]].max())
+        batch = max(1, _FACE_WORK // widest)
+        for begin in range(0, len(need), batch):
+            index = need[begin:begin + batch]
+            mine = cell[index]
+            count = self.count[mine]
+            columns = np.arange(int(count.max()))
+            valid = columns[None, :] < count[:, None]
+            edges = self.near[self.first[mine][:, None] + np.minimum(columns[None, :], count[:, None] - 1)]
+            out[index], inside[index], _gap = self._nearest(points[index], edges, valid)
         return out, inside
 
 
 _HALF_DIAGONAL_M = FACE_CELL_M * math.sqrt(2.0) / 2.0
+_FACE_WORK = 1 << 20
+"""Las distancias punto–tramo que se calculan de una vez (la memoria de una tanda: unas decenas de MB)."""
+_KEY_LIMIT = 1 << 30
+"""Las celdas de la cara general, por su código entero: ``(kx + L)·2L + (ky + L)`` con ``|k| < L`` (en celdas de 8 m, ±8,6·10⁹ m)."""
+_KEY_SPAN = 2 * _KEY_LIMIT
+
+
+def cell_codes(keys: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Los códigos de las celdas ``keys`` (``(n, 2)`` enteros) sin repetir y ordenados, y el de cada punto (su posición en ellos).
+    ``ValueError`` si una celda cae a más de ``_KEY_LIMIT`` celdas del origen (un error del programa: la cara es local)."""
+    k = np.asarray(keys, dtype=np.int64).reshape(-1, 2)
+    if k.size and int(np.abs(k).max()) >= _KEY_LIMIT:
+        raise ValueError("un punto de la cara general cae demasiado lejos de su origen")
+    unique, inverse = np.unique((k[:, 0] + _KEY_LIMIT) * _KEY_SPAN + (k[:, 1] + _KEY_LIMIT), return_inverse=True)
+    return unique, inverse.ravel()
 
 
 def general_face(lines: Sequence[tuple[float, np.ndarray]]) -> Face:
@@ -348,15 +413,18 @@ def general_face(lines: Sequence[tuple[float, np.ndarray]]) -> Face:
         if good.size:
             here = flat[good]
             keys = np.floor(here / FACE_CELL_M).astype(np.int64)
-            inside = np.stack([ring.measure(here, keys, distance=False)[1] for ring in rings])
+            unique, inverse = cell_codes(keys)
+            inside = np.stack([ring.measure_codes(here, unique, inverse, distance=False)[1] for ring in rings])
             outer = np.where(inside.any(axis=0), np.argmax(inside, axis=0), count)
             value = np.where(outer == 0, levels[0], levels[-1])
             for k in range(1, count):
                 mine = np.flatnonzero(outer == k)
                 if mine.size == 0:
                     continue
-                d0, _ = rings[k - 1].measure(here[mine], keys[mine], distance=True)
-                d1, _ = rings[k].measure(here[mine], keys[mine], distance=True)
+                part, where = np.unique(inverse[mine], return_inverse=True)
+                codes = unique[part]
+                d0, _ = rings[k - 1].measure_codes(here[mine], codes, where.ravel(), distance=True)
+                d1, _ = rings[k].measure_codes(here[mine], codes, where.ravel(), distance=True)
                 total = d0 + d1
                 share = np.divide(d0, total, out=np.zeros_like(d0), where=total > 0.0)
                 value[mine] = levels[k - 1] + (levels[k] - levels[k - 1]) * share
@@ -424,37 +492,75 @@ def check_switchback_vertices(guide: Guide, vertices: Sequence[int]) -> tuple[in
     return tuple(found)
 
 
-def _rock_side(face: Callable[[np.ndarray], np.ndarray], points: np.ndarray, right: np.ndarray, reach: float) -> float:
+SEAT_BLOCK = 16
+"""Las estaciones que el asiento por pasos (:func:`seat_steps`) mide de una vez antes de mirar si cede el hilo (T34; RNF-032-04): cada
+estación es independiente de las demás, así que partirlas no cambia nada."""
+
+
+class _Pace:
+    """Cuándo cede el hilo un cálculo por pasos: al pasar ``budget_s`` segundos desde la última vez (``inf``: nunca; 0: en cada bloque)."""
+
+    def __init__(self, budget_s: float) -> None:
+        self.budget_s = float(budget_s)
+        self.since = time.perf_counter()
+
+    def due(self) -> bool:
+        if time.perf_counter() - self.since < self.budget_s:
+            return False
+        self.since = time.perf_counter()
+        return True
+
+
+def _blocks(count: int) -> range:
+    return range(0, count, SEAT_BLOCK)
+
+
+def _rock_side(face: Callable[[np.ndarray], np.ndarray], points: np.ndarray, right: np.ndarray, reach: float,
+               pace: _Pace) -> Generator[None, None, float]:
     """+1 si la roca (la cara que sube) está a la derecha de la guía, −1 a la izquierda: el signo de la media, en las estaciones y a las
     distancias del barrido hasta ``reach``, de la cara a la derecha menos la cara a la izquierda (solo los pares con dato); +1 si no se puede
-    decir (y la búsqueda dirá dónde no hay curva de nivel)."""
+    decir (y la búsqueda dirá dónde no hay curva de nivel). Por bloques de estaciones, cediendo el hilo con ``pace``; la media, una sola vez
+    sobre todas (la misma que sin partir)."""
     t = np.arange(SCAN_M, reach + SCAN_M / 2, SCAN_M)
-    ahead = points[:, None, :] + t[None, :, None] * right[:, None, :]
-    behind = points[:, None, :] - t[None, :, None] * right[:, None, :]
-    rise = face(ahead) - face(behind)
+    rises = []
+    for begin in _blocks(len(points)):
+        p, r = points[begin:begin + SEAT_BLOCK], right[begin:begin + SEAT_BLOCK]
+        ahead = p[:, None, :] + t[None, :, None] * r[:, None, :]
+        behind = p[:, None, :] - t[None, :, None] * r[:, None, :]
+        rises.append(face(ahead) - face(behind))
+        if pace.due():
+            yield
+    rise = np.concatenate(rises, axis=0) if rises else np.empty((0, len(t)))
     finite = rise[np.isfinite(rise)]
     return -1.0 if finite.size and float(np.mean(finite)) < 0.0 else 1.0
 
 
 def _crossings(face: Callable[[np.ndarray], np.ndarray], points: np.ndarray, normals: np.ndarray, z: np.ndarray, shift: float,
-               reach: float) -> np.ndarray:
+               reach: float, pace: _Pace) -> Generator[None, None, np.ndarray]:
     """Por estación, el ``t`` de la normal (hacia la roca) de la curva de nivel ``z``: el último punto con la cara ≤ ``z`` antes de pasar de
     ``z``, el que deja el eje (``t + shift``) más cerca de la guía; ``NaN`` si no hay ninguno a ``± reach``. Barrido de :data:`SCAN_M` y
-    bisección, a la vez en todas las estaciones."""
+    bisección, a la vez en todas las estaciones de cada bloque de :data:`SEAT_BLOCK`, cediendo el hilo con ``pace``."""
     t = np.arange(-reach, reach + SCAN_M / 2, SCAN_M)
-    level = face(points[:, None, :] + t[None, :, None] * normals[:, None, :])
-    below = level <= z[:, None]
-    above = level > z[:, None]
-    starts = below[:, :-1] & above[:, 1:]
-    cost = np.where(starts, np.abs(t[None, :-1] + shift), np.inf)
-    pick = np.argmin(cost, axis=1)
-    found = np.isfinite(cost[np.arange(len(z)), pick])
-    lo, hi = t[pick].copy(), t[pick + 1].copy()
-    for _ in range(_BISECTIONS):
-        mid = 0.5 * (lo + hi)
-        low = face(points + mid[:, None] * normals) <= z
-        lo, hi = np.where(low, mid, lo), np.where(low, hi, mid)
-    return np.where(found, lo, np.nan)
+    found_t = np.empty(len(z))
+    for begin in _blocks(len(z)):
+        end = begin + SEAT_BLOCK
+        p, n, level_z = points[begin:end], normals[begin:end], z[begin:end]
+        level = face(p[:, None, :] + t[None, :, None] * n[:, None, :])
+        below = level <= level_z[:, None]
+        above = level > level_z[:, None]
+        starts = below[:, :-1] & above[:, 1:]
+        cost = np.where(starts, np.abs(t[None, :-1] + shift), np.inf)
+        pick = np.argmin(cost, axis=1)
+        found = np.isfinite(cost[np.arange(len(level_z)), pick])
+        lo, hi = t[pick].copy(), t[pick + 1].copy()
+        for _ in range(_BISECTIONS):
+            mid = 0.5 * (lo + hi)
+            low = face(p + mid[:, None] * n) <= level_z
+            lo, hi = np.where(low, mid, lo), np.where(low, hi, mid)
+        found_t[begin:end] = np.where(found, lo, np.nan)
+        if pace.due():
+            yield
+    return found_t
 
 
 def _frozen(array: np.ndarray) -> np.ndarray:
@@ -465,6 +571,19 @@ def _frozen(array: np.ndarray) -> np.ndarray:
 
 def seat(guide: Guide, face: Face, *, gradient_pct: float, deviation_m: float, margin_m: float, half_width_m: float, mode: str,
          station_m: float, levels: Callable[[np.ndarray], np.ndarray] | None = None, switchbacks: Sequence[int] = ()) -> Seat:
+    """El asiento de :func:`seat_steps` de una vez (sin ceder el hilo): el mismo, bit a bit."""
+    work = seat_steps(guide, face, gradient_pct=gradient_pct, deviation_m=deviation_m, margin_m=margin_m, half_width_m=half_width_m, mode=mode,
+                      station_m=station_m, levels=levels, switchbacks=switchbacks, budget_s=math.inf)
+    while True:
+        try:
+            next(work)
+        except StopIteration as done:
+            return done.value
+
+
+def seat_steps(guide: Guide, face: Face, *, gradient_pct: float, deviation_m: float, margin_m: float, half_width_m: float, mode: str,
+               station_m: float, levels: Callable[[np.ndarray], np.ndarray] | None = None, switchbacks: Sequence[int] = (),
+               budget_s: float) -> Generator[None, None, Seat]:
     """El eje de la rampa de ``guide`` asentado en la cara ``face`` (A2 con la DIFF-032a; el método, en el módulo): la rasante sube con
     ``gradient_pct`` (%) desde la cota de arranque de la guía hasta la tope; ``deviation_m``, el desvío máximo del eje respecto de la guía (m);
     ``margin_m``, el margen del borde de la banda (m); ``half_width_m``, el semiancho de la banda ``W/2`` (m); ``mode``, ``"widen"`` («ampliar»)
@@ -472,7 +591,8 @@ def seat(guide: Guide, face: Face, *, gradient_pct: float, deviation_m: float, m
     cada abscisa del eje; A4: :meth:`LevelLine.at` con ``curves=False``, con sus rellanos), y sin ella ``z₀ + g·s`` hasta la tope.
     ``switchbacks``, los números en la capa de los vértices de revuelta (T07; :func:`check_switchback_vertices` los comprueba antes de
     nada): cada uno es una estación, cada tramo entre revueltas tiene **su** lado de la roca y la normal del vértice es la bisectriz de las
-    normales hacia la roca de sus dos tramos. Rechaza con ``des.pit_guide_switchback_vertex``, ``des.pit_guide_no_contour``,
+    normales hacia la roca de sus dos tramos. **Por pasos** (T34; RNF-032-04): cede el hilo (``yield``) cuando pasan ``budget_s`` segundos, por
+    vuelta y por bloques de :data:`SEAT_BLOCK` estaciones, y devuelve el :class:`Seat` (el mismo, bit a bit, que sin ceder). Rechaza con ``des.pit_guide_switchback_vertex``, ``des.pit_guide_no_contour``,
     ``des.pit_guide_deviation`` o ``des.pit_guide_seat_diverges``; un valor fuera de su dominio es un error del programa (``ValueError``)."""
     breaks = check_switchback_vertices(guide, switchbacks)
     if mode not in PIT_GUIDE_MODES:
@@ -504,11 +624,12 @@ def seat(guide: Guide, face: Face, *, gradient_pct: float, deviation_m: float, m
     corner = np.zeros(len(sigma), dtype=bool)
     for j in breaks:
         corner |= np.abs(sigma - cum[j]) <= _VERTEX_TOL_M
+    pace = _Pace(budget_s)
     sides = []
     for k in range(len(breaks) + 1):
         own = (run == k) & ~corner
         own = own if np.any(own) else run == k
-        sides.append(_rock_side(local_face, points[own], right[own], reach))
+        sides.append((yield from _rock_side(local_face, points[own], right[own], reach, pace)))
     normals = np.asarray(sides)[run][:, None] * right
     for k, j in enumerate(breaks):
         bisector = sides[k] * leg_right[j - 1] + sides[k + 1] * leg_right[j]
@@ -520,7 +641,7 @@ def seat(guide: Guide, face: Face, *, gradient_pct: float, deviation_m: float, m
     moved = math.inf
     for iteration in range(1, MAX_ITERATIONS + 1):
         z = rasante(s)
-        ts = _crossings(local_face, points, normals, z, shift, reach)
+        ts = yield from _crossings(local_face, points, normals, z, shift, reach, pace)
         missing = np.flatnonzero(np.isnan(ts))
         if missing.size:
             k = int(missing[0])

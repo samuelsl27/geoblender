@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Generator, Sequence
+from contextlib import closing
 from dataclasses import dataclass
 
 import numpy as np
@@ -60,19 +61,19 @@ from .pit_guide_axis import (
     grid_face,
     guide_axis,
     level_line,
-    seat,
+    seat_steps,
     switchback_turns,
 )
 from .pit_guide_insert import Inserted, insert_steps
-from .pit_guide_report import FILL_TOLERANCE_M, GuideFigures, check, figures
+from .pit_guide_report import FILL_TOLERANCE_M, GuideFigures, check, figures_steps
 from .pit_model import Finding, GuideRamp, PitJob, Polyline, PolylineKind, RampPath
 from .pit_ramp_def import guide_values
 from .pit_surface import PitSurface, bench_volumes
 from .preview import Notice
 from .zones import polygons_cells
 
-__all__ = ["FILL_TOLERANCE_SOURCE", "INSERT_PHASE", "PHASE", "RAMP_STEP", "STEP_TEXT", "GuidedPit", "GuidedRamp", "general_face_of", "guide_steps", "ramp_of",
-           "ramp_path", "stretches_of"]
+__all__ = ["CHECK_STEP", "FIGURES_STEP", "FILL_TOLERANCE_SOURCE", "INSERT_PHASE", "PHASE", "RAMP_STEP", "SEAT_STEP", "STEP_TEXT", "GuidedPit",
+           "GuidedRamp", "general_face_of", "guide_steps", "ramp_of", "ramp_path", "stretches_of"]
 
 PHASE = "pit_guide"
 """La fase de los pasos de las rampas por guía."""
@@ -85,6 +86,12 @@ RAMP_STEP = "Insertando la rampa por guía «{name}»…"
 FILL_TOLERANCE_SOURCE = ("HIPÓTESIS: D-8 de la spec 032 (la tolerancia del terraplén, 0,5 m: la de D-6 de la 025), aprobada como propuesta por "
                          "defecto; pit_guide_report.FILL_TOLERANCE_M")
 """La procedencia de la tolerancia del terraplén con que se comprueban las rampas por guía (``FILL_TOLERANCE_M``: el hallazgo; las cifras cuentan todo el terraplén, RF-032-20)."""
+SEAT_STEP = "Asentando la rampa por guía «{name}»…"
+"""El texto de los pasos del asiento de una rampa (``pit_guide_axis.seat_steps``, que cede el hilo por bloques de estaciones; T34, RNF-032-04)."""
+CHECK_STEP = "Comprobando la rampa por guía «{name}»…"
+"""El texto del paso con que empiezan las comprobaciones de una rampa, ya insertada (T34: el último paso, partido)."""
+FIGURES_STEP = "Calculando las cifras de la rampa por guía «{name}»…"
+"""El texto del paso con que empiezan las cifras de una rampa (T34)."""
 _TOUCH_CELLS = 1
 """Dos bandas se tocan si una celda de una es vecina (de las ocho) de una de la otra (H-4)."""
 
@@ -327,8 +334,9 @@ def _one(job: PitJob, polylines: Sequence[Polyline], item: GuideRamp, pit: _Pit,
         start = (float(guide.points[0][0]), float(guide.points[0][1]))
         line = level_line(guide.start_m, guide.top_m, ramp.gradient_pct, landings=values.landings, ramp=ramp.name, code=ramp.code, place=lambda s: start)
         provisional = lambda s: line.at(s, curves=False)  # noqa: E731 - la rasante provisional del asiento, con sus rellanos
-    seated = seat(guide, face, gradient_pct=ramp.gradient_pct, deviation_m=values.deviation_m, margin_m=values.margin_m, half_width_m=half,
-                  mode=values.mode, station_m=road.station_step_m, levels=provisional, switchbacks=vertices)
+    seated: Seat = yield from _paced(seat_steps(
+        guide, face, gradient_pct=ramp.gradient_pct, deviation_m=values.deviation_m, margin_m=values.margin_m, half_width_m=half, mode=values.mode,
+        station_m=road.station_step_m, levels=provisional, switchbacks=vertices, budget_s=budget_s), Progress(PHASE, 0, 1, SEAT_STEP.format(name=ramp.name)))
     yield Progress(PHASE, 0, 1, f"Asentada la rampa por guía «{ramp.name}»")
     curved = fit_curves(guide, seated, road, margin_m=values.margin_m, layer=item.layer_name, switchbacks=vertices)
     turns = () if values.switchbacks is None else switchback_turns(guide, curved, road, values.switchbacks, half_width_m=half)
@@ -346,13 +354,28 @@ def _one(job: PitJob, polylines: Sequence[Polyline], item: GuideRamp, pit: _Pit,
         current, grid, cells.level, rows=cells.rows, cols=cells.cols, mode=values.mode, height_m=bench.height_m, tan_face=pit.tan_face,
         berm_m=bench.berm_m, anchor_m=bench.anchor_m, rings=cells.rings, terrain=job.start, hollow=cells.hollow, hump_m=values.hump_m, name=ramp.name,
         budget_s=budget_s))
+    yield Progress(PHASE, 0, 1, CHECK_STEP.format(name=ramp.name))
     found = check(band, cells, inserted, grid, start=current, terrain=job.start, tolerance_m=FILL_TOLERANCE_M, berm_m=bench.berm_m, berms=pit.berms,
                   cut_allowed=job.cut_allowed, untouchable=job.untouchable, noramp=pit.noramp)
-    numbers = figures(job.code, axis, band, inserted, grid, deviation_m=seated.deviation_m, start=current, terrain=job.start,
-                      anchor_m=bench.anchor_m, height_m=bench.height_m)  # el terraplén de las cifras, todo (RF-032-20); la tolerancia, solo en el hallazgo
+    yield Progress(PHASE, 0, 1, FIGURES_STEP.format(name=ramp.name))
+    numbers = yield from _paced(figures_steps(job.code, axis, band, inserted, grid, deviation_m=seated.deviation_m, start=current, terrain=job.start,
+                                              anchor_m=bench.anchor_m, height_m=bench.height_m, budget_s=budget_s),
+                                Progress(PHASE, 0, 1, FIGURES_STEP.format(name=ramp.name)))  # el terraplén de las cifras, todo (RF-032-20); la tolerancia, solo en el hallazgo
     owners[mask & (owners == 0)] = len(names) + 1
     return GuidedRamp(ramp.code, ramp.name, values.mode, guide, seated, axis, band, cells, inserted, found, numbers,
                       ramp_path(band, anchor_m=bench.anchor_m, height_m=bench.height_m, turns=axis.turns))
+
+
+def _paced[T](work: Generator[None, None, T], step: Progress) -> Generator[Progress, None, T]:
+    """Lleva ``work`` (un cálculo que cede el hilo con ``yield`` y devuelve su resultado) cediendo ``step`` en cada pausa; cerrar el generador lo
+    cierra."""
+    with closing(work):
+        while True:
+            try:
+                next(work)
+            except StopIteration as done:
+                return done.value
+            yield step
 
 
 def _with(job: PitJob, before: PitSurface, values: np.ndarray) -> PitSurface:
