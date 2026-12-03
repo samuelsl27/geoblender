@@ -279,8 +279,8 @@ class GEOBLENDER_OT_res_carry_roads(res_plan._Stateful, ProvenanceAwareOperator,
         names = ", ".join(f"«{item.name}»" for item in found.ramps)
         return [tr("New guided ramps in the same front of the advance «{next}»: {names}. They copy the values of the originals and their guide, in a new layer of their own named after "
                    "the new ramp, which you can move in QGIS without touching the original; the originals do not change.", next=pair.next_name, names=names),
-                tr("The plan of advances becomes out of date: «Recompute the stale results» inserts them on the face of «{next}». If the face is farther from the guide than its maximum "
-                   "deviation, the recompute is refused naming the ramp: move its copied guide first.", next=pair.next_name)]
+                tr("The plan of advances becomes out of date: «Recompute the stale results» inserts them on the face of «{next}». Each copied guide is first moved toward the rock up "
+                   "to that face, with the surfaces of the last calculation of the plan.", next=pair.next_name)]
 
     def _summary(self) -> tuple[str, ...]:
         """Lo que escribirá la orden, **dicho antes de escribirlo** (UI-18; ``design.road_carry.plan_carry``: solo lee), en el idioma de Geoblender y con los nombres de la persona."""
@@ -376,7 +376,12 @@ class GEOBLENDER_OT_res_carry_roads(res_plan._Stateful, ProvenanceAwareOperator,
             kwargs = {"label": pair.next_name, "source_label": pair.period_name}
             if ramps and with_roads:  # todo mirado antes de escribir nada
                 road_carry.plan_carry(project, version, pair.source, pair.target, codes=chosen, surface_names=_surface_names(pair), **kwargs)
-            brought = road_carry.carry_ramps(project, version, pair.ramps, codes=ramps, **kwargs) if ramps else None
+            if ramps:  # la guía copiada de cada una, llevada a la cara del avance siguiente (spec 032, T33)
+                from ...reserves import advance_carry_guide  # al usarlo: traer sin rampas no prepara el plan
+
+                brought = road_carry.carry_ramps(project, version, pair.ramps, codes=ramps, move=advance_carry_guide.guide_mover(project, version, pair), **kwargs)
+            else:
+                brought = None
             carried = road_carry.carry_roads(project, version, pair.source, pair.target, codes=chosen, surface_names=_surface_names(pair), **kwargs) if with_roads else None
         except (GeoblenderError, sqlite3.Error, OSError, ValueError) as exc:
             self.report({"ERROR"}, error_text(exc))

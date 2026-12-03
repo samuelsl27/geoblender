@@ -7,7 +7,8 @@ excavación del avance, ``design.advance_surface``: la escalera rígida de su pe
 
 1. **La guía** (``pit_guide.read_guide``) contra la huella de lo excavado en el dominio del frente (``domain`` y la superficie por debajo del
    terreno original ``ground``), su fondo y su cresta (la menor y la mayor cota excavada de esa huella). Como en la corta (H-1 de la 032), la
-   guía, la cara y el asiento son los del frente **sin rampas por guía**; la inserción, en la superficie con las anteriores.
+   guía, la cara y el asiento son los del frente **sin ninguna rampa por guía** (spec 032, T33: ni las de este avance ni las de los anteriores, cuyo desmonte
+   sigue excavado y quebraría la cara donde se asienta; quien llama lo da en ``plain``); la inserción, en la superficie con las anteriores.
 2. **La cara general del frente** (:func:`front_face`; RF-032-04 con la DIFF-032c): en la rejilla, la **envolvente euclídea exacta** de la
    superficie con la pendiente general del perfil ``t = h/(h/tan α + B)`` —ascendente en «ampliar» (``mín_q [g(q) + t·|p − q|]``, la que pasa
    por los **pies**) y descendente en «dentro» (``máx_q [g(q) − t·|p − q|]``, por las **crestas**)—, con cada celda de la escalera (entre la
@@ -90,8 +91,8 @@ from .pit_model import Finding, RampPath
 from .pit_ramp_def import PIT_RAMP_GUIDE, PitRampDef, check_ramp, guide_values
 from .road_profiles import RoadProfile
 
-__all__ = ["FACE_TOL_M", "PHASE", "READ_COMMON", "FrontGuided", "FrontRamp", "FrozenRampSource", "GuidedFront", "ProjectRampSource", "RampSource", "RampsRead", "front_face",
-           "front_steps", "read_front_ramps"]
+__all__ = ["FACE_TOL_M", "PHASE", "READ_COMMON", "CarriedGuide", "FrontGuided", "FrontRamp", "FrozenRampSource", "GuidedFront", "ProjectRampSource", "RampSource", "RampsRead",
+           "carried_guide_steps", "front_face", "front_steps", "read_front_ramps"]
 
 PHASE = "pit_guide_front"
 """La fase de los pasos de las rampas por guía de un frente."""
@@ -338,13 +339,15 @@ def _grid_array(array: np.ndarray, grid: Grid, what: str, dtype: type) -> np.nda
 
 
 def front_steps(surface: np.ndarray, grid: Grid, ramps: Sequence[FrontRamp], *, ground: np.ndarray, before: np.ndarray, final: np.ndarray,
-                domain: np.ndarray, height_m: float, face_deg: float, berm_m: float, anchor_m: float, budget_s: float = STEP_BUDGET_S
-                ) -> Generator[Progress, None, GuidedFront]:
+                domain: np.ndarray, height_m: float, face_deg: float, berm_m: float, anchor_m: float, plain: np.ndarray | None = None,
+                budget_s: float = STEP_BUDGET_S) -> Generator[Progress, None, GuidedFront]:
     """Las rampas por guía ``ramps`` (en su orden, H-4) en la superficie ``surface`` del frente de un avance (m, de la forma de ``grid``: su
     excavación), por pasos (el método, en el módulo): ``ground`` es el terreno original (la huella de lo excavado), ``before`` la superficie de
     partida del avance (lo excavado hasta el avance anterior: el tope de «dentro» y el terreno de las cifras), ``final`` la superficie final de
     su fase, ``domain`` (máscara booleana de la rejilla) el dominio del frente y ``height_m``, ``face_deg``, ``berm_m`` y ``anchor_m`` su perfil
-    de banco. Devuelve el :class:`GuidedFront`; sin rampas, la misma superficie. Los rechazos (``DesignError``) salen al avanzar, con la rampa,
+    de banco. ``plain`` (spec 032, T33; de la forma de ``grid``; por defecto, ``surface``) es el frente **sin ninguna rampa por guía** (ni las de este avance ni las
+    de los anteriores, que ``surface`` ya lleva porque lo excavado sigue excavado): de él salen la huella de la guía, su fondo y su cresta, la cara general y el asiento;
+    la inserción, en ``surface`` con las anteriores. Devuelve el :class:`GuidedFront`; sin rampas, la misma superficie. Los rechazos (``DesignError``) salen al avanzar, con la rampa,
     el campo y el lugar; ``ValueError`` si una forma no casa (errores del programa)."""
     base = _grid_array(surface, grid, "la superficie del frente", np.float64)
     if not ramps:
@@ -353,6 +356,7 @@ def front_steps(surface: np.ndarray, grid: Grid, ramps: Sequence[FrontRamp], *, 
     start = _grid_array(before, grid, "la superficie de partida del avance", np.float64)
     bottom = _grid_array(final, grid, "la superficie final", np.float64)
     mine = _grid_array(domain, grid, "el dominio del frente", np.bool_)
+    bare = base if plain is None else _grid_array(plain, grid, "el frente sin rampas por guía", np.float64)
     current = base
     owners = np.zeros(grid.shape, dtype=np.int64)
     done: list[FrontGuided] = []
@@ -361,7 +365,7 @@ def front_steps(surface: np.ndarray, grid: Grid, ramps: Sequence[FrontRamp], *, 
         if not isinstance(item, FrontRamp):
             raise TypeError(f"una rampa del frente es una FrontRamp, no {item!r}")
         yield Progress(PHASE, index, count, f"Insertando la rampa por guía «{item.ramp.name}»…")
-        guided = yield from _one(current, grid, item, plain=base, ground=earth, before=start, final=bottom, domain=mine, height_m=float(height_m),
+        guided = yield from _one(current, grid, item, plain=bare, ground=earth, before=start, final=bottom, domain=mine, height_m=float(height_m),
                                  face_deg=float(face_deg), berm_m=float(berm_m), anchor_m=float(anchor_m), owners=owners,
                                  names=[ramp.name for ramp in done], budget_s=budget_s)
         done.append(guided)
@@ -370,6 +374,142 @@ def front_steps(surface: np.ndarray, grid: Grid, ramps: Sequence[FrontRamp], *, 
     result = np.array(current, dtype=np.float64)
     result.flags.writeable = False
     return GuidedFront(result, tuple(done))
+
+
+# --- La guía traída al avance siguiente (spec 032, T33) ---------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class CarriedGuide:
+    """La guía de una rampa traída al avance siguiente (:func:`carried_guide_steps`): sus vértices (``points``, ``(k, 2)`` absolutos, los mismos y en
+    el mismo orden que la línea dada), lo que se movió cada uno hacia la roca por su normal (``shifts``, m; 0 si no se movió) y cuáles se midieron
+    (``measured``: los demás toman el de sus vecinos medidos, por la abscisa). ``moved`` dice si se movió (alguno medido)."""
+
+    points: np.ndarray
+    shifts: np.ndarray
+    measured: np.ndarray
+
+    @property
+    def moved(self) -> bool:
+        """Si la guía se movió: algún vértice tiene las dos caras a la cota de su rasante."""
+        return bool(np.any(self.measured))
+
+    @classmethod
+    def kept(cls, line: np.ndarray) -> CarriedGuide:
+        """La guía tal como está (sin superficie del avance siguiente o sin caras a la cota de la rampa)."""
+        points = np.array(np.asarray(line, dtype=np.float64).reshape(-1, 2), dtype=np.float64)
+        return cls(points, np.zeros(len(points)), np.zeros(len(points), dtype=bool))
+
+
+def _vertex_normals(points: np.ndarray) -> np.ndarray:
+    """La normal unitaria de cada vértice (la izquierda de la tangente: la bisectriz de sus dos tramos; en los extremos y donde los dos tramos se
+    vuelven atrás, la del tramo de llegada). Los vértices repetidos toman la de su vecino distinto."""
+    count = len(points)
+    tangents = np.zeros((count, 2))
+    for index in range(count):
+        back = next((points[index] - points[j] for j in range(index - 1, -1, -1) if np.hypot(*(points[index] - points[j])) > _LEVEL_TOL), None)
+        ahead = next((points[j] - points[index] for j in range(index + 1, count) if np.hypot(*(points[j] - points[index])) > _LEVEL_TOL), None)
+        parts = [item / np.hypot(*item) for item in (back, ahead) if item is not None]
+        tangent = parts[0] + parts[1] if len(parts) == 2 else (parts[0] if parts else np.array([1.0, 0.0]))
+        if np.hypot(*tangent) < 1e-6:  # se vuelve atrás: la del tramo de llegada
+            tangent = parts[0]
+        tangents[index] = tangent / np.hypot(*tangent)
+    return np.column_stack((-tangents[:, 1], tangents[:, 0]))
+
+
+def _crossings(values: np.ndarray, ts: np.ndarray) -> np.ndarray:
+    """Las abscisas ``t`` (interpoladas) donde ``values`` (de ``ts``) cambia de signo o es 0, entre muestras con dato."""
+    good = np.isfinite(values[:-1]) & np.isfinite(values[1:])
+    a, b = values[:-1], values[1:]
+    with np.errstate(invalid="ignore"):
+        change = good & (((a <= 0.0) & (b > 0.0)) | ((a >= 0.0) & (b < 0.0)))
+    index = np.flatnonzero(change)
+    if not index.size:
+        return np.empty(0)
+    fa, fb = a[index], b[index]
+    return ts[index] + (ts[index + 1] - ts[index]) * fa / (fa - fb)
+
+
+def carried_guide_steps(item: FrontRamp, line: np.ndarray, grid: Grid, *, source: np.ndarray, target: np.ndarray, ground: np.ndarray, final: np.ndarray,
+                        domain: np.ndarray, height_m: float, face_deg: float, berm_m: float, anchor_m: float, span_m: float,
+                        budget_s: float = STEP_BUDGET_S) -> Generator[Progress, None, CarriedGuide]:
+    """**La guía de la rampa ``item`` llevada al avance siguiente** (spec 032, T33; RF-032-04 y 22), por pasos: cada vértice de ``line`` (la línea de su
+    guía con sus vértices tal como están, absolutos) se mueve **por su normal hacia la roca** la distancia horizontal entre la **cara general** del frente
+    en el avance de origen (``source``: su excavación sin rampas por guía) y la del siguiente (``target``), **a la cota de la rasante** en ese vértice
+    (``z₀ + g·s`` por la abscisa de la guía, con sus rellanos, hasta la tope). ``ground``, ``final``, ``domain`` y el perfil, los del frente (los de
+    :func:`front_steps`); ``span_m``, lo que puede estar la cara siguiente más allá de la de origen (m: dónde se busca). La roca es el lado de la normal
+    hacia el que sube la cara de origen. Un vértice sin las dos caras a su cota toma lo que se mueven sus vecinos medidos (por la abscisa); sin
+    ninguno, la guía queda como está (:meth:`CarriedGuide.kept`). Los rechazos de la guía (``des.pit_guide_*``) salen como en el cálculo. Nada se
+    modifica."""
+    raw = np.array(np.asarray(line, dtype=np.float64).reshape(-1, 2), dtype=np.float64)
+    ramp = item.ramp
+    values = guide_values(ramp)
+    half = road_profiles.derived(item.road).half_width_m
+    plain = _grid_array(source, grid, "el frente de origen", np.float64)
+    after = _grid_array(target, grid, "el frente siguiente", np.float64)
+    earth = _grid_array(ground, grid, "el terreno original", np.float64)
+    bottom = _grid_array(final, grid, "la superficie final", np.float64)
+    mine = _grid_array(domain, grid, "el dominio del frente", np.bool_)
+    with np.errstate(invalid="ignore"):
+        footprint = mine & np.isfinite(plain) & (plain < earth - FACE_TOL_M)
+    excavated = plain[footprint]
+    floor_m = float(excavated.min()) if excavated.size else float(anchor_m)
+    crest_m = float(excavated.max()) if excavated.size else float(anchor_m)
+    guide = read_guide(item.layer, values.guide.feature, grid, footprint, ramp=ramp.name, code=ramp.code, layer_name=item.layer_name,
+                       levels=values.levels, floor_m=floor_m, crest_m=crest_m)
+    tan_face = math.tan(math.radians(float(face_deg)))
+    slope = float(height_m) / (float(height_m) / tan_face + float(berm_m))
+    reach = values.deviation_m + values.margin_m + 2.0 * half + REACH_EXTRA_M + (guide.top_m - floor_m + float(height_m)) / slope + max(float(span_m), 0.0)
+    rows, cols = _face_window(raw, grid, reach)
+    faces = []
+    for surface in (plain, after):
+        faces.append((yield from front_face(surface, grid, ground=earth, final=bottom, mode=values.mode, height_m=height_m, face_deg=face_deg,
+                                            berm_m=berm_m, anchor_m=anchor_m, rows=rows, cols=cols, budget_s=budget_s)))
+    before_face, after_face = faces
+    stations = np.concatenate(([0.0], np.cumsum(np.hypot(*np.diff(raw, axis=0).T))))
+    gradient = ramp.gradient_pct / 100.0
+    if values.landings:
+        start = (float(raw[0][0]), float(raw[0][1]))
+        level = level_line(guide.start_m, guide.top_m, ramp.gradient_pct, landings=values.landings, ramp=ramp.name, code=ramp.code, place=lambda s: start)
+        heights = np.array([level.at(float(s), curves=False) for s in stations])
+    elif guide.top_m >= guide.start_m:
+        heights = np.minimum(guide.start_m + gradient * stations, guide.top_m)
+    else:
+        heights = np.maximum(guide.start_m - gradient * stations, guide.top_m)
+    normals = _vertex_normals(raw)
+    step = min(grid.dx, grid.dy) / 4.0
+    ts = np.arange(-reach, reach + step / 2.0, step)
+    probe = 2.0 * max(grid.dx, grid.dy)
+    shifts = np.zeros(len(raw))
+    measured = np.zeros(len(raw), dtype=bool)
+    for index, (point, normal, z) in enumerate(zip(raw, normals, heights, strict=True)):
+        ahead, behind = (float(before_face(point + sign * probe * normal)) for sign in (1.0, -1.0))
+        if not (math.isfinite(ahead) and math.isfinite(behind)) or ahead == behind:
+            continue
+        toward = normal if ahead > behind else -normal  # la roca: hacia donde sube la cara de origen
+        ray = point + ts[:, None] * toward
+        here = _crossings(before_face(ray) - z, ts)
+        if not here.size:
+            continue
+        t0 = float(here[np.argmin(np.abs(here))])
+        there = _crossings(after_face(ray) - z, ts)
+        there = there[there >= t0 - step]
+        if not there.size:
+            continue
+        shifts[index] = float(there.min()) - t0
+        normals[index] = toward
+        measured[index] = True
+    yield Progress(PHASE, 1, 1, f"Guía de la rampa por guía «{ramp.name}» llevada al avance siguiente")
+    if not measured.any():
+        return CarriedGuide.kept(raw)
+    for index in np.flatnonzero(~measured):  # sin las dos caras a su cota: lo de sus vecinos medidos, con su lado de la roca
+        shifts[index] = float(np.interp(stations[index], stations[measured], shifts[measured]))
+        nearest = np.flatnonzero(measured)[np.argmin(np.abs(stations[measured] - stations[index]))]
+        if float(np.dot(normals[index], normals[nearest])) < 0.0:
+            normals[index] = -normals[index]
+    points = raw + shifts[:, None] * normals
+    points.flags.writeable = False
+    return CarriedGuide(points, shifts, measured)
 
 
 # --- Leer la rampa de un avance (spec 032, T31) -----------------------------------------------------------------------------

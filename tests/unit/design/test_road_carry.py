@@ -507,6 +507,40 @@ class CarryRampsTest(CarryCase):
         self.assertEqual(self.ramp_footprint(), before)
         self.assertEqual(self.query("SELECT status FROM gb_operation WHERE op_type = ? ORDER BY fid DESC LIMIT 1", pit_ramp_def.EDIT_PIT_RAMPS), [("failed",)])
 
+    def test_g_the_copied_guide_is_taken_to_the_face_of_the_next_advance(self) -> None:
+        """RF-032-22, RF-032-04 (spec 032, T33): con ``move`` (lo da ``reserves.advance_carry_guide``), ``carry_ramps`` le pasa el frente, el código de la original y su guía tal como está
+        (con el vértice repetido) y copia **la guía que devuelve**: movida, con el aviso ``des.carry_guide_moved`` (lo que se movió) y el motivo de la guía que lo dice; tal como está, con
+        ``des.carry_guide_kept``. La guía de la original no cambia."""
+        front_module = import_geoblender("design.pit_guide_front")
+        seen: list[tuple[str, str, Any]] = []
+
+        def move(front: str, code: str, line: Any) -> Any:
+            seen.append((front, code, np.array(line)))
+            if front == "este":
+                return front_module.CarriedGuide.kept(line)
+            shifts = np.array([7.5, 8.0, 8.0, 8.25])
+            return front_module.CarriedGuide(np.asarray(line) + np.column_stack((shifts, np.zeros(4))), shifts, np.array([True, True, False, True]))
+
+        self.clock.advance(minutes=1)
+        found = road_carry.carry_ramps(self.project, "V01", slots(), label="A5", decided_by=PERSON, move=move)
+        self.assertEqual([(front, code) for front, code, _line in seen], [("oeste", "rampa_oeste"), ("este", "rampa_este")])
+        np.testing.assert_array_equal(seen[0][2], pp.absolute(GUIDE_LINES["guía oeste"]), "la guía de la original, vértice a vértice")
+        lines = {item.source_code: gis_store.load_features(self.project, item.guide) for item in found.ramps}
+        moved = np.asarray(lines["rampa_oeste"].parts[0][0], dtype=np.float64).reshape(-1, 2)
+        np.testing.assert_allclose(moved - pp.absolute(GUIDE_LINES["guía oeste"]), [[7.5, 0.0], [8.0, 0.0], [8.0, 0.0], [8.25, 0.0]], rtol=0.0, atol=1e-9)
+        np.testing.assert_array_equal(np.asarray(lines["rampa_este"].parts[0][0], dtype=np.float64).reshape(-1, 2), pp.absolute(GUIDE_LINES["guía este"]))
+        codes = [notice.code for notice in found.notices]
+        self.assertEqual(codes, ["des.carry_ramps_done", "des.carry_guide_moved", "des.carry_guide_kept"])
+        self.assertEqual((found.notices[1].values["low"], found.notices[1].values["high"]), (7.5, 8.25))
+        for notice in found.notices:
+            for language in ("es", "en"):
+                self.assertNotIn("{", notice.text(language))
+        self.assertIn("Rampa oeste (A5)", found.notices[1].text("es"))
+        (why,) = [reason for (reason,) in self.query(
+            "SELECT h.reason FROM gb_parameter_history AS h JOIN gb_parameter AS p ON p.uid = h.parameter_uid WHERE p.key = ?", ramp_key("rampa_oeste_a5", "guide"))]
+        self.assertIn("movido hacia la roca entre 7.500 y 8.250 m", why)
+        self.assertEqual(gis_store.load_features(self.project, "gis_fea_guias").fids, (1, 2), "la guía de la original no cambia")
+
 
 class FakeRoads:
     """Un calculador de prueba: la pista de código ``code`` se «calcula» (queda en ``done``) o falla con el error que se le dio."""

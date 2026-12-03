@@ -10,7 +10,9 @@ por guía de 10 % entre 1.066 y 1.074 m en el frente del primer avance (valores 
 - **sus cifras salen por avance** (``PlanCalibration.ramps``: el frente, el periodo y las de ``PIT_GUIDE_FIGURES``);
 - lo que excava una rampa **sigue excavado** en los avances siguientes; fuera del dominio del frente nada cambia; la calibración es la del frente sin rampas;
 - en «dentro», la rampa va sobre lo que se deja (nada baja, nada sube de la partida del avance); los rechazos (la guía fuera de lo excavado, dos rampas que se tocan) y los
-  errores del programa (una rampa de un avance que el plan no tiene).
+  errores del programa (una rampa de un avance que el plan no tiene);
+- (spec 032, T33) **la rampa traída al avance siguiente**: su guía, llevada a la cara del siguiente (``carried_guide_steps``), y su asiento en el frente **sin ninguna rampa por
+  guía**, en un frente que avanza más que el desvío y con la rampa del primero cruzando el mismo tramo de cara.
 """
 
 from __future__ import annotations
@@ -281,6 +283,83 @@ class InsideGuideTest(_Calibrated):
         np.testing.assert_allclose(with_ramp[cells.rows, cells.cols][inside], np.asarray(cells.level, dtype=np.float64)[inside], rtol=0.0, atol=1e-9)
         gained = self.mdt.period("a1").net_m3 - self.plain_mdt.period("a1").net_m3
         self.assertAlmostEqual(gained, values["des.pit_guide_left_m3"], delta=1e-9 * gained)
+
+
+SHORT_YEARS = (1.0, 0.5, 1.0, 1.0)
+"""Los años de los periodos del caso de la rampa traída: el segundo, de medio año, para que el frente avance más que el desvío (5 m) y menos que lo que excava la rampa del primero
+(8,10 m en el caso: su desmonte sigue en la cara del segundo)."""
+
+
+class CarriedTest(unittest.TestCase):
+    """RF-032-22, RF-032-04 (spec 032, T33): la rampa del primer avance traída al segundo, con su guía llevada a la cara del segundo, en un frente que avanza más que el desvío y con
+    la rampa del primero cruzando el mismo tramo de cara."""
+
+    def carried(self, azimuth: float, mode: str, x: float, *, target: Any = None) -> tuple[Any, float, Any]:
+        """La guía de la rampa del primer avance (en la x local ``x``, tres vértices) llevada al segundo (``design.pit_guide_front.carried_guide_steps``) con las excavaciones sin
+        rampas del caso con el frente de azimut ``azimuth``, lo que avanzó el frente y el caso."""
+        case = case_data.make_case(magnitude="m3", production=100000.0, tolerance_pct=0.01, years=SHORT_YEARS, azimuth=azimuth)
+        plain = fronts.calibrate_plan(case.job)
+        advanced = plain.results[1].position_m - plain.results[0].position_m
+        job = case.job
+        domain = np.zeros(job.grid.shape, dtype=bool)
+        for item in plain.coordinates:
+            domain[item.window] = item.domain
+        line = np.array([[x, 15.0], [x, 60.0], [x, 105.0]]) + ORIGIN
+        given = job.front_input("f1")
+        found = run(front_module.carried_guide_steps(front_ramp("r1", mode=mode, x=x), line, job.grid, source=whole(job, plain, 0),
+                                                     target=whole(job, plain, 1) if target is None else target, ground=job.start, final=given.final, domain=domain,
+                                                     height_m=PROFILE.h_m, face_deg=PROFILE.face_deg, berm_m=PROFILE.berm_m, anchor_m=PROFILE.anchor_m, span_m=advanced + 20.0))
+        return found, advanced, case
+
+    def test_a_each_vertex_moves_toward_the_rock_the_distance_between_the_faces(self) -> None:
+        """RF-032-04, RF-032-22: cada vértice se mueve por su normal hacia la roca (aquí, al este) la distancia entre las caras generales del frente en los dos avances a la cota de su
+        rasante: lo que avanzó el frente (8,10 m) con el frente alineado con la rejilla (≤ 10⁻⁹ m) y lo que avanzó entre cos 10° con el frente girado 10° (≤ 1 mm; medido: 0,02 mm),
+        en «ampliar» y en «dentro»."""
+        for azimuth, tolerance in ((90.0, 1e-9), (80.0, 1e-3)):
+            for mode, x in (("widen", WIDEN_X), ("inside", INSIDE_X)):
+                with self.subTest(azimut=azimuth, modo=mode):
+                    found, advanced, _case = self.carried(azimuth, mode, x)
+                    self.assertTrue(found.moved)
+                    self.assertTrue(bool(found.measured.all()))
+                    expected = advanced / math.cos(math.radians(90.0 - azimuth))
+                    np.testing.assert_allclose(found.shifts, expected, rtol=0.0, atol=tolerance)
+                    np.testing.assert_allclose(found.points[:, 0] - (np.array([x, x, x]) + ORIGIN[0]), expected, rtol=0.0, atol=tolerance)
+                    np.testing.assert_allclose(found.points[:, 1], np.array([15.0, 60.0, 105.0]) + ORIGIN[1], rtol=0.0, atol=1e-9)
+
+    def test_b_without_the_faces_at_the_level_of_the_ramp_the_guide_is_kept(self) -> None:
+        """RF-032-22: si el avance siguiente no tiene la cara a la cota de la rampa (aquí, nada excavado), la guía queda como está."""
+        case = case_data.make_case(magnitude="m3", production=100000.0, tolerance_pct=0.01, years=SHORT_YEARS)
+        found, _advanced, _case = self.carried(90.0, "widen", WIDEN_X, target=np.array(case.job.start))
+        self.assertFalse(found.moved)
+        np.testing.assert_array_equal(found.points, np.array([[WIDEN_X, 15.0], [WIDEN_X, 60.0], [WIDEN_X, 105.0]]) + ORIGIN)
+        np.testing.assert_array_equal(found.shifts, np.zeros(3))
+
+    def test_c_the_ramp_brought_to_the_next_advance_seats_on_its_face_without_ramps(self) -> None:
+        """RF-032-04, RF-032-22 (spec 032, T33, *Hecho cuando*): la rampa del primer avance traída al segundo con su guía llevada a su cara **se calcula**, aunque el desmonte de la del
+        primero (que cruza el mismo tramo de cara y sigue excavado) llegue a la cara del segundo: se asienta en la cara del frente **sin ninguna rampa por guía**, con el eje dentro del
+        desvío (el mismo apartamiento que la del primero, 2,63 m) y los radios ≥ Rmín; cada celda de su banda va a su rasante en la excavación del segundo y, fuera de ella, lo excavado
+        por la del primero sigue excavado (donde su banda pisa lo que bajó la del primero, al arrancar, lo rellena: 0,92 m³, sin hallazgo)."""
+        found, advanced, case = self.carried(90.0, "widen", WIDEN_X)
+        self.assertGreater(advanced, 5.0, "el frente avanza más que el desvío")
+        shared = layer_of(((WIDEN_X, 15.0), (WIDEN_X, 105.0)), found.points[[0, 2]] - ORIGIN)
+        job = dataclasses.replace(case.job, ramps=(model.AdvanceGuide("f1", "a1", front_ramp("r1", layer=shared)),
+                                                  model.AdvanceGuide("f1", "a2", front_ramp("r2", layer=shared, feature="guía 2"))))
+        calibration = fronts.calibrate_plan(job)
+        first, second = calibration.ramps
+        self.assertEqual((second.period, second.code), ("a2", "r2"))
+        reached = whole(job, calibration, 0) < whole(job, fronts.calibrate_plan(case.job), 0)
+        self.assertTrue(bool((reached & (whole(job, fronts.calibrate_plan(case.job), 1) > whole(job, calibration, 0))).any()),
+                        "el desmonte de la rampa del primero llega más allá de la cara del segundo")
+        self.assertLessEqual(second.values["des.pit_guide_deviation_m"], 5.0)
+        self.assertAlmostEqual(second.values["des.pit_guide_deviation_m"], first.values["des.pit_guide_deviation_m"], delta=1e-6)
+        self.assertGreaterEqual(second.values["des.pit_guide_radius_min_m"], road().min_radius_m)
+        cells = second.ramp.cells
+        inside = np.asarray(cells.inside, dtype=bool)
+        np.testing.assert_allclose(whole(job, calibration, 1)[cells.rows, cells.cols][inside], np.asarray(cells.level, dtype=np.float64)[inside], rtol=0.0, atol=1e-9)
+        band = np.zeros(job.grid.shape, dtype=bool)
+        band[cells.rows, cells.cols] = inside
+        self.assertTrue(bool(np.all((whole(job, calibration, 1) <= whole(job, calibration, 0))[~band])), "fuera de su banda, lo excavado sigue excavado")
+        self.assertEqual(second.ramp.findings, (), "lo que su banda rellena donde bajó la del primero (0,92 m³) queda bajo la tolerancia del terraplén")
 
 
 class RejectionTest(unittest.TestCase):

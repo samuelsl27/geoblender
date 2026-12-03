@@ -24,7 +24,8 @@ modifican; mismas entradas, mismo resultado bit a bit. Python puro con numpy (ni
 
 **Las rampas por guía de los avances** (spec 032, T20; RF-032-22 con la DIFF-022j de la spec 022): con ``job.ramps``, tras ensamblar la excavación combinada, cada periodo, en
 su orden, parte de ``mín(E[k], E'[k−1])`` (lo que excavó una rampa de un avance anterior **sigue excavado**; ``E'[−1]`` es la partida) y en ella se insertan las rampas de cada
-frente en ese periodo (``design.pit_guide_front.front_steps``, con las reglas de la 032: la cara general del frente, el asiento, la banda, la inserción en los bancos del frente
+frente en ese periodo (``design.pit_guide_front.front_steps``, con las reglas de la 032: la cara general del frente **sin ninguna rampa por guía** —``E[k]``, la del frente
+sin las suyas ni las de los avances anteriores (spec 032, T33)—, el asiento, la banda, la inserción en los bancos del frente
 con su perfil, las comprobaciones —la banda fuera del dominio del frente es un rechazo— y las cifras), con ``E'[k−1]`` como superficie de partida del avance (el tope de
 «dentro»). La excavación del periodo pasa a ser la que lleva sus rampas (``E'[k]``) y la ventana crece, si hace falta, hasta cubrir lo que excavan; cada rampa, con sus cifras,
 va en :attr:`PlanCalibration.ramps` (:class:`AdvanceRamp`) **por avance**. **La calibración no se rehace** (las posiciones son las del frente sin rampas: la rampa se inserta
@@ -250,6 +251,7 @@ def _guide_ramps(job: AdvanceJob, evaluators: dict[str, KernelEvaluator], window
         current = np.array(start, dtype=np.float64)
         if window is not None:
             current[window] = excavations[index]
+        bare = current.copy()  # el frente sin ninguna rampa por guía: la guía, la cara y el asiento (spec 032, T33)
         with np.errstate(invalid="ignore"):
             current = np.where(previous < current, previous, current)  # lo excavado en un avance anterior (también por una rampa) sigue excavado
         for front in job.plan.fronts:
@@ -259,7 +261,8 @@ def _guide_ramps(job: AdvanceJob, evaluators: dict[str, KernelEvaluator], window
             given = job.front_input(front.code)
             profile = given.profile
             steps = front_steps(current, job.grid, mine, ground=start, before=previous, final=given.final, domain=_front_domain(job, evaluators[front.code]),
-                                height_m=profile.height_m, face_deg=profile.face_deg, berm_m=profile.berm_m, anchor_m=profile.anchor_m, budget_s=budget_s)
+                                height_m=profile.height_m, face_deg=profile.face_deg, berm_m=profile.berm_m, anchor_m=profile.anchor_m, plain=bare,
+                                budget_s=budget_s)
             guided: GuidedFront | None = None
             try:
                 while True:

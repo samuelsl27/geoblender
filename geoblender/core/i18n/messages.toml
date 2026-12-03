@@ -14913,8 +14913,8 @@ es = "Rampas por guía que se traen (las de sus frentes en ese avance):"
 ["New guided ramps in the same front of the advance «{next}»: {names}. They copy the values of the originals and their guide, in a new layer of their own named after the new ramp, which you can move in QGIS without touching the original; the originals do not change."]
 es = "Rampas por guía nuevas en el mismo frente del avance «{next}»: {names}. Copian los valores de las originales y su guía, en una capa nueva suya con el nombre de la rampa nueva, que puede mover en QGIS sin tocar la original; las originales no cambian."
 
-["The plan of advances becomes out of date: «Recompute the stale results» inserts them on the face of «{next}». If the face is farther from the guide than its maximum deviation, the recompute is refused naming the ramp: move its copied guide first."]
-es = "El plan de avances queda obsoleto: «Recalcular lo obsoleto» las inserta en la cara de «{next}». Si la cara queda de la guía más lejos que su desvío máximo, el recálculo se rechaza nombrando la rampa: mueva antes su guía copiada."
+["The plan of advances becomes out of date: «Recompute the stale results» inserts them on the face of «{next}». Each copied guide is first moved toward the rock up to that face, with the surfaces of the last calculation of the plan."]
+es = "El plan de avances queda obsoleto: «Recalcular lo obsoleto» las inserta en la cara de «{next}». Antes, cada guía copiada se mueve hacia la roca hasta esa cara, con las superficies del último cálculo del plan."
 
 ["Roads brought to the advance «{next}»: {done} calculated and {left} left uncalculated"]
 es = "Pistas traídas al avance «{next}»: {done} calculadas y {left} sin calcular"

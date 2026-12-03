@@ -40,8 +40,11 @@ editable en QGIS), de modo que la persona la lleva a la cara del avance siguient
 el plan de avances obsoleto con esa causa (RF-015-16): **la rampa traída se calcula sobre el avance siguiente** al recalcularlo («Recalcular lo obsoleto»), con las reglas de la 032 sobre su
 frente. No modifica las rampas de origen ni el avance de partida. Rechazos, sin escribir nada: la versión (``require_version``), una rampa pedida que no es del avance de partida
 (``des.carry_unknown_ramp``), un código que no es una definición de rampa (``des.pit_guide_advance_ramp_unknown``) o que no es por guía (``des.pit_guide_advance_ramp_type``) y la guía que
-no se puede leer (los de ``pit_guide``: la capa o la línea que no están…). **La guía copiada está donde la de la original**: si la cara del avance siguiente queda más lejos que el desvío
-máximo, recalcular el plan se rechaza nombrando la rampa (``des.pit_guide_deviation``) hasta que la persona mueva la guía copiada.
+no se puede leer (los de ``pit_guide``: la capa o la línea que no están…). **La guía copiada se lleva a la cara del avance siguiente** (spec 032, T33) si quien llama da ``move``
+(``reserves.advance_carry_guide.guide_mover``): cada vértice, por su normal hacia la roca, la distancia entre las caras generales del frente en los dos avances a la cota de su rasante,
+con las superficies del último cálculo del plan (aviso ``des.carry_guide_moved``, con lo que se movió); sin ellas, o sin ``move``, **está donde la de la original**
+(``des.carry_guide_kept``): si la cara del avance siguiente queda más lejos que el desvío máximo, recalcular el plan se rechaza nombrando la rampa (``des.pit_guide_deviation``) hasta
+que la persona mueva la guía copiada.
 
 Python puro (nivel 8), con numpy a través del cálculo de la pista. Importa ``design.entity_store``, ``design.road_store`` y ``design.steps``: lo importan las órdenes al usarlo, no ``bl`` al registrarse.
 """
@@ -92,6 +95,7 @@ __all__ = [
     "CarryRamp",
     "CarryRoad",
     "Cause",
+    "GuideMove",
     "RampCandidate",
     "RampCarry",
     "RampSlot",
@@ -568,6 +572,13 @@ class RampSlot(Protocol):
     def held(self) -> tuple[str, ...]: ...
 
 
+class GuideMove(Protocol):
+    """Lo que lleva la guía copiada de una rampa traída a la cara del avance siguiente (spec 032, T33): con el código del frente, el de la rampa en el avance de partida y los
+    vértices de su guía tal como están (absolutos, ``(k, 2)``), su ``design.pit_guide_front.CarriedGuide`` (``points``, ``shifts``, ``moved``)."""
+
+    def __call__(self, front: str, code: str, line: np.ndarray) -> Any: ...
+
+
 @dataclass(frozen=True, slots=True)
 class RampCandidate:
     """Una rampa por guía del avance de partida: su ``code``, su ``name`` y su frente (``front``, ``front_name``)."""
@@ -689,9 +700,9 @@ def _guide_name(name: str, taken: set[str]) -> tuple[str, str]:
 
 
 def _build_ramps(project: StoreProject, conn: sqlite3.Connection, store: ParameterStore, found: Version, slots: Sequence[RampSlot], wanted: Sequence[str] | None,
-                 label: str | None, source_label: str | None) -> tuple[RampCarry, list[_RampRow], dict[str, str], list[_GuideCopy]]:
+                 label: str | None, source_label: str | None, move: GuideMove | None = None) -> tuple[RampCarry, list[_RampRow], dict[str, str], list[_GuideCopy]]:
     """Lo que :func:`plan_ramp_carry` y :func:`carry_ramps` comparten, solo leyendo: la :class:`RampCarry`, los valores que se escribirían, el valor nuevo de cada clave del avance siguiente
-    que cambia y la copia de cada guía."""
+    que cambia y la copia de cada guía (con ``move``, llevada a la cara del avance siguiente, spec 032, T33)."""
     names = pit_ramp_def.ramp_names(conn)
     listed = [(slot, code) for slot in slots for code in slot.codes]
     chosen = listed
@@ -715,6 +726,7 @@ def _build_ramps(project: StoreProject, conn: sqlite3.Connection, store: Paramet
     revision = entity_store._revision_label(conn, found)
     added: dict[str, list[str]] = {}
     ramps: list[CarryRamp] = []
+    notices: list[Notice] = []
     for slot, code in chosen:
         if code not in names:
             raise DesignError("des.pit_guide_advance_ramp_unknown", obj=slot.place, field=slot.source_key, value=code, place=slot.place, ramps=", ".join(names.values()) or "—")
@@ -737,13 +749,24 @@ def _build_ramps(project: StoreProject, conn: sqlite3.Connection, store: Paramet
                 ref = json.loads(str(record.value))
                 layer_name, feature = str(ref["layer"]), str(ref["feature"])
                 line = _guide_line(project, layers, names[code], code, layer_name, feature)
+                moved = ""
+                if move is not None:  # llevada a la cara del avance siguiente (spec 032, T33)
+                    carried = move(slot.front, code, line)
+                    if carried.moved:
+                        line = np.array(carried.points, dtype=np.float64)
+                        low, high = float(np.min(carried.shifts)), float(np.max(carried.shifts))
+                        notices.append(Notice("des.carry_guide_moved", {"ramp": name, "low": low, "high": high, "source": source_label or "—", "target": label or "—"}))
+                        moved = f", con cada vértice movido hacia la roca entre {low:.3f} y {high:.3f} m (la distancia entre las caras generales del frente en los dos avances a la cota de su rasante)"
+                    else:
+                        notices.append(Notice("des.carry_guide_kept", {"ramp": name, "target": label or "—"}))
+                        moved = ", tal como está (sin las caras del avance siguiente a la cota de la rampa)"
                 switchbacks, _where = _ramp_record(store, conn, pitramp_key(code, PitRampParam.SWITCHBACKS), found)
                 vertices = () if switchbacks is None or switchbacks.value is None else tuple(json.loads(str(switchbacks.value)).get("vertices", ()))
                 shown, dataset = _guide_name(name, taken_layers)
                 copied = dataset
                 guides.append(_GuideCopy(shown, dataset, drawn_layer(shown, line, vertices)))
                 value = check_pitramp_value(name, fresh, PitRampParam.GUIDE, {"layer": dataset, "feature": shown})
-                reason = f"{why}; su guía es copia de la línea «{feature}» de la capa «{layer_name}» en la capa nueva «{dataset}»"
+                reason = f"{why}; su guía es copia de la línea «{feature}» de la capa «{layer_name}» en la capa nueva «{dataset}»{moved}"
             if record.kind is ParamKind.CALCULADO:
                 reason += "; era CALCULADO: se copia su valor, no la cifra"
             rows.append(_RampRow(pitramp_key(fresh, param), record, value, reason, scope))
@@ -752,7 +775,7 @@ def _build_ramps(project: StoreProject, conn: sqlite3.Connection, store: Paramet
         ramps.append(CarryRamp(code, names[code], slot.front, slot.front_name, fresh, name, slot.key, made, copied))
     keys = {key: ", ".join(dict.fromkeys(codes)) for key, codes in added.items()}
     done = Notice("des.carry_ramps_done", {"count": len(ramps), "source": source_label or "—", "target": label or "—", "version": found.code})
-    return RampCarry(found.code, tuple(ramps), (done,)), rows, keys, guides
+    return RampCarry(found.code, tuple(ramps), (done, *notices)), rows, keys, guides
 
 
 def plan_ramp_carry(project: StoreProject, version: Version | str, slots: Sequence[RampSlot], *, codes: Iterable[str] | None = None, label: str | None = None,
@@ -766,16 +789,17 @@ def plan_ramp_carry(project: StoreProject, version: Version | str, slots: Sequen
 
 
 def carry_ramps(project: StoreProject, version: Version | str, slots: Sequence[RampSlot], *, codes: Iterable[str] | None = None, label: str | None = None,
-                source_label: str | None = None, decided_by: str | None = None) -> RampCarry:
+                source_label: str | None = None, decided_by: str | None = None, move: GuideMove | None = None) -> RampCarry:
     """**Trae al avance siguiente las rampas por guía** de ``slots`` en la versión editable ``version`` (véase el módulo), en **una** transacción de la operación ``des.edit_pit_ramps``.
     ``codes``: las rampas que se piden, por su código o su nombre (por defecto, todas; vacío, ninguna); ``label``: el avance siguiente, entre paréntesis tras el nombre de cada una;
-    ``source_label``: el avance de partida, que se quita antes si ya lo llevaba; ``decided_by``: quien decide añadirlas al avance siguiente (por defecto, la persona de la sesión). Nada se
-    escribe si no hay nada que traer. Lo que falla al escribir lo deshace todo y deja la operación fallida."""
+    ``source_label``: el avance de partida, que se quita antes si ya lo llevaba; ``decided_by``: quien decide añadirlas al avance siguiente (por defecto, la persona de la sesión); ``move``
+    (spec 032, T33; :class:`GuideMove`, lo da ``reserves.advance_carry_guide.guide_mover``): lleva la guía copiada de cada una a la cara del avance siguiente (sin él, se copia como está),
+    con el aviso ``des.carry_guide_moved`` o ``des.carry_guide_kept``. Nada se escribe si no hay nada que traer. Lo que falla al escribir lo deshace todo y deja la operación fallida."""
     wanted = None if codes is None else ((codes,) if isinstance(codes, str) else tuple(codes))
     found = require_version(project, version.uid if isinstance(version, Version) else version, pit_ramp_def.EDIT_PIT_RAMPS)
     store = ParameterStore(project)
     with project.read() as conn:
-        built, rows, keys, guides = _build_ramps(project, conn, store, found, slots, wanted, label, source_label)
+        built, rows, keys, guides = _build_ramps(project, conn, store, found, slots, wanted, label, source_label, move)
     if not built.ramps:
         return built
     who = (decided_by or "").strip() or str(project.session.user_host)

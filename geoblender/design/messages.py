@@ -2149,6 +2149,23 @@ CATALOG: tuple[Message, ...] = (
         one_es="{count} rampa por guía traída del avance «{source}» al «{target}» en {version}, como rampa nueva con su guía y sus valores: el plan de avances queda obsoleto hasta "
         "«Recalcular lo obsoleto», que la inserta en la cara de «{target}».",
     ),
+    # La guía copiada, llevada a la cara del avance siguiente (spec 032, T33; RF-032-04 y 22) ----------------------------------------------------------
+    Message(
+        "des.carry_guide_moved",
+        "«{ramp}»: its copied guide was moved toward the rock between {low} and {high} m, vertex by vertex, the distance between the general faces of the front in «{source}» "
+        "and in «{target}» at the level of its road surface; check it in QGIS before recomputing.",
+        "«{ramp}»: su guía copiada se movió hacia la roca entre {low} y {high} m, vértice a vértice, la distancia entre las caras generales del frente en «{source}» y en "
+        "«{target}» a la cota de su rasante; revísela en QGIS antes de recalcular.",
+        "note",
+    ),
+    Message(
+        "des.carry_guide_kept",
+        "«{ramp}»: its copied guide stays where the original's is (the plan has no calculation with the faces of «{target}» at the level of the ramp); if the face is farther "
+        "than its maximum deviation, move it in QGIS before recomputing.",
+        "«{ramp}»: su guía copiada queda donde la de la original (el plan no tiene un cálculo con las caras de «{target}» a la cota de la rampa); si la cara queda más lejos "
+        "que su desvío máximo, muévala en QGIS antes de recalcular.",
+        "warning",
+    ),
     Message(
         "des.carry_with_predecessor",
         "«{name}» is brought too: «{other}», which you chose, leaves from its surface and cannot start anywhere else.",
