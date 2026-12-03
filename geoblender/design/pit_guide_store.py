@@ -71,12 +71,17 @@ from .pit_surface import PitSurface, bench_volumes
 from .preview import Notice
 from .zones import polygons_cells
 
-__all__ = ["FILL_TOLERANCE_SOURCE", "PHASE", "STEP_TEXT", "GuidedPit", "GuidedRamp", "general_face_of", "guide_steps", "ramp_path"]
+__all__ = ["FILL_TOLERANCE_SOURCE", "INSERT_PHASE", "PHASE", "RAMP_STEP", "STEP_TEXT", "GuidedPit", "GuidedRamp", "general_face_of", "guide_steps", "ramp_of",
+           "ramp_path"]
 
 PHASE = "pit_guide"
 """La fase de los pasos de las rampas por guía."""
 STEP_TEXT = "Insertando las rampas por guía…"
 """El texto del paso de ``compute_steps`` (plan 032 §5.3.2)."""
+INSERT_PHASE = "pit_guide_insert"
+"""La fase de los pasos de la inserción de **una** rampa (``pit_guide_insert.insert_steps``, por bandas de filas): su avance es el de esa rampa."""
+RAMP_STEP = "Insertando la rampa por guía «{name}»…"
+"""El texto del paso con que empieza cada rampa (fase :data:`PHASE`, hechas las rampas de antes de un total de rampas): lo lee :func:`ramp_of` (spec 032, T16; RF-032-25)."""
 FILL_TOLERANCE_SOURCE = ("HIPÓTESIS: D-8 de la spec 032 (la tolerancia del terraplén, 0,5 m: la de D-6 de la 025), aprobada como propuesta por "
                          "defecto; pit_guide_report.FILL_TOLERANCE_M")
 """La procedencia de la tolerancia del terraplén con que se comprueban las rampas por guía y se miden sus cifras (``FILL_TOLERANCE_M``)."""
@@ -333,6 +338,16 @@ def _with(job: PitJob, before: PitSurface, values: np.ndarray) -> PitSurface:
     return PitSurface(surface, stepped, enclosure, np.array(before.blocked, dtype=bool), cut_cells, cut_m3, levels, by_bench, before.triangles, before.points)
 
 
+def ramp_of(step: Progress) -> tuple[int, int, str] | None:
+    """La rampa que empieza en el paso ``step`` de :func:`guide_steps` (spec 032, T16; RF-032-25: el avance **por rampa** de la barra de estado): su número (desde 1), cuántas
+    hay y su nombre; ``None`` si ``step`` no es el que empieza una rampa (los de dentro de una rampa, los de otras fases y el último)."""
+    head, tail = RAMP_STEP.split("{name}")
+    message = step.message
+    if step.phase != PHASE or step.done >= step.total or not message.startswith(head) or not message.endswith(tail) or len(message) < len(head) + len(tail):
+        return None
+    return step.done + 1, step.total, message[len(head):len(message) - len(tail)]
+
+
 def guide_steps(job: PitJob, polylines: Sequence[Polyline], surface: PitSurface, *, budget_s: float = STEP_BUDGET_S
                 ) -> Generator[Progress, None, GuidedPit]:
     """Las rampas por guía de ``job`` (``PitJob.guides``) en la corta de polilíneas ``polylines`` y superficie ``surface`` (la de la 018, con sus
@@ -346,7 +361,7 @@ def guide_steps(job: PitJob, polylines: Sequence[Polyline], surface: PitSurface,
     done: list[GuidedRamp] = []
     count = len(job.guides)
     for index, item in enumerate(job.guides):
-        yield Progress(PHASE, index, count, f"Insertando la rampa por guía «{item.ramp.name}»…")
+        yield Progress(PHASE, index, count, RAMP_STEP.format(name=item.ramp.name))
         guided = yield from _one(job, polylines, item, pit, current, owners, [ramp.name for ramp in done], budget_s)
         done.append(guided)
         current = np.asarray(guided.inserted.surface, dtype=np.float64)

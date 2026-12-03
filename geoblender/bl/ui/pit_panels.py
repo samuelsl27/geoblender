@@ -202,12 +202,96 @@ def _report(target: Any, lines: Sequence[tuple[str, bool]]) -> None:
 
 def _type_text(value: object) -> str:
     """El tipo de la rampa como se lee («espiral», «zig-zag»); un valor que no es de la lista, «—»."""
-    return {"spiral": tr("spiral"), "zigzag": tr("zigzag")}.get(str(value), NOT_SHOWN)
+    return {"spiral": tr("spiral"), "zigzag": tr("zigzag"), "guide": tr("by guide")}.get(str(value), NOT_SHOWN)
 
 
 def _sense_text(value: object) -> str:
     """El sentido de la rampa como se lee («horario», «antihorario»); un valor que no es de la lista, «—»."""
     return {"cw": tr("clockwise"), "ccw": tr("counter-clockwise")}.get(str(value), NOT_SHOWN)
+
+
+# --- La rampa por guía (spec 032, T16; RF-032-01; UI-06, UI-07, UI-08) -----------------------------------------------------------------------------
+
+_GUIDE_ORDER = (PitRampParam.TYPE, PitRampParam.GRADIENT, PitRampParam.ROAD_PROFILE, PitRampParam.GUIDE, PitRampParam.LEVELS, PitRampParam.MODE, PitRampParam.DEVIATION,
+                PitRampParam.MARGIN, PitRampParam.HUMP, PitRampParam.KV, PitRampParam.LANDINGS, PitRampParam.TURNOUTS, PitRampParam.SWITCHBACKS)
+"""Los valores de una rampa **por guía** en la ventana de las rampas, en el orden del diálogo: la espiral y el zigzag tienen los suyos (:data:`_RAMP_ORDER`)."""
+_GUIDE_STRUCTURED = frozenset({PitRampParam.GUIDE, PitRampParam.LEVELS, PitRampParam.MODE, PitRampParam.LANDINGS, PitRampParam.TURNOUTS, PitRampParam.SWITCHBACKS})
+"""Los valores de la rampa por guía que se guardan como texto (una lista en JSON o una opción) y se enseñan **como se leen** (:func:`guide_value_text`), nunca como se guardan."""
+
+
+def guide_param_label(param: PitRampParam) -> str:
+    """El nombre de un valor de la rampa por guía como se lee (cada uno, un ``msgid`` literal del catálogo; los mismos que los campos del diálogo, UI-06)."""
+    labels = {PitRampParam.GUIDE: tr("Guide"), PitRampParam.LEVELS: tr("Start and top elevation"), PitRampParam.MODE: tr("Mode against the pit"),
+              PitRampParam.DEVIATION: tr("Maximum deviation (m)"), PitRampParam.MARGIN: tr("Margin of the edge (m)"), PitRampParam.HUMP: tr("Hump distance (m)"),
+              PitRampParam.KV: tr("Vertical curve Kv (m)"), PitRampParam.LANDINGS: tr("Landings"), PitRampParam.TURNOUTS: tr("Turnouts"), PitRampParam.SWITCHBACKS: tr("Switchbacks")}
+    return labels[param]
+
+
+def _metres(value: object) -> str:
+    return f"{_number(float(value))} m"  # type: ignore[arg-type]
+
+
+def _place(item: dict[str, Any]) -> str:
+    """Dónde va un rellano o un apartadero: a su cota («1.086 m») o a su abscisa («a 150 m del arranque»)."""
+    if "station" in item:
+        return tr("at {station} from the start", station=_metres(item["station"]))
+    return _metres(item["level"])
+
+
+def guide_value_text(param: PitRampParam, value: object) -> str:
+    """Un valor de la rampa por guía **como se lee** (UI-07, UI-08): la guía con su capa y su línea, las cotas, el modo, los rellanos, los apartaderos y las revueltas con sus
+    medidas en m o en %; los números, con su unidad. Un valor que no tiene su forma (no debería: se comprueba al escribirlo) sale tal cual."""
+    from ...design.params import pitramp_structure  # al usarlo: habilitar no lo carga (RNF-001-03)
+
+    if param is PitRampParam.MODE:
+        return {"widen": tr("widen"), "inside": tr("inside")}.get(str(value), str(value))
+    if param not in _GUIDE_STRUCTURED:
+        return _metres(value) if isinstance(value, (int, float)) else str(value)
+    try:
+        found: Any = pitramp_structure(param, str(value))
+    except ValueError:
+        return str(value)
+    if param is PitRampParam.GUIDE:
+        return tr("layer «{layer}» · line «{line}»", layer=_layer_label(found["layer"]), line=found["feature"])
+    if param is PitRampParam.LEVELS:
+        if found["start"] == "floor":
+            return tr("from the floor of the pit to {top}", top=_metres(found["top"]))
+        return tr("from {start} to {top}", start=_metres(found["start"]), top=_metres(found["top"]))
+    if param is PitRampParam.LANDINGS:
+        parts = [tr("{place}: {length}", place=_place(item), length=_metres(item["length"])) for item in found["intermediate"]]
+        if found["final"] is not None:
+            parts.append(tr("final: {length} × {width}", length=_metres(found["final"]["length"]), width=_metres(found["final"]["width"])))
+        return "; ".join(parts) or NOT_SHOWN
+    if param is PitRampParam.TURNOUTS:
+        return "; ".join(tr("{place}: {length} × {width}", place=_place(item), length=_metres(item["length"]), width=_metres(item["width"])) for item in found) or NOT_SHOWN
+    return tr("vertices {vertices} · Ri {radius} · widening {widening} · {gradient} %", vertices=" ".join(str(vertex) for vertex in found["vertices"]),
+              radius=_metres(found["inner_radius"]), widening=_metres(found["widening"]), gradient=_number(found["gradient_pct"]))
+
+
+def guide_record_text(param: PitRampParam, record: Any) -> str:
+    """Un valor registrado de la rampa por guía como se lee, con su insignia de tipo («capa «Guías» · línea «Este» [ADO]»)."""
+    return f"{guide_value_text(param, record.value)} {provenance.badge(record.kind)}"
+
+
+def _layer_label(layer: str) -> str:
+    """El nombre de una capa como se lee (el de las listas de capas)."""
+    return str(des_panels.constraint_panels.layer_label(layer))
+
+
+def _put_guide_parameter(target: Any, key: str, param: PitRampParam, found: tuple[Any, Any, Any], version: Any) -> None:
+    """Una línea de valor de una rampa por guía: como :func:`_put_parameter`, pero lo que se guarda como texto, **como se lee** (:func:`guide_record_text`)."""
+    _put_parameter(target, key, guide_param_label(param) if param not in (PitRampParam.TYPE, PitRampParam.GRADIENT, PitRampParam.ROAD_PROFILE) else _label(key, param.value),
+                   found, version)
+    if param not in _GUIDE_STRUCTURED:
+        return
+    project_record, own, _chosen = found
+    line = target.parameters[len(target.parameters) - 1]
+    project_text = NOT_SHOWN if project_record is None or project_record.value is None else guide_record_text(param, project_record)
+    if version is None:
+        line.text = project_text
+        return
+    own_text = NOT_SHOWN if own is None or own.value is None else guide_record_text(param, own)
+    line.text = tr("{version}: {value} · project: {project}", version=version.code, value=own_text, project=project_text)
 
 
 def put_ramp(target: Any, row: Any, store: ParameterStore, conn: sqlite3.Connection, version: Any) -> None:
@@ -222,10 +306,15 @@ def put_ramp(target: Any, row: Any, store: ParameterStore, conn: sqlite3.Connect
     target.problem = ""
     values: dict[str, Any] = {}
     chosen: list[tuple[Any, Any]] = []
-    for param in _RAMP_ORDER:
+    kind = _record(store, conn, pitramp_key(row.code, PitRampParam.TYPE), version)[2]
+    guided = kind is not None and kind.value == "guide"  # la rampa por guía (spec 032, T16): sus valores, como se leen
+    for param in _GUIDE_ORDER if guided else _RAMP_ORDER:
         key = pitramp_key(row.code, param)
         found = _record(store, conn, key, version)
-        _put_parameter(target, key, _label(key, param.value), found, version)
+        if guided:
+            _put_guide_parameter(target, key, param, found, version)
+        else:
+            _put_parameter(target, key, _label(key, param.value), found, version)
         if found[2] is not None:
             values[param.value] = found[2].value
             chosen.append((found[2], found[1]))
@@ -234,9 +323,15 @@ def put_ramp(target: Any, row: Any, store: ParameterStore, conn: sqlite3.Connect
     road_code = str(values.get("road_profile", ""))
     road_name = road_names.get(road_code, road_code or NOT_SHOWN)
     gradient = values.get("gradient_pct")
-    target.summary = tr("{type} · {sense} · start {start} · g {gradient} · {road}",
-                        type=_type_text(values.get("type")), sense=_sense_text(values.get("sense")),
-                        start=values.get("start", NOT_SHOWN), gradient=NOT_SHOWN if gradient is None else f"{_number(gradient)} %", road=road_name)
+    if guided:
+        levels = values.get("levels")
+        target.summary = tr("{type} · {levels} · g {gradient} · {road}", type=_type_text("guide"),
+                            levels=NOT_SHOWN if levels is None else guide_value_text(PitRampParam.LEVELS, levels),
+                            gradient=NOT_SHOWN if gradient is None else f"{_number(gradient)} %", road=road_name)
+    else:
+        target.summary = tr("{type} · {sense} · start {start} · g {gradient} · {road}",
+                            type=_type_text(values.get("type")), sense=_sense_text(values.get("sense")),
+                            start=values.get("start", NOT_SHOWN), gradient=NOT_SHOWN if gradient is None else f"{_number(gradient)} %", road=road_name)
     if road_code not in road_names:
         target.problem = tr("The road profile «{road}» of the ramp is not in the project", road=road_code or NOT_SHOWN) if values else ""
         return
@@ -527,6 +622,7 @@ def pit_card_lines(project: Any, conn: sqlite3.Connection, version: Any, entry: 
     lines += [_place_line(tr("Ramp «{code}» · bench {bench}: length {length} m · mean gradient {mean} % · maximum {max} %", code=ramp.code, bench=ramp.bench, length=_num(ramp.length_m, 1),
                              mean=_num(ramp.gradient_mean_pct, 2), max=_num(ramp.gradient_max_pct, 2)), (ramp.x, ramp.y), 0.0, alert=False) for ramp in facts.ramps] or [
         CardLine(ROW_NONE, tr("Nothing to list"))]
+    lines.append(CardLine(des_panels.ROW_GUIDE_RAMP, tr("Add a guided ramp…"), uid=str(entry.record.code)))  # el botón de la ficha, tras sus rampas (spec 032, T16; RF-032-24, UI-36)
     lines += [CardLine(ROW_FIELD, notice.text(shown), alert=notice.severity == "warning") for notice in facts.notices]
     lines.append(CardLine(ROW_HEADING, f"{tr('Findings')} ({len(facts.findings)})"))
     if not facts.findings:

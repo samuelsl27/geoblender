@@ -875,6 +875,9 @@ class GEOBLENDER_OT_des_create_pit(_ClearsEntityPreview, _CreatesInSteps, _Chain
             return tr("Updating the declared constraints and the masks… {percent} % · Esc: cancel", percent=percent)
         if self._creating:
             return tr("Saving the pit… {percent} % · Esc: cancel", percent=percent)
+        guided = guide_status_text(self, step)
+        if guided is not None:
+            return guided
         return tr("Computing the pit… {percent} % · Esc: cancel", percent=percent)
 
     def _cancelled_text(self) -> str:
@@ -892,6 +895,25 @@ class GEOBLENDER_OT_des_create_pit(_ClearsEntityPreview, _CreatesInSteps, _Chain
         return found
 
 
+_GUIDE_PHASES = ("pit_guide", "pit_guide_insert")
+"""Las fases de los pasos de las rampas por guía (``design.pit_guide_store.PHASE`` e ``INSERT_PHASE``): aquí, para no cargar el cálculo al habilitar."""
+
+
+def guide_status_text(operator: Any, step: Progress) -> str | None:
+    """El avance de las rampas por guía en la barra de estado (spec 032, T16; RF-032-25: **por rampa**): «Insertando la rampa por guía «R1» (1 de 2)… 40 % · Esc: cancelar», con el
+    avance de la inserción de esa rampa; ``None`` en las demás fases. La rampa en curso la dice el paso con que empieza (``pit_guide_store.ramp_of``) y se guarda en ``operator``."""
+    if step.phase not in _GUIDE_PHASES:
+        return None
+    from ...design import pit_guide_store  # ya cargado: es un paso del cálculo de la corta
+
+    found = pit_guide_store.ramp_of(step)
+    if found is not None:
+        operator._guide_ramp = found
+    percent = max(0, min(100, int(100 * step.done / step.total))) if step.phase == pit_guide_store.INSERT_PHASE and step.total else 0
+    number, count, name = getattr(operator, "_guide_ramp", (1, 1, NOT_SHOWN))
+    return tr("Inserting the guided ramp «{name}» ({number} of {count})… {percent} % · Esc: cancel", name=name, number=number, count=count, percent=percent)
+
+
 # --- Roseta de taludes… y Rampa… (T32; HU-018-1, HU-018-3; RF-018-07, RF-018-15; plan 018 H-5) -----------------------------------------------------
 
 EDIT_PIT_ROSE = provenance.PIT_ROSE_COMMAND
@@ -899,10 +921,20 @@ EDIT_PIT_RAMP = provenance.PIT_RAMP_COMMAND
 SAVE_PIT_ROSE = pit_panels.SAVE_ROSE
 SAVE_PIT_RAMP = pit_panels.SAVE_RAMP
 _NOT_CHOSEN = "NONE"
-RAMP_TYPE_ITEMS = [(_NOT_CHOSEN, "Not chosen", "Not chosen"), ("spiral", "Spiral", "The ramp winds along the wall of the pit"), ("zigzag", "Zigzag", "The ramp goes to and fro with return platforms")]
-"""El tipo de la rampa (RF-018-15): sin valor por defecto, lo declara una persona."""
+RAMP_TYPE_ITEMS = [(_NOT_CHOSEN, "Not chosen", "Not chosen"), ("spiral", "Spiral", "The ramp winds along the wall of the pit"), ("zigzag", "Zigzag", "The ramp goes to and fro with return platforms"),
+                   ("guide", "By guide", "The ramp follows a guide drawn in plan and is inserted in the face of the benches, with its landings, turnouts and switchbacks")]
+"""El tipo de la rampa (RF-018-15 con el DIFF-018q: la espiral, el zigzag y, de la spec 032, la rampa por guía): sin valor por defecto, lo declara una persona."""
 RAMP_SENSE_ITEMS = [(_NOT_CHOSEN, "Not chosen", "Not chosen"), ("cw", "Clockwise", "The ramp turns clockwise"), ("ccw", "Counter-clockwise", "The ramp turns counter-clockwise")]
 """El sentido de la rampa (RF-018-15)."""
+GUIDE_FLOOR_WORDS = ("fondo", "floor")
+"""Lo que se teclea, en cualquiera de los dos idiomas, para que la rampa por guía arranque en el fondo de la corta (como «fondo» en el inicio de la 018)."""
+GUIDE_MODE_ITEMS = [(_NOT_CHOSEN, "Not chosen", "Not chosen"),
+                    ("widen", "Widen", "The benches above the ramp move back by its width: the ramp is cut into the face"),
+                    ("inside", "Inside", "The ramp goes on material that is left: nothing is excavated outside the pit without the ramp")]
+"""El modo de la rampa por guía frente a la corta (RF-032-01, D-3): sin valor preseleccionado (UI-21: ninguno es el más seguro; lo elige la persona)."""
+GUIDE_FOLDS = ("show_seat", "show_stops", "show_source")
+"""Los grupos plegados del diálogo de la rampa por guía (plan 032 §5.5, UI-01, UI-02): el desvío, el margen, el caballón y el acuerdo vertical; los rellanos, los apartaderos y las
+revueltas; y el tipo y la procedencia de los valores. Se abre uno cada vez (:func:`_fold_one`): así el diálogo cabe entero en 1920 × 1001 a 1,5556."""
 
 
 def _call_panel(name: str) -> set[str]:
@@ -914,6 +946,8 @@ def _call_panel(name: str) -> set[str]:
 
 _RAMP_ROADS: list[tuple[str, str, str]] = []
 """La lista viva de los perfiles de pista del diálogo de «Rampa…» (los ``items`` de un ``EnumProperty`` han de seguir vivos)."""
+_GUIDE_LAYERS: list[tuple[str, str, str]] = []
+"""La lista viva de las capas de líneas del proyecto que ofrece la guía de una rampa por guía (spec 032, T16; UI-04): la llena :func:`refresh_ramp_choices`."""
 
 
 def ramp_road_items(self: Any, context: Any) -> list[tuple[str, str, str]]:
@@ -923,21 +957,110 @@ def ramp_road_items(self: Any, context: Any) -> list[tuple[str, str, str]]:
     return _RAMP_ROADS
 
 
+def guide_layer_items(_self: Any, _context: Any) -> list[tuple[str, str, str]]:
+    """Las capas de líneas del proyecto para la guía (su nombre de dato y cómo se lee), **precedidas por «sin elegir»**; sin ninguna, «—» con su causa (UI-13)."""
+    if not _GUIDE_LAYERS:
+        _GUIDE_LAYERS[:] = [(_NOT_CHOSEN, NOT_SHOWN, tr("There are no layers of lines in the project: import one or draw the guide in QGIS"))]
+    return _GUIDE_LAYERS
+
+
 def ramp_field_label(attribute: str) -> str:
-    """El nombre, en el idioma de la interfaz, del campo ``attribute`` del diálogo de «Rampa…» (cada uno, un ``msgid`` literal del catálogo)."""
+    """El nombre, en el idioma de la interfaz, del campo ``attribute`` del diálogo de «Rampa…» (cada uno, un ``msgid`` literal del catálogo); los de la rampa por guía, también."""
     labels = {"ramp_type": tr("Ramp type"), "sense": tr("Sense"), "start": tr("Start point"), "gradient": tr("Design gradient g (%)"), "road_profile": tr("Road profile"),
-              "transition": tr("Transition (m)"), "turn_radius": tr("Turning radius (m)"), "min_platform": tr("Minimum platform (m)")}
+              "transition": tr("Transition (m)"), "turn_radius": tr("Turning radius (m)"), "min_platform": tr("Minimum platform (m)"),
+              "guide_layer": tr("Layer of the guide"), "guide_feature": tr("Line of the layer"), "levels": tr("Start and top elevation (m)"),
+              "guide_mode": tr("Mode against the pit"), "deviation": tr("Maximum deviation (m)"),
+              "margin": tr("Margin of the edge (m)"), "hump": tr("Hump distance (m)"), "kv": tr("Vertical curve Kv (m)"), "landings": tr("Intermediate landings"),
+              "final_landing": tr("Final landing (m)"), "turnouts": tr("Turnouts"), "switchbacks": tr("Switchback vertices"),
+              "switchback_values": tr("Switchback: Ri, widening, g")}
     return labels[attribute]
 
 
 def refresh_ramp_choices(project: Any) -> None:
-    """Vuelve a leer de ``project`` los perfiles de pista que ofrece el diálogo de «Rampa…» (la lista viva de ``des_panels.road_profile_items``)."""
+    """Vuelve a leer de ``project`` los perfiles de pista que ofrece el diálogo de «Rampa…» (la lista viva de ``des_panels.road_profile_items``) y las capas de **líneas** que
+    valen como guía de una rampa por guía (spec 032, T16; UI-04: se eligen de una lista con su nombre)."""
     from ...design import road_profiles  # al usarlo: habilitar no carga el cálculo
 
     with project.read() as conn:
         stored = road_profiles.read_profiles(conn)
     if stored:
         des_panels._CHOICES.road_profiles = [(item.code, item.name, tr("Road profile")) for item in stored]
+    lines = [name for name, kind in constraint_panels.search_layers(project) if kind == "line"]
+    _GUIDE_LAYERS[:] = []
+    if lines:
+        _GUIDE_LAYERS[:] = [(_NOT_CHOSEN, tr("Not chosen"), tr("Not chosen")), *((name, constraint_panels.layer_label(name), tr("Layer of lines")) for name in lines)]
+    else:
+        guide_layer_items(None, None)
+
+
+def _fold_one(chosen: str) -> Any:
+    """La función ``update`` del pliegue ``chosen`` del diálogo de la rampa por guía: al abrirlo, cierra los otros (:data:`GUIDE_FOLDS`), de modo que se ve uno cada vez."""
+
+    def update(self: Any, _context: Any) -> None:
+        if getattr(self, chosen, False):
+            for other in GUIDE_FOLDS:
+                if other != chosen and getattr(self, other, False):
+                    setattr(self, other, False)
+
+    return update
+
+
+def _guide_items(typed: str, field: str, sizes: int, form: str) -> list[dict[str, float]]:
+    """Las piezas de un campo de lista de la rampa por guía como las teclea una persona (los rellanos o los apartaderos): separadas por «;», cada una con ``sizes``
+    números separados por espacios (coma o punto decimal), el primero la **cota** o, con «@» delante, la **abscisa** del eje («1086 20; @150 20»). Devuelve, por pieza,
+    ``{"level" o "station": valor, "length": …[, "width": …]}``. :class:`ProfileFormError` con el campo, la pieza y la forma si una no la tiene (UI-09)."""
+    found: list[dict[str, float]] = []
+    for part in typed.split(";"):
+        text = part.strip()
+        if not text:
+            continue
+        station = text.startswith("@")
+        numbers = []
+        for token in text.lstrip("@").split():
+            number = typed_number(token, field)
+            if number is not None:
+                numbers.append(number)
+        if len(numbers) != sizes:
+            raise ProfileFormError(tr("«{field}»: «{item}» is not of the form {form}", field=field, item=text, form=form))
+        item = {"station" if station else "level": numbers[0], "length": numbers[1]}
+        if sizes == 3:
+            item["width"] = numbers[2]
+        found.append(item)
+    return found
+
+
+def _guide_numbers(typed: str, field: str, sizes: int, form: str) -> list[float] | None:
+    """Los ``sizes`` números de un campo («25 12,5»): ``None`` vacío; :class:`ProfileFormError` con el campo, lo tecleado y la forma si no son ``sizes``."""
+    text = typed.strip()
+    if not text:
+        return None
+    numbers = [number for number in (typed_number(token, field) for token in text.split()) if number is not None]
+    if len(numbers) != sizes:
+        raise ProfileFormError(tr("«{field}»: «{item}» is not of the form {form}", field=field, item=text, form=form))
+    return numbers
+
+
+def _guide_levels(typed: str, field: str) -> dict[str, Any] | None:
+    """Dónde arranca la rampa y su cota tope como las teclea una persona: «fondo 440» (o «floor 440»: desde el fondo de la corta) o «401,5 440» (m). ``None`` vacío;
+    :class:`ProfileFormError` con el campo, lo tecleado y la forma si no son dos cosas o la primera no es una cota ni el fondo."""
+    tokens = typed.split()
+    if not tokens:
+        return None
+    if len(tokens) != 2:
+        raise ProfileFormError(tr("«{field}»: «{item}» is not of the form {form}", field=field, item=typed.strip(), form=tr("«floor 440» or «401.5 440»")))
+    start: Any = design_params.PIT_GUIDE_FLOOR if tokens[0].lower() in GUIDE_FLOOR_WORDS else typed_number(tokens[0], field)
+    return {"start": start, "top": typed_number(tokens[1], field)}
+
+
+def _guide_vertices(typed: str, field: str) -> list[int] | None:
+    """Los números de vértice de la guía de las revueltas («4 7» o «4, 7»): ``None`` vacío; :class:`ProfileFormError` con el campo y lo tecleado si uno no es un entero."""
+    text = typed.replace(",", " ").strip()
+    if not text:
+        return None
+    try:
+        return [int(token) for token in text.split()]
+    except ValueError:
+        raise ProfileFormError(tr("«{field}»: «{item}» is not a list of vertex numbers of the guide, such as «4 7»", field=field, item=typed.strip())) from None
 
 
 class _CodedSave:
@@ -1202,13 +1325,33 @@ class GEOBLENDER_OT_des_edit_pit_ramp(DesignCommandAware, ProvenanceAwareOperato
         return _call_panel(pit_panels.RAMPS_PANEL)
 
 
-class GEOBLENDER_OT_des_save_pit_ramp(_CodedSave, DesignCommandAware, ProvenanceAwareOperator, bpy.types.Operator):
-    """Create a ramp definition, complete the values it lacks or rename it"""
+_GUIDE_GROUPS: tuple[tuple[Any, tuple[str, ...]], ...] = (
+    (design_params.PitRampParam.GUIDE, ("guide_layer", "guide_feature")), (design_params.PitRampParam.LEVELS, ("levels",)),
+    (design_params.PitRampParam.MODE, ("guide_mode",)), (design_params.PitRampParam.DEVIATION, ("deviation",)), (design_params.PitRampParam.MARGIN, ("margin",)),
+    (design_params.PitRampParam.HUMP, ("hump",)), (design_params.PitRampParam.KV, ("kv",)),
+    (design_params.PitRampParam.LANDINGS, ("landings", "final_landing")), (design_params.PitRampParam.TURNOUTS, ("turnouts",)),
+    (design_params.PitRampParam.SWITCHBACKS, ("switchbacks", "switchback_values")))
+"""Los valores propios de la rampa por guía (spec 032, RF-032-01) y los campos del diálogo que los dan: uno ya declarado en el ámbito elegido se enseña como texto y no se pide."""
+_GUIDE_SHARED = ("gradient", "road_profile")
+"""Los campos de la 018 que también pide la rampa por guía (la pendiente y el perfil de pista); el sentido, el inicio y la transición los da la guía."""
+def _guide_form(attribute: str) -> str:
+    """La forma de cada campo de lista, como la dice el rechazo, en el idioma de la interfaz (los números, separados por espacios; las piezas, por «;»)."""
+    return {"landings": tr("«elevation length; @abscissa length»"), "final_landing": tr("«length width»"),
+            "turnouts": tr("«elevation length width; @abscissa length width»"), "switchback_values": tr("«Ri widening gradient»")}[attribute]
 
-    bl_idname = SAVE_PIT_RAMP
-    bl_label = "Save ramp…"
-    bl_translation_context = TRANSLATION_CONTEXT
-    bl_options = {"REGISTER", "INTERNAL"}
+
+def _known_key(param: Any) -> str:
+    """La clave, en lo ya declarado de una rampa, de un valor de la rampa por guía (aparte de los campos de la 018, que van por su nombre)."""
+    return f"param:{param.value}"
+
+
+class _PitRampDialog(_CodedSave):
+    """El diálogo de una definición de rampa (spec 018, T32; RF-018-15) **con el tipo «Por guía»** (spec 032, T16; RF-032-01, RF-032-24; plan 032 §5.5): sus propiedades, su
+    dibujo y lo pedido, comunes a la interna de la ventana de las rampas (:class:`GEOBLENDER_OT_des_save_pit_ramp`) y a «Rampa por guía…»
+    (:class:`GEOBLENDER_OT_des_pit_guide_ramp`). Con el tipo «Por guía», el diálogo pide arriba la guía (capa de líneas y línea), dónde arranca y la cota tope, la pendiente, el
+    perfil de pista y el modo; y, **plegados** (uno abierto cada vez: :data:`GUIDE_FOLDS`), el desvío, el margen, el caballón y Kv; los rellanos, los apartaderos y las revueltas;
+    y el tipo y la procedencia de los valores. Ninguno tiene valor por defecto (UI-21)."""
+
     provenance_op_type = provenance.EDIT_PIT_RAMPS
     _KEY_EXAMPLE = design_params.pitramp_key("q", design_params.PitRampParam.GRADIENT)
 
@@ -1217,7 +1360,8 @@ class GEOBLENDER_OT_des_save_pit_ramp(_CodedSave, DesignCommandAware, Provenance
     name: StringProperty(  # type: ignore[valid-type]
         name="Name", description="Name of the ramp, such as ESPIRAL_A: it can change, its code cannot", options=_FIELD)
     ramp_type: EnumProperty(  # type: ignore[valid-type]
-        name="Ramp type", description="Spiral along the wall or zigzag with return platforms", items=RAMP_TYPE_ITEMS, default=_NOT_CHOSEN, options=_FIELD)
+        name="Ramp type", description="Spiral along the wall, zigzag with return platforms or a ramp along a guide drawn in plan", items=RAMP_TYPE_ITEMS, default=_NOT_CHOSEN,
+        options=_FIELD)
     sense: EnumProperty(  # type: ignore[valid-type]
         name="Sense", description="Whether the ramp turns clockwise or counter-clockwise", items=RAMP_SENSE_ITEMS, default=_NOT_CHOSEN, options=_FIELD)
     start: StringProperty(  # type: ignore[valid-type]
@@ -1232,6 +1376,51 @@ class GEOBLENDER_OT_des_save_pit_ramp(_CodedSave, DesignCommandAware, Provenance
         name="Turning radius (m)", description="Turning radius of a zigzag ramp in metres, more than 0 (hypothesis: no default value)", options=_FIELD)
     min_platform: StringProperty(  # type: ignore[valid-type]
         name="Minimum platform (m)", description="Minimum length of the return platform of a zigzag ramp in metres, more than 0 (hypothesis: no default value)", options=_FIELD)
+    # La rampa por guía (spec 032, T16; RF-032-01): los decimales, en texto (regla 4: nada de float32); ninguno con valor por defecto.
+    guide_layer: EnumProperty(  # type: ignore[valid-type]
+        name="Layer of the guide", description="Layer of lines of the project with the guide of the ramp in plan (only its X and Y count)", items=guide_layer_items, options=_FIELD)
+    guide_feature: StringProperty(  # type: ignore[valid-type]
+        name="Line of the layer", description="Name or number (fid) of the line of the layer that is the guide of the ramp", options=_FIELD)
+    levels: StringProperty(  # type: ignore[valid-type]
+        name="Start and top elevation (m)", description="Where the ramp starts and the elevation it goes up to, in metres, separated by a space: «floor 440» (from the floor of the "
+        "pit) or «401.5 440»", options=_FIELD)
+    guide_mode: EnumProperty(  # type: ignore[valid-type]
+        name="Mode against the pit", description="Widen (the benches above move back) or inside (the ramp goes on material that is left)", items=GUIDE_MODE_ITEMS,
+        default=_NOT_CHOSEN, options=_FIELD)
+    deviation: StringProperty(  # type: ignore[valid-type]
+        name="Maximum deviation (m)", description="How far the axis may move away from the guide to rest on the face, in metres (hypothesis: no default value)",
+        options=_FIELD)
+    margin: StringProperty(  # type: ignore[valid-type]
+        name="Margin of the edge (m)", description="Distance from the edge of the ramp to the line of the face at its level, in metres: towards the rock when widening and towards the "
+        "hollow when inside", options=_FIELD)
+    hump: StringProperty(  # type: ignore[valid-type]
+        name="Hump distance (m)", description="Width beside the ramp, on the side of the hollow, where the ground above its level is lowered to it, in metres (0: none)",
+        options=_FIELD)
+    kv: StringProperty(  # type: ignore[valid-type]
+        name="Vertical curve Kv (m)", description="Parameter of the parabolic vertical curves at each change of gradient, in metres (empty: no curves)", options=_FIELD)
+    landings: StringProperty(  # type: ignore[valid-type]
+        name="Intermediate landings", description="Level landings along the ramp: «elevation length» or «@abscissa length» in metres, separated by «;», such as «1086 20; @150 20»",
+        options=_FIELD)
+    final_landing: StringProperty(  # type: ignore[valid-type]
+        name="Final landing (m)", description="Landing at the top elevation: «length width» in metres, such as «25 12.5» (empty: none)", options=_FIELD)
+    turnouts: StringProperty(  # type: ignore[valid-type]
+        name="Turnouts", description="Side widenings on the side of the face: «elevation length width» or «@abscissa length width» in metres, separated by «;», such as «1090 15 4»",
+        options=_FIELD)
+    switchbacks: StringProperty(  # type: ignore[valid-type]
+        name="Switchback vertices", description="Numbers of the vertices of the guide where the ramp turns back with a switchback (from 2: the first one is the start), such as «4 7»",
+        options=_FIELD)
+    switchback_values: StringProperty(  # type: ignore[valid-type]
+        name="Switchback: Ri, widening, g", description="Inner radius and widening in metres and gradient in the switchback in per cent, such as «6.5 3 0» (0 %: a level "
+        "switchback)", options=_FIELD)
+    show_seat: BoolProperty(  # type: ignore[valid-type]
+        name="Deviation, margin, hump and vertical curve", description="Show or hide how the axis rests on the face, the hump and the vertical curves", default=False,
+        options=_HIDDEN, update=_fold_one("show_seat"))
+    show_stops: BoolProperty(  # type: ignore[valid-type]
+        name="Landings, turnouts and switchbacks", description="Show or hide the landings, the turnouts and the switchbacks of the ramp", default=False, options=_HIDDEN,
+        update=_fold_one("show_stops"))
+    show_source: BoolProperty(  # type: ignore[valid-type]
+        name="Type and source of the values", description="Show or hide the type of the values, their source, who decides them and why", default=False, options=_HIDDEN,
+        update=_fold_one("show_source"))
     kind: EnumProperty(  # type: ignore[valid-type]
         name="Type", description="Type of the values: adopted or hypothesis", items=PROFILE_KIND_ITEMS, default="ADOPTADO", options=_FIELD)
     source: StringProperty(  # type: ignore[valid-type]
@@ -1259,26 +1448,42 @@ class GEOBLENDER_OT_des_save_pit_ramp(_CodedSave, DesignCommandAware, Provenance
         return pit_ramp_def.read_ramps(conn)
 
     def _known_values(self, project: Any, code: str) -> dict[str, dict[str, str]]:
-        """Lo que la rampa ``code`` ya tiene declarado, por propiedad y ámbito (``PROJECT`` o ``VERSION``): su texto. Con ello el diálogo de completar no pide lo que ya vale."""
+        """Lo que la rampa ``code`` ya tiene declarado, por propiedad y ámbito (``PROJECT`` o ``VERSION``): su texto. Con ello el diálogo de completar no pide lo que ya vale. Los
+        valores de la rampa por guía, por su clave (:func:`_known_key`) y **como se leen** (``bl.ui.pit_panels.guide_value_text``: nunca el texto JSON con que se guardan, UI-08)."""
         store = ParameterStore(project)
         version = scene_versions.active()
         found: dict[str, dict[str, str]] = {}
         with project.read() as conn:
-            for attribute, param, _label in self._FIELDS:
+            def records(param: Any) -> dict[str, Any]:
                 key = design_params.pitramp_key(code, param)
-                records = {"PROJECT": store.get(key, conn=conn), "VERSION": None if version is None else store.get(key, version=version.uid, conn=conn)}
-                found[attribute] = {scope: record_text(record) for scope, record in records.items() if record is not None and record.value is not None}
+                return {"PROJECT": store.get(key, conn=conn), "VERSION": None if version is None else store.get(key, version=version.uid, conn=conn)}
+
+            for attribute, param, _label in self._FIELDS:
+                found[attribute] = {scope: record_text(record) for scope, record in records(param).items() if record is not None and record.value is not None}
+            for param, _attributes in _GUIDE_GROUPS:
+                found[_known_key(param)] = {scope: pit_panels.guide_record_text(param, record) for scope, record in records(param).items()
+                                            if record is not None and record.value is not None}
+            kinds = [record.value for record in records(design_params.PitRampParam.TYPE).values() if record is not None and record.value is not None]
+        found[_known_key(design_params.PitRampParam.TYPE)] = {"RAW": str(kinds[0])} if kinds else {}
         return found
+
+    def _is_guide(self) -> bool:
+        """Si el diálogo es el de una rampa **por guía**: elegido el tipo o, al completar una que existe, el que ya tiene."""
+        known = getattr(self, "_known", {}).get(_known_key(design_params.PitRampParam.TYPE), {})
+        return self.ramp_type == design_params.PIT_RAMP_GUIDE or known.get("RAW") == design_params.PIT_RAMP_GUIDE
 
     def invoke(self, context: Any, event: Any) -> set[str]:
         """Abre el diálogo: de una rampa que existe, con su nombre y lo que ya vale en cada ámbito (solo se piden los valores que le faltan); de una nueva, vacío."""
         try:
             refresh_ramp_choices(SESSION.project)
         except (GeoblenderError, sqlite3.Error, OSError):
-            LOGGER.warning("No se pudo volver a leer la lista de perfiles de pista", exc_info=True)
+            LOGGER.warning("No se pudo volver a leer la lista de perfiles de pista y de capas de líneas", exc_info=True)
         return self._invoke(context, tr("Ramp definition"))
 
     def draw(self, context: Any) -> None:
+        if self._is_guide():
+            self._draw_guide(self.layout, with_type=True)
+            return
         layout = self.layout
         layout.use_property_split = True
         layout.prop(self, "name", text=tr("Name"), translate=False)
@@ -1296,8 +1501,111 @@ class GEOBLENDER_OT_des_save_pit_ramp(_CodedSave, DesignCommandAware, Provenance
             layout.label(text=tr("Values already declared are changed with «Change…» in the list"), translate=False)
         self._draw_declaration(layout)
 
+    # --- La rampa por guía (spec 032, T16) -------------------------------------------------------------------------------------------------------------
+
+    def _draw_pit(self, layout: Any) -> None:
+        """La corta de la rampa (solo en «Rampa por guía…»)."""
+
+    def _declared(self, layout: Any, key: str, label: str) -> bool:
+        """Si el valor ``key`` (un campo de la 018 o :func:`_known_key`) ya vale en el ámbito elegido: entonces lo enseña como texto («Desvío máximo (m): 5 [HIP]») y no se pide."""
+        here = getattr(self, "_known", {}).get(key, {}).get(self.scope)
+        if here is None:
+            return False
+        layout.label(text=tr("{name}: {value}", name=label, value=here), translate=False)
+        return True
+
+    def _draw_fields(self, layout: Any, attributes: tuple[str, ...]) -> None:
+        for attribute in attributes:
+            known = attribute if attribute in _GUIDE_SHARED or attribute == "ramp_type" else None
+            if known is not None and self._declared(layout, known, ramp_field_label(attribute)):
+                continue
+            layout.prop(self, attribute, text=ramp_field_label(attribute), translate=False)
+
+    def _draw_group(self, layout: Any, param: Any) -> None:
+        """Los campos de un valor de la rampa por guía o, si ya vale, su texto."""
+        attributes = dict(_GUIDE_GROUPS)[param]
+        if self._declared(layout, _known_key(param), pit_panels.guide_param_label(param)):
+            return
+        self._draw_fields(layout, attributes)
+
+    def _fold(self, layout: Any, prop: str, text: str) -> Any:
+        """La fila que pliega o despliega el grupo ``prop`` y, desplegado, su caja (``None`` plegado)."""
+        shown = bool(getattr(self, prop))
+        row = layout.row()
+        row.use_property_split = False  # el texto, a todo el ancho: no en la columna de las etiquetas
+        row.prop(self, prop, text=text, icon="TRIA_DOWN" if shown else "TRIA_RIGHT", emboss=False, translate=False)
+        return layout.box() if shown else None
+
+    def _draw_guide(self, layout: Any, *, with_type: bool) -> None:
+        """El diálogo de la rampa por guía (plan 032 §5.5; UI-01, UI-02, UI-04, UI-21): el nombre (y, en «Rampa por guía…», la corta), el ámbito y el tipo; la guía, dónde arranca y la cota
+        tope, la pendiente, el perfil de pista y el modo; y los tres grupos plegados. Lo ya declarado en el ámbito elegido sale como texto y no se pide."""
+        layout.use_property_split = True
+        layout.prop(self, "name", text=tr("Name"), translate=False)
+        self._draw_pit(layout)
+        self._draw_scope(layout)
+        if with_type:
+            self._draw_fields(layout, ("ramp_type",))
+        main = layout.box()
+        self._draw_group(main, design_params.PitRampParam.GUIDE)  # «Dibujar la guía en la vista…» (T17) irá en la fila de la capa
+        self._draw_group(main, design_params.PitRampParam.LEVELS)
+        self._draw_fields(main, _GUIDE_SHARED)
+        self._draw_group(main, design_params.PitRampParam.MODE)
+        folds = layout.column()  # las tres filas que pliegan, juntas, cada una con su grupo debajo si está abierto
+        seat = self._fold(folds, "show_seat", tr("Deviation, margin, hump and vertical curve"))
+        if seat is not None:
+            for param in (design_params.PitRampParam.DEVIATION, design_params.PitRampParam.MARGIN, design_params.PitRampParam.HUMP, design_params.PitRampParam.KV):
+                self._draw_group(seat, param)
+        stops = self._fold(folds, "show_stops", tr("Landings, turnouts and switchbacks"))
+        if stops is not None:
+            for param in (design_params.PitRampParam.LANDINGS, design_params.PitRampParam.TURNOUTS, design_params.PitRampParam.SWITCHBACKS):
+                self._draw_group(stops, param)
+        kind = tr("ADOPTED") if self.kind == "ADOPTADO" else tr("ASSUMPTION")
+        source = self._fold(folds, "show_source", tr("Type and source of the values: {kind}", kind=kind))
+        if source is not None:
+            self._draw_declaration(source)
+
+    def _guide_values(self) -> dict[Any, Any]:
+        """Lo escrito de la rampa por guía como lo pide el dominio (``design.pit_ramp_def.RampEdit.values``): el tipo, la pendiente, el perfil de pista y sus valores, los de
+        lista en su estructura (la comprueba el dominio: ``des.pit_ramp_value_form``). Lo vacío o «sin elegir» no se da: el dominio dice cuál falta (RF-032-01: sin valor por
+        defecto). :class:`ProfileFormError` si un campo no tiene su forma, con el campo, lo tecleado y la forma (UI-09)."""
+        param = design_params.PitRampParam
+        values: dict[Any, Any] = {param.TYPE: design_params.PIT_RAMP_GUIDE} if self.ramp_type == design_params.PIT_RAMP_GUIDE else {}
+        if self.road_profile not in (_NOT_CHOSEN, des_panels.NO_ZONE, ""):
+            values[param.ROAD_PROFILE] = self.road_profile
+        for attribute, item in (("gradient", param.GRADIENT), ("deviation", param.DEVIATION), ("margin", param.MARGIN), ("hump", param.HUMP), ("kv", param.KV)):
+            number = typed_number(getattr(self, attribute), ramp_field_label(attribute))
+            if number is not None:
+                values[item] = number
+        layer, feature = ("" if self.guide_layer == _NOT_CHOSEN else self.guide_layer), self.guide_feature.strip()
+        if layer and feature:
+            values[param.GUIDE] = {"layer": layer, "feature": feature}
+        elif layer or feature:
+            raise ProfileFormError(tr("The guide needs its layer and its line: choose the layer and write the name or the number of the line"))
+        levels = _guide_levels(self.levels, ramp_field_label("levels"))
+        if levels is not None:
+            values[param.LEVELS] = levels
+        if self.guide_mode != _NOT_CHOSEN:
+            values[param.MODE] = self.guide_mode
+        intermediate = _guide_items(self.landings, ramp_field_label("landings"), 2, _guide_form("landings"))
+        final = _guide_numbers(self.final_landing, ramp_field_label("final_landing"), 2, _guide_form("final_landing"))
+        if intermediate or final is not None:
+            values[param.LANDINGS] = {"intermediate": intermediate, "final": None if final is None else {"length": final[0], "width": final[1]}}
+        turnouts = _guide_items(self.turnouts, ramp_field_label("turnouts"), 3, _guide_form("turnouts"))
+        if turnouts:
+            values[param.TURNOUTS] = turnouts
+        vertices = _guide_vertices(self.switchbacks, ramp_field_label("switchbacks"))
+        numbers = _guide_numbers(self.switchback_values, ramp_field_label("switchback_values"), 3, _guide_form("switchback_values"))
+        if vertices is not None and numbers is not None:
+            values[param.SWITCHBACKS] = {"vertices": vertices, "inner_radius": numbers[0], "widening": numbers[1], "gradient_pct": numbers[2]}
+        elif vertices is not None or numbers is not None:
+            raise ProfileFormError(tr("The switchbacks need their vertices and their inner radius, widening and gradient"))
+        return values
+
     def _values(self) -> dict[Any, Any]:
-        """Lo escrito como lo pide el dominio (por valor de la rampa); lo vacío o «sin elegir» no se da: el dominio dice cuál falta (D-19: ningún valor por defecto)."""
+        """Lo escrito como lo pide el dominio (por valor de la rampa); lo vacío o «sin elegir» no se da: el dominio dice cuál falta (D-19: ningún valor por defecto). De una rampa
+        por guía, :meth:`_guide_values`."""
+        if self._is_guide():
+            return self._guide_values()
         values: dict[Any, Any] = {}
         for attribute, item, label in self._FIELDS:
             typed = getattr(self, attribute)
@@ -1325,6 +1633,15 @@ class GEOBLENDER_OT_des_save_pit_ramp(_CodedSave, DesignCommandAware, Provenance
             edit = pit_ramp_def.RampEdit(name=self._renamed(row, bool(values)), code=row.code, values=values or None)
         return edit, (self._declaration(pit_rose.Declaration) if values else None)
 
+    def _saved(self, project: Any, code: str, text: str) -> None:
+        """Tras guardar: la lista de la ventana de las rampas, al día, con la guardada elegida y lo dicho."""
+        try:
+            pit_panels.fill_pit_ramps(project)
+        except (GeoblenderError, sqlite3.Error, OSError, ValueError):
+            LOGGER.warning("No se pudo volver a leer la lista de rampas", exc_info=True)
+        pit_panels.choose_pit_ramp(code)
+        pit_panels.show_pit_ramp_report([(text, False)])
+
     def execute(self, context: Any) -> set[str]:
         """Crea, completa o renombra la definición con ``design.pit_ramp_def.edit_pit_ramps`` (una sola operación de proyecto y una transacción; RF-018-15). Todo se mira antes de
         escribir: sin nombre, con el nombre de otra, sin un valor, con uno fuera de rango o con una pendiente por encima de la máxima del perfil de pista se rechaza nombrando la rampa,
@@ -1336,15 +1653,164 @@ class GEOBLENDER_OT_des_save_pit_ramp(_CodedSave, DesignCommandAware, Provenance
                 return tr("Ramp «{name}» created with the code «{code}»", name=name, code=code)
             return tr("Ramp «{name}» saved (code «{code}»)", name=name, code=code)
 
-        def after(project: Any, code: str, text: str) -> None:
-            try:
-                pit_panels.fill_pit_ramps(project)
-            except (GeoblenderError, sqlite3.Error, OSError, ValueError):
-                LOGGER.warning("No se pudo volver a leer la lista de rampas", exc_info=True)
-            pit_panels.choose_pit_ramp(code)
-            pit_panels.show_pit_ramp_report([(text, False)])
+        return self._run(pit_ramp_def.edit_pit_ramps, said, self._saved)
 
-        return self._run(pit_ramp_def.edit_pit_ramps, said, after)
+
+class GEOBLENDER_OT_des_save_pit_ramp(_PitRampDialog, DesignCommandAware, ProvenanceAwareOperator, bpy.types.Operator):
+    """Create a ramp definition, complete the values it lacks or rename it"""
+
+    bl_idname = SAVE_PIT_RAMP
+    bl_label = "Save ramp…"
+    bl_translation_context = TRANSLATION_CONTEXT
+    bl_options = {"REGISTER", "INTERNAL"}
+
+
+# --- Rampa por guía… (spec 032, T16; HU-032-1; RF-032-02, RF-032-24; plan 032 §5.3.3 y §5.5) ------------------------------------------------------
+
+GUIDE_RAMP = "geoblender.des_pit_guide_ramp"
+"""La orden de «Rampa por guía…» (Diseño ▸ Corta por bancos y la ficha de la corta)."""
+
+
+class GEOBLENDER_OT_des_pit_guide_ramp(_PitRampDialog, DesignCommandAware, ProvenanceAwareOperator, bpy.types.Operator):
+    """Ramp of a pit along a guide drawn in plan: define it with its gradient, landings, turnouts and switchbacks and add it to the pit, which is left out of date until it is recomputed"""
+
+    bl_idname = GUIDE_RAMP
+    bl_label = "Guided ramp…"
+    bl_translation_context = TRANSLATION_CONTEXT
+    bl_options = {"REGISTER"}
+
+    pit: StringProperty(  # type: ignore[valid-type]
+        name="Pit", description="Code or name of the pit of the active version the ramp is added to (empty: the one chosen in the list or the one of the object selected in the 3D view)",
+        options=_FIELD)
+    pit_pick: EnumProperty(  # type: ignore[valid-type]
+        name="Pit", description="Pit of the active version the ramp is added to, from the calculated ones", items=pit_pick_items, options=_FIELD)
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        """Con un proyecto en escritura, la versión activa editable y **una versión activa** (las cortas son de ella); si no, desactivada con su causa (UI-13). Que la versión tenga
+        alguna corta lo dice el diálogo (su lista, con «—» y la causa) y el rechazo: saberlo aquí obligaría a leer el proyecto en cada dibujo de la barra."""
+        reason = design_unavailable()
+        if reason is None and scene_versions.active_version() is None:
+            reason = tr("Choose the active version first: Project ▸ Versions ▸ Active version")
+        if reason is not None:
+            cls.poll_message_set(reason)
+            return False
+        return True
+
+    def invoke(self, context: Any, event: Any) -> set[str]:
+        """El diálogo de la rampa en el tipo «Por guía», con la corta del objeto seleccionado (o la de la ficha que lo lanzó) propuesta. Sin ninguna corta calculada en la versión
+        activa, no se abre: lo dice con su salida (UI-13)."""
+        self.ramp_type = design_params.PIT_RAMP_GUIDE
+        _propose_pit(self, context)
+        if not [item for item in _CHOICES.pits if item[0] != _NONE]:
+            self.report({"ERROR"}, tr("There are no calculated pits in the active version: create one with Design ▸ Pit by benches ▸ New pit…"))
+            return {"CANCELLED"}
+        if str(self.pit).strip() in {item[0] for item in _CHOICES.pits}:
+            self.pit_pick, self.pit = str(self.pit).strip(), ""
+        try:
+            refresh_ramp_choices(SESSION.project)
+        except (GeoblenderError, sqlite3.Error, OSError):
+            LOGGER.warning("No se pudo volver a leer la lista de perfiles de pista y de capas de líneas", exc_info=True)
+        return self._invoke(context, command_text(catalog().commands[command_idname(GUIDE_RAMP)].label))
+
+    def _is_guide(self) -> bool:
+        return True
+
+    def draw(self, context: Any) -> None:
+        self._draw_guide(self.layout, with_type=False)
+
+    def _draw_pit(self, layout: Any) -> None:
+        layout.prop(self, "pit_pick", text=tr("Pit"), translate=False)
+
+    def execute(self, context: Any) -> set[str]:
+        """Crea la rampa por guía (``des.edit_pit_ramps``, como la ventana de las rampas) y **la añade a la corta** (RF-032-02): su código entra en las rampas de la corta (el valor
+        ``ramps`` de la entidad, en la versión activa, con la misma fuente y el mismo decisor), que queda **obsoleta con esa causa** hasta «Recalcular lo obsoleto». Antes de
+        escribir nada se mira que la corta existe en la versión activa y que el cambio vale (las reglas de cambiar un parámetro de una entidad); si no, nada se escribe."""
+        from ...design import pit_ramp_def  # al usarlo: habilitar no lo carga (RNF-001-03)
+
+        self.ramp_type = design_params.PIT_RAMP_GUIDE
+        project, version = SESSION.project, scene_versions.active()
+        blocked = design_unavailable()
+        if blocked is not None or project is None or version is None:
+            self.report({"ERROR"}, blocked or tr("Choose the active version first: Project ▸ Versions ▸ Active version"))
+            return {"CANCELLED"}
+        try:
+            pit = _guide_pit(project, version, _pit_of(_chosen_pit(self), context))
+        except (GeoblenderError, sqlite3.Error, OSError, ValueError) as exc:
+            self.report({"ERROR"}, design_error_text(exc))
+            return {"CANCELLED"}
+        attached: list[str] = []
+
+        def said(created: bool, name: str, code: str) -> str:
+            return tr("Guided ramp «{name}» created with the code «{code}»", name=name, code=code) if created else \
+                tr("Guided ramp «{name}» saved (code «{code}»)", name=name, code=code)
+
+        def after(written: Any, code: str, text: str) -> None:
+            self._saved(written, code, text)
+            attached.append(code)
+
+        done = self._run(pit_ramp_def.edit_pit_ramps, said, after)
+        if done != {"FINISHED"} or not attached:
+            return done
+        try:
+            text = _add_ramp_to_pit(project, version, pit, attached[0], self)
+        except (GeoblenderError, sqlite3.Error, OSError, ValueError) as exc:
+            self.report({"ERROR"}, tr("The ramp is saved, but it could not be added to the pit «{pit}»: {error}", pit=pit.name, error=design_error_text(exc)))
+            return {"CANCELLED"}
+        self.report({"INFO"}, text)
+        return {"FINISHED"}
+
+
+@dataclass(frozen=True)
+class _GuidePit:
+    """La corta a la que se añade una rampa por guía: su código, su nombre y la clave de sus rampas en la versión activa."""
+
+    code: str
+    name: str
+    key: str
+
+
+def _guide_pit(project: Any, version: Any, ref: str) -> _GuidePit:
+    """La corta ``ref`` (su código o su nombre) de la versión activa ``version``. :class:`ValueError` con su causa si no es una corta de ella (solo lee)."""
+    from ...design import entities  # al usarlo: habilitar no carga el cálculo
+
+    for entry in entities.registry(project, version.uid):
+        record = entry.record
+        if str(record.kind) == entities.EntityKind.PIT and ref in (record.code, record.name):
+            return _GuidePit(record.code, record.name, design_params.entity_key(record.code, design_params.PitParam.RAMPS))
+    raise ValueError(tr("«{pit}» is not a pit of {version}: choose one of its pits", pit=ref, version=version.code))
+
+
+def _add_ramp_to_pit(project: Any, version: Any, pit: _GuidePit, code: str, dialog: Any) -> str:
+    """Añade la rampa ``code`` a las rampas de la corta ``pit`` en la versión ``version`` (el valor ``ramps``, códigos separados por comas, en orden) con la fuente, el decisor y
+    el motivo del diálogo ``dialog``, y hace lo que sigue a cambiar un parámetro de una entidad (las reglas antes de escribir, Ctrl+Z que no lo deshace, los indicadores): la corta
+    queda obsoleta con esa causa (RF-032-02, RF-015-16). Devuelve lo que se dice; si ya la tenía, no escribe nada."""
+    from ...core import params as core_params  # al usarlo: habilitar no carga el cálculo
+    from ...design import entity_store
+    from .core_provenance import check_parameter_change, parameter_changed
+
+    store = core_params.ParameterStore(project)
+    with project.read() as conn:
+        record = store.get(pit.key, version=version.uid, conn=conn)
+    held = [] if record is None or record.value is None else [part.strip() for part in str(record.value).split(",") if part.strip()]
+    if code in held:
+        return tr("The pit «{pit}» already has the ramp «{code}»", pit=pit.name, code=code)
+    value = ", ".join(sorted({*held, code}))
+    who = str(dialog.decided_by).strip() or str(project.session.user_host)
+    source = str(dialog.source).strip() or who
+    reason = str(dialog.reason).strip() or tr("Guided ramp «{code}» added to the pit «{pit}»", code=code, pit=pit.name)
+    check_parameter_change(project, pit.key, value, version.uid)
+    with project.write_transaction() as conn:
+        if store.get(pit.key, version=version.uid, conn=conn) is None:
+            entity_store.set_entity_params(project, (entity_store.EntityParamRow(pit.key, design_params.PitParam.RAMPS.value, value, source, "person", reason),),
+                                           version=version.uid, decided_by=who, conn=conn)
+        else:
+            store.change(conn, pit.key, value=value, kind="ADOPTADO", source=source, source_kind="person", decided_by=who, reason=reason, version=version.uid)
+    undo_watch.record(UndoKind.PARAMETER, pit.key)  # Ctrl+Z no lo deshace
+    if ui_provenance.refresh(force=True):
+        ui_provenance.redraw()
+    parameter_changed(project, pit.key, version.uid)
+    return tr("The guided ramp «{code}» is added to the pit «{pit}»: the pit is out of date until «Recompute the stale results»", code=code, pit=pit.name)
 
 
 # --- Expandir banco… (T32b; HU-018-2; RF-018-22, RF-018-23, RF-018-34, RF-015-28; plan 018 §5.3.3) -----------------------------------------------------
@@ -2108,7 +2574,7 @@ class GEOBLENDER_OT_des_pit_surface(_EntitySteps, DesignCommand, _StepsModal, bp
 
 
 classes: tuple[type, ...] = (GEOBLENDER_OT_des_create_pit, GEOBLENDER_OT_des_expand_bench, GEOBLENDER_OT_des_pit_skyline, GEOBLENDER_OT_des_pit_surface, GEOBLENDER_OT_des_edit_pit_rose, GEOBLENDER_OT_des_save_pit_rose, GEOBLENDER_OT_des_edit_pit_ramp,
-                             GEOBLENDER_OT_des_save_pit_ramp)
-"""Las órdenes de la corta por bancos (T31: «Nueva corta…»; T32: «Roseta de taludes…» y «Rampa…» con sus internas; las demás las ponen las tareas siguientes)."""
+                             GEOBLENDER_OT_des_save_pit_ramp, GEOBLENDER_OT_des_pit_guide_ramp)
+"""Las órdenes de la corta por bancos (T31: «Nueva corta…»; T32: «Roseta de taludes…» y «Rampa…» con sus internas; las demás las ponen las tareas siguientes; spec 032, T16: «Rampa por guía…»)."""
 
-__all__ = ["CREATE_PIT", "EDIT_PIT_RAMP", "EDIT_PIT_ROSE", "EXPAND_BENCH", "GEOBLENDER_OT_des_create_pit", "GEOBLENDER_OT_des_pit_skyline", "GEOBLENDER_OT_des_pit_surface", "SKYLINE", "SURFACE", "classes", "refresh_expand_choices", "refresh_pit_choices", "refresh_ramp_choices"]
+__all__ = ["CREATE_PIT", "EDIT_PIT_RAMP", "EDIT_PIT_ROSE", "EXPAND_BENCH", "GUIDE_RAMP", "GEOBLENDER_OT_des_create_pit", "GEOBLENDER_OT_des_pit_guide_ramp", "GEOBLENDER_OT_des_pit_skyline", "GEOBLENDER_OT_des_pit_surface", "SKYLINE", "SURFACE", "classes", "refresh_expand_choices", "refresh_pit_choices", "refresh_ramp_choices"]

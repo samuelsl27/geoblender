@@ -40,6 +40,8 @@ SAVE_ROSE = "geoblender.des_save_pit_rose"
 SAVE_RAMP = "geoblender.des_save_pit_ramp"
 MENU_ORDERS = (CREATE, EXPAND, RAMP, ROSE, SKYLINE, SURFACE)
 INTERNALS = (SAVE_ROSE, SAVE_RAMP)
+GUIDE = "geoblender.des_pit_guide_ramp"
+"""«Rampa por guía…» (spec 032, T16): va en el submenú tras «Rampa…», pero es de la 032 (la prueban ``test_des_pit_guide_ui.py`` y ``test_catalog_pit_guide.py``)."""
 LABELS = {CREATE: "Nueva corta…", EXPAND: "Expandir banco…", RAMP: "Rampa…", ROSE: "Roseta de taludes…", SKYLINE: "Línea de cielo…", SURFACE: "Superficie y sólido…"}
 LABELS_EN = {CREATE: "New pit…", EXPAND: "Expand bench…", RAMP: "Ramp…", ROSE: "Slope rose…", SKYLINE: "Skyline…", SURFACE: "Surface and solid…"}
 GONE = ("des_new_pit", "des_add_ramp", "des_compute_daylight", "des_create_design_surface")
@@ -130,7 +132,7 @@ class PitRegistrationTest(unittest.TestCase):
         """RF-018-34, D-20 (M6): Diseño ▸ Corta por bancos dibuja las seis órdenes **en su orden** y después las dos de R-49; las seis, **activas** y entregadas. Las cuatro provisionales ya no
         están: ni en ningún menú, ni como clase registrada, ni como operador de ``bpy.ops``."""
         shown = draw(getattr(bpy.types, PIT_MENU), bpy.context)
-        group = [item for item in shown.items if item.kind in ("operator", "menu")]
+        group = [item for item in shown.items if item.kind in ("operator", "menu") and item.target != GUIDE]
         self.assertEqual([item.target for item in group], [*MENU_ORDERS, *FROM_SHELL])
         self.assertEqual([item.text for item in group[:6]], [LABELS[idname] for idname in MENU_ORDERS])
         self.assertTrue(all(item.enabled for item in group[:6]), "ninguna se dibuja desactivada ni con la nota «Disponible en …»")
@@ -270,7 +272,7 @@ class PitRegistrationTest(unittest.TestCase):
     def test_z_registering_and_unregistering_are_symmetric(self) -> None:
         """RF-018-35, principio 8, M7: activar, desactivar y activar de nuevo deja **el mismo registro** de las órdenes de la corta; al desactivar no queda ninguna clase, ni operador, ni las
         cuatro provisionales de R-35."""
-        everything = (*MENU_ORDERS, *INTERNALS)
+        everything = (*MENU_ORDERS, *INTERNALS, GUIDE)  # con la de la 032, que también es de ``bl.ops.des_pit``
         for idname in everything:
             self.assertIsNotNone(self.registered(idname), idname)
         names = lambda: sorted(name for name in dir(bpy.ops.geoblender) if name.startswith(("des_create_pit", "des_expand_bench", "des_edit_pit", "des_pit_", "des_save_pit")))  # noqa: E731

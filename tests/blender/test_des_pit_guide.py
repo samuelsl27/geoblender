@@ -55,11 +55,13 @@ def absolute(points: Any) -> np.ndarray:
     return np.asarray(points, dtype=np.float64).reshape(-1, 2) + np.asarray(CENTER)
 
 
-class PitGuideProjectTest(unittest.TestCase):
-    """La extensión habilitada una vez y un proyecto con la corta de la rampa por guía para toda la clase."""
+class GuideProject:
+    """La extensión habilitada una vez y un proyecto con la corta de la rampa por guía para toda la clase (se pone **antes** de ``unittest.TestCase``; lo usa también
+    ``milestone_des_pit_guide_ui.py``, spec 032, T16)."""
 
     first: ClassVar[str]
     ramp: ClassVar[str]
+    road: ClassVar[str]
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -111,7 +113,7 @@ class PitGuideProjectTest(unittest.TestCase):
         profiles, road_profiles, pit_ramp_def = _module("design.profiles"), _module("design.road_profiles"), _module("design.pit_ramp_def")
         cls.bench = profiles.edit_bench_profiles(cls.project, (profiles.ProfileEdit(name="BANCO GUIA", values={
             "height_m": 10.0, "face_deg": 60.0, "berm_m": 5.0, "anchor_m": 400.0}),), profiles.ProfileDeclaration(**by_hand)).created[0]
-        road = road_profiles.edit_road_profiles(cls.project, (road_profiles.ProfileEdit(name="PISTA RAMPA", values={
+        cls.road = road = road_profiles.edit_road_profiles(cls.project, (road_profiles.ProfileEdit(name="PISTA RAMPA", values={
             "vehicle_width_m": 2.0, "lane_factor": 3.0, "shoulder_m": 0.5, "berm_m": 1.5, "max_gradient_pct": 12.0, "station_step_m": 5.0,
             "max_mean_gradient_pct": 10.0, "curve_radius_m": 30.0, "min_radius_m": 15.0, "cut_angle_deg": 53.0, "fill_angle_deg": 31.0, "reach_m": 48.0,
             "class": "Pista de transporte"}),), road_profiles.ProfileDeclaration(**by_hand)).created[0]
@@ -248,7 +250,9 @@ class PitGuideProjectTest(unittest.TestCase):
                        if path.is_file() and not path.name.endswith(("-journal", "-wal", "-shm")))
         return (*found, tuple(files))
 
-    # --- Las pruebas ---------------------------------------------------------------------------------------------------------
+
+class PitGuideProjectTest(GuideProject, unittest.TestCase):
+    """La corta con una rampa por guía, en el proyecto de :class:`GuideProject`."""
 
     def test_a_the_pit_is_created_with_the_guided_ramp(self) -> None:
         """RF-032-02: la corta lleva la rampa: su eje y su banda en ``des_prl_`` (con los dos semianchos, 4 m), la capa de la guía como entrada y los valores de la

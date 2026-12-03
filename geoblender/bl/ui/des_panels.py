@@ -3069,7 +3069,12 @@ ROW_CANDIDATES = "candidates"
 ROW_DECIDE = "decide"
 """La fila que es **los botones de un candidato pendiente** (convertir, descartar, «Ir a»; T35): su ``uid`` es la clave del candidato (``c01``)
 y los botones llaman a ``geoblender.des_stockpile_candidates`` con ella. No se dibuja como texto."""
-_BUTTON_ROWS = (*_EXPORT_ROWS, ROW_CANDIDATES, ROW_DECIDE)
+ROW_GUIDE_RAMP = "guide_ramp"
+"""La fila de la ficha de una **corta** que es **el botón «Añadir rampa por guía…»** (spec 032, T16; RF-032-24, UI-36): su ``uid`` es el código de la corta y el botón llama a
+``geoblender.des_pit_guide_ramp`` con ella. No se dibuja como texto."""
+GUIDE_RAMP = "geoblender.des_pit_guide_ramp"
+"""La orden de «Rampa por guía…» (``bl.ops.des_pit``; ``bl.ui`` no importa ``bl.ops``)."""
+_BUTTON_ROWS = (*_EXPORT_ROWS, ROW_CANDIDATES, ROW_DECIDE, ROW_GUIDE_RAMP)
 ROW_PLACE = "place"
 """Una fila de las listas de la accesibilidad en la barra N (spec 017, T31b; RF-017-25) **con su «Ir a»**: su texto se dibuja como el de cualquier línea y, **debajo**, un botón (``geoblender.core_go_to_place``; T52) con el
 lugar que lleva en su ``uid`` (``x;y;radio``, texto que se lee sin pérdida: ADR-0005). Una fila sin lugar es una ``ROW_FIELD``. En «Elemento activo», donde solo hay texto, se lee como cualquier línea."""
@@ -4425,7 +4430,7 @@ def entity_object_lines(project: Any, obj: Any) -> list[CardLine]:
     except ValueError:  # un dato que ya no es el de una entidad
         LOGGER.info("No se pudieron leer las líneas de la entidad de «%s»", getattr(obj, "name", ""), exc_info=True)
         return []
-    return [] if found is None else list(found.lines)
+    return [] if found is None else [line for line in found.lines if line.kind != ROW_GUIDE_RAMP]  # un botón de la barra N, no un texto (spec 032, T16)
 
 
 def object_lines(project: Any, obj: Any) -> list[CardLine]:
@@ -4601,6 +4606,9 @@ def draw_entity(layout: Any, context: Any) -> None:
             if kind == ROW_EXPORT_THICKNESS:  # el espesor de una retirada, un contrafuerte o un cuerpo apoyado (T34)
                 button = layout.row().operator(EXPORT_GRID, text=text, icon="EXPORT", translate=False)
                 button.part = EXPORT_PART_THICKNESS
+            elif kind == ROW_GUIDE_RAMP:  # «Añadir rampa por guía…» de la ficha de una corta (spec 032, T16): la orden, con la corta
+                button = layout.row().operator(GUIDE_RAMP, text=text, icon="ADD", translate=False)
+                button.pit = _uid
 
 
 def draw_selected(layout: Any, context: Any) -> None:

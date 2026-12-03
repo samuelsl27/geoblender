@@ -239,10 +239,20 @@ frequency = 1
 key = "geoblender.des_edit_pit_ramp"
 label.en = "Ramp…"
 label.es = "Rampa…"
-description.en = "Ramp definitions of the pit (spiral or zigzag), with their values, their source and the length they need per bench"
-description.es = "Definiciones de rampa de la corta (espiral o zigzag), con sus valores, su fuente y la longitud que piden por banco"
+description.en = "Ramp definitions of the pit (spiral, zigzag or by guide), with their values, their source and the length they need per bench"
+description.es = "Definiciones de rampa de la corta (espiral, zigzag o por guía), con sus valores, su fuente y la longitud que piden por banco"
 entry = "018"
 action = "P"
+frequency = 1
+
+[[menu.group.item.item]]
+key = "geoblender.des_pit_guide_ramp"
+label.en = "Guided ramp…"
+label.es = "Rampa por guía…"
+description.en = "Ramp of a pit along a guide drawn in plan: it is inserted in the face of the benches with its gradient, landings, turnouts and switchbacks, and the pit is left out of date until it is recomputed"
+description.es = "Rampa de una corta que sigue una guía dibujada en planta: se inserta en la cara de los bancos con su pendiente, rellanos, apartaderos y revueltas, y la corta queda obsoleta hasta que se recalcula"
+entry = "032"
+action = "D"
 frequency = 1
 
 [[menu.group.item.item]]

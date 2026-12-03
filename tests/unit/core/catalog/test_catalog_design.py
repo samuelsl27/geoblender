@@ -308,7 +308,8 @@ class DesignCatalogTest(unittest.TestCase):
         """RF-018-34, D-20, M6: el submenú «Corta por bancos» de Diseño lleva **las seis órdenes en su orden**, después las dos de R-49; cada una es de ``des``, con su acción y
         frecuencia, y su rótulo acaba en «…» en los dos idiomas; las internas no tienen casa."""
         menu = self.cat.menus["GEOBLENDER_MT_des_pit"]
-        keys = [item.key for group in menu.groups for item in group.items if item.key is not None]
+        # «Rampa por guía…» (spec 032, T16) se intercala tras «Rampa…»: es de la 032 y la cuenta ``test_catalog_pit_guide.py``.
+        keys = [item.key for group in menu.groups for item in group.items if item.key is not None and self.cat.commands[item.key].entry != "032"]
         self.assertEqual(keys[:len(PIT_MENU_018)], list(PIT_MENU_018))
         self.assertEqual(keys[len(PIT_MENU_018):], ["geoblender.des_design_pit_from_shell", "geoblender.des_compare_with_shell"])
         for key, (label_es, action, frequency) in PIT_MENU_018.items():

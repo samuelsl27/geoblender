@@ -145,6 +145,13 @@ title.en = "Waste dumps and earthworks balance"
 title.es = "Destinos del estéril y balance de tierras"
 delivered = true
 
+# La spec 032 (rampa de la corta por guía) amplía R-35 y R-40 (plan 032 §5.3.3 y §5.5, T16): su orden «Rampa por guía…» va en Diseño ▸ Corta por bancos, tras «Rampa…» (de la 018,
+# que gana el tipo «Por guía»), con su clase real.
+["032"]
+title.en = "Pit ramp by guide"
+title.es = "Rampa de la corta por guía"
+delivered = true
+
 ["R-07"]
 title.en = "Versions and provenance"
 title.es = "Versiones y procedencia"

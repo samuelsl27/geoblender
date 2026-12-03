@@ -16251,3 +16251,239 @@ es = "Rampa por guía «{name}»: {length} m · {gradient} % de media"
 
 ["Setback of the crown up to {setback} m"]
 es = "Retranqueo de la coronación hasta {setback} m"
+
+# Rampa de la corta por guía: el diálogo, el menú, la ficha y el avance (spec 032, T16) ------------------------------------------
+
+["Inserting the guided ramp «{name}» ({number} of {count})… {percent} % · Esc: cancel"]
+es = "Insertando la rampa por guía «{name}» ({number} de {count})… {percent} % · Esc: cancelar"
+
+["The guided ramp «{code}» is added to the pit «{pit}»: the pit is out of date until «Recompute the stale results»"]
+es = "La rampa por guía «{code}» se ha añadido a la corta «{pit}»: la corta queda obsoleta hasta «Recalcular lo obsoleto»"
+
+["Layer of the guide"]
+es = "Capa de la guía"
+
+["Start and top elevation (m)"]
+es = "Cotas de arranque y tope (m)"
+
+["Mode against the pit"]
+es = "Modo frente a la corta"
+
+["Maximum deviation (m)"]
+es = "Desvío máximo (m)"
+
+["Margin of the edge (m)"]
+es = "Margen del borde (m)"
+
+["Hump distance (m)"]
+es = "Distancia del caballón (m)"
+
+["Vertical curve Kv (m)"]
+es = "Acuerdo vertical Kv (m)"
+
+["Intermediate landings"]
+es = "Rellanos intermedios"
+
+["Final landing (m)"]
+es = "Rellano final (m)"
+
+["Turnouts"]
+es = "Apartaderos"
+
+["Switchback vertices"]
+es = "Vértices de revuelta"
+
+["Switchback: Ri, widening, g"]
+es = "Revuelta: Ri, sobreancho, g"
+
+["«{pit}» is not a pit of {version}: choose one of its pits"]
+es = "«{pit}» no es una corta de {version}: elija una de sus cortas"
+
+["The pit «{pit}» already has the ramp «{code}»"]
+es = "La corta «{pit}» ya tiene la rampa «{code}»"
+
+["Guided ramp «{code}» added to the pit «{pit}»"]
+es = "Rampa por guía «{code}» añadida a la corta «{pit}»"
+
+["«{field}»: «{item}» is not of the form {form}"]
+es = "«{field}»: «{item}» no tiene la forma {form}"
+
+["Deviation, margin, hump and vertical curve"]
+es = "Desvío, margen, caballón y acuerdo vertical"
+
+["Landings, turnouts and switchbacks"]
+es = "Rellanos, apartaderos y revueltas"
+
+["Type and source of the values: {kind}"]
+es = "Tipo y fuente de los valores: {kind}"
+
+["Type and source of the values"]
+es = "Tipo y fuente de los valores"
+
+["There are no layers of lines in the project: import one or draw the guide in QGIS"]
+es = "No hay capas de líneas en el proyecto: importe una o dibuje la guía en QGIS"
+
+["«{field}»: «{item}» is not a list of vertex numbers of the guide, such as «4 7»"]
+es = "«{field}»: «{item}» no es una lista de números de vértice de la guía, como «4 7»"
+
+["There are no calculated pits in the active version: create one with Design ▸ Pit by benches ▸ New pit…"]
+es = "No hay cortas calculadas en la versión activa: cree una con Diseño ▸ Corta por bancos ▸ Nueva corta…"
+
+["Guided ramp «{name}» created with the code «{code}»"]
+es = "Rampa por guía «{name}» creada con el código «{code}»"
+
+["Guided ramp «{name}» saved (code «{code}»)"]
+es = "Rampa por guía «{name}» guardada (código «{code}»)"
+
+["«floor 440» or «401.5 440»"]
+es = "«fondo 440» o «401,5 440»"
+
+["The guide needs its layer and its line: choose the layer and write the name or the number of the line"]
+es = "La guía necesita su capa y su línea: elija la capa y escriba el nombre o el número de la línea"
+
+["The switchbacks need their vertices and their inner radius, widening and gradient"]
+es = "Las revueltas necesitan sus vértices y su radio interior, su sobreancho y su pendiente"
+
+["The ramp is saved, but it could not be added to the pit «{pit}»: {error}"]
+es = "La rampa está guardada, pero no se ha podido añadir a la corta «{pit}»: {error}"
+
+["vertices {vertices} · Ri {radius} · widening {widening} · {gradient} %"]
+es = "vértices {vertices} · Ri {radius} · sobreancho {widening} · {gradient} %"
+
+["Guide"]
+es = "Guía"
+
+["Start and top elevation"]
+es = "Cotas de arranque y tope"
+
+["Landings"]
+es = "Rellanos"
+
+["Switchbacks"]
+es = "Revueltas"
+
+["at {station} from the start"]
+es = "a {station} del arranque"
+
+["layer «{layer}» · line «{line}»"]
+es = "capa «{layer}» · línea «{line}»"
+
+["from {start} to {top}"]
+es = "de {start} a {top}"
+
+["{type} · {levels} · g {gradient} · {road}"]
+es = "{type} · {levels} · g {gradient} · {road}"
+
+["from the floor of the pit to {top}"]
+es = "del fondo de la corta a {top}"
+
+["{place}: {length}"]
+es = "{place}: {length}"
+
+["Add a guided ramp…"]
+es = "Añadir rampa por guía…"
+
+["by guide"]
+es = "por guía"
+
+["final: {length} × {width}"]
+es = "final: {length} × {width}"
+
+["widen"]
+es = "ampliar"
+
+["inside"]
+es = "dentro"
+
+["{place}: {length} × {width}"]
+es = "{place}: {length} × {width}"
+
+["«elevation length; @abscissa length»"]
+es = "«cota largo; @abscisa largo»"
+
+["«length width»"]
+es = "«largo ancho»"
+
+["«elevation length width; @abscissa length width»"]
+es = "«cota largo ancho; @abscisa largo ancho»"
+
+["«Ri widening gradient»"]
+es = "«Ri sobreancho pendiente»"
+
+["Spiral along the wall, zigzag with return platforms or a ramp along a guide drawn in plan"]
+es = "Espiral por la pared, zig-zag con plataformas de retorno o una rampa que sigue una guía dibujada en planta"
+
+["Layer of lines of the project with the guide of the ramp in plan (only its X and Y count)"]
+es = "Capa de líneas del proyecto con la guía de la rampa en planta (solo cuentan su X y su Y)"
+
+["Name or number (fid) of the line of the layer that is the guide of the ramp"]
+es = "Nombre o número (fid) de la línea de la capa que es la guía de la rampa"
+
+["Where the ramp starts and the elevation it goes up to, in metres, separated by a space: «floor 440» (from the floor of the pit) or «401.5 440»"]
+es = "Dónde arranca la rampa y la cota a la que sube, en metros, separadas por un espacio: «fondo 440» (desde el fondo de la corta) o «401,5 440»"
+
+["Widen (the benches above move back) or inside (the ramp goes on material that is left)"]
+es = "Ampliar (los bancos de encima retroceden) o dentro (la rampa va sobre material que se deja)"
+
+["How far the axis may move away from the guide to rest on the face, in metres (hypothesis: no default value)"]
+es = "Cuánto puede apartarse el eje de la guía para apoyarse en la cara, en metros (hipótesis: sin valor por defecto)"
+
+["Distance from the edge of the ramp to the line of the face at its level, in metres: towards the rock when widening and towards the hollow when inside"]
+es = "Distancia del borde de la rampa a la línea de la cara a su cota, en metros: hacia la roca al ampliar y hacia el hueco dentro"
+
+["Width beside the ramp, on the side of the hollow, where the ground above its level is lowered to it, in metres (0: none)"]
+es = "Ancho junto a la rampa, del lado del hueco, en el que el terreno por encima de su rasante se rebaja a ella, en metros (0: ninguno)"
+
+["Parameter of the parabolic vertical curves at each change of gradient, in metres (empty: no curves)"]
+es = "Parámetro de los acuerdos verticales parabólicos en cada cambio de pendiente, en metros (vacío: sin acuerdos)"
+
+["Level landings along the ramp: «elevation length» or «@abscissa length» in metres, separated by «;», such as «1086 20; @150 20»"]
+es = "Rellanos horizontales a lo largo de la rampa: «cota largo» o «@abscisa largo» en metros, separados por «;», como «1086 20; @150 20»"
+
+["Landing at the top elevation: «length width» in metres, such as «25 12.5» (empty: none)"]
+es = "Rellano a la cota tope: «largo ancho» en metros, como «25 12,5» (vacío: ninguno)"
+
+["Side widenings on the side of the face: «elevation length width» or «@abscissa length width» in metres, separated by «;», such as «1090 15 4»"]
+es = "Ensanches laterales del lado de la cara: «cota largo ancho» o «@abscisa largo ancho» en metros, separados por «;», como «1090 15 4»"
+
+["Numbers of the vertices of the guide where the ramp turns back with a switchback (from 2: the first one is the start), such as «4 7»"]
+es = "Números de los vértices de la guía en los que la rampa vuelve con una revuelta (desde el 2: el primero es el arranque), como «4 7»"
+
+["Inner radius and widening in metres and gradient in the switchback in per cent, such as «6.5 3 0» (0 %: a level switchback)"]
+es = "Radio interior y sobreancho en metros y pendiente en la revuelta en tanto por ciento, como «6,5 3 0» (0 %: una revuelta en rellano)"
+
+["Show or hide how the axis rests on the face, the hump and the vertical curves"]
+es = "Enseña u oculta cómo se apoya el eje en la cara, el caballón y los acuerdos verticales"
+
+["Show or hide the landings, the turnouts and the switchbacks of the ramp"]
+es = "Enseña u oculta los rellanos, los apartaderos y las revueltas de la rampa"
+
+["Show or hide the type of the values, their source, who decides them and why"]
+es = "Enseña u oculta el tipo de los valores, su fuente, quién los decide y por qué"
+
+["Code or name of the pit of the active version the ramp is added to (empty: the one chosen in the list or the one of the object selected in the 3D view)"]
+es = "Código o nombre de la corta de la versión activa a la que se añade la rampa (vacío: la elegida en la lista o la del objeto seleccionado en la vista 3D)"
+
+["Pit of the active version the ramp is added to, from the calculated ones"]
+es = "Corta de la versión activa a la que se añade la rampa, de las calculadas"
+
+["By guide"]
+es = "Por guía"
+
+["The ramp follows a guide drawn in plan and is inserted in the face of the benches, with its landings, turnouts and switchbacks"]
+es = "La rampa sigue una guía dibujada en planta y se inserta en la cara de los bancos, con sus rellanos, apartaderos y revueltas"
+
+["Widen"]
+es = "Ampliar"
+
+["Inside"]
+es = "Dentro"
+
+["The benches above the ramp move back by its width: the ramp is cut into the face"]
+es = "Los bancos de encima de la rampa retroceden su ancho: la rampa se excava en la cara"
+
+["The ramp goes on material that is left: nothing is excavated outside the pit without the ramp"]
+es = "La rampa va sobre material que se deja: no se excava nada fuera de la corta sin rampa"
+
+["Ramp of a pit along a guide drawn in plan: define it with its gradient, landings, turnouts and switchbacks and add it to the pit, which is left out of date until it is recomputed"]
+es = "Rampa de una corta que sigue una guía dibujada en planta: se define con su pendiente, rellanos, apartaderos y revueltas y se añade a la corta, que queda obsoleta hasta que se recalcula"
