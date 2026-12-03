@@ -14,7 +14,9 @@ Lo puro (``Plan`` con sus rampas por avance; ``design.pit_guide_front.read_front
 - **añadir** la rampa a un avance de unos avances ya creados (el valor del plan) los deja obsoletos con esa causa; recalcular la graba; **cambiarla** (un valor de su definición o la
   capa de su guía) los deja obsoletos con su causa; **quitarla** también, y recalcular da lo mismo que el plan sin ella;
 - lo congelado se reproduce sin proyecto, con la rampa, bit a bit;
-- los rechazos al preparar (una rampa que no es del proyecto o que no es por guía) no escriben nada.
+- los rechazos al preparar (una rampa que no es del proyecto o que no es por guía) no escriben nada;
+- (spec 032, T21; RF-022-31 con la DIFF-022j) «Traer las pistas al avance siguiente…» trae la rampa de un avance al mismo frente del siguiente (una definición nueva, con su guía y sus
+  valores) y **recalcular la calcula sobre el avance siguiente**.
 
 Valores de prueba inventados (HIPÓTESIS): una rampa al 10 % de 1.076 a 1.085 m en «ampliar», con una pista de 8 m de sección.
 """
@@ -39,7 +41,10 @@ from tests.unit.design.milestone_road_profiles_operation import new as new_road_
 from tests.unit.reserves import milestone_advance_prepare as prep
 from tests.unit.reserves import milestone_advance_reproduce as reproduce_tests
 
+advance_carry = import_geoblender("reserves.advance_carry")
 advance_create = import_geoblender("reserves.advance_create")
+plan_store = import_geoblender("reserves.plan_store")
+road_carry = import_geoblender("design.road_carry")
 advance_run = import_geoblender("reserves.advance_run")
 model = import_geoblender("reserves.plan_model")
 params = import_geoblender("reserves.params")
@@ -68,6 +73,15 @@ X_GUIDE = 24.3
 """La x local de la guía (m): el eje a media subida, sobre la cara general por los pies del frente F1 al final de A1 (cresta a 31,05 m del arranque, z_ref 1.103 m), más el margen y
 el semiancho hacia la roca."""
 START, TOP = 1076.0, 1085.0
+CARRY_TOP = 1080.0
+"""La cota tope de la rampa que se trae al avance siguiente (m, inventada): una rampa corta, en la mitad sur de la cara de F1 en A1, para que la traída quepa en la mitad norte de la de A2
+sin pisar lo que excavó la de A1 (la cara de A2 se lee de su excavación, que sigue llevando lo excavado por la rampa de A1)."""
+CARRY_SOUTH = (15.0, 60.0)
+"""Las y locales (m) de la guía de la rampa que se trae, en A1."""
+CARRY_NORTH = (62.0, 104.0)
+"""Las y locales (m) de su guía copiada, que la persona lleva a la cara de A2."""
+CARRY_DEVIATION_M = 10.0
+"""El desvío máximo de la rampa que se trae (m, inventado): la cara de A2 no es la de A1 desplazada lo que avanzó el frente."""
 GUIDE_KEYS = ("type", "gradient_pct", "road_profile", "guide", "levels", "deviation_m", "margin_m", "mode", "hump_m")
 
 
@@ -80,10 +94,11 @@ def guide_values(feature: str, **changes: Any) -> dict[str, Any]:
 
 
 def guide_lines(shift: float = 0.0) -> Any:
-    """La capa de las guías: una línea norte-sur por cada rampa de prueba (las cuatro iguales: cada una es de un avance de un plan distinto)."""
+    """La capa de las guías: una línea norte-sur por cada rampa de prueba (las cuatro primeras iguales: cada una es de un avance de un plan distinto; la de la que se trae, más corta)."""
     line = prep.line_entity((X_GUIDE + shift, 15.0), (X_GUIDE + shift, 105.0))
-    names = ("guía creada", "guía añadida", "guía congelada", "guía rechazada")
-    return pp.Layer(GUIDES, "line", tuple(line for _ in names), (("nombre", "TEXT"),), tuple((name,) for name in names))
+    short = prep.line_entity(*((X_GUIDE + shift, y) for y in CARRY_SOUTH))
+    names = ("guía creada", "guía añadida", "guía congelada", "guía rechazada", "guía traída")
+    return pp.Layer(GUIDES, "line", tuple(short if name == "guía traída" else line for name in names), (("nombre", "TEXT"),), tuple((name,) for name in names))
 
 
 # --- Lo puro ------------------------------------------------------------------------------------------------------------------------
@@ -219,6 +234,8 @@ class _GuideCase(reproduce_tests.AdvancesCase):
         cls.clock.advance(minutes=1)
         edits = [pit_ramp_def.RampEdit(name=name, values=guide_values(feature)) for name, feature in (
             ("RAMPA CREADA", "guía creada"), ("RAMPA AÑADIDA", "guía añadida"), ("RAMPA CONGELADA", "guía congelada"))]
+        edits.append(pit_ramp_def.RampEdit(name="RAMPA TRAÍDA", values=guide_values("guía traída", deviation_m=CARRY_DEVIATION_M,
+                                                                                                 levels={"start": START, "top": CARRY_TOP})))
         edits.append(pit_ramp_def.RampEdit(name="ESPIRAL", values={"type": "spiral", "sense": "cw", "start": "fondo", "gradient_pct": 8.0, "road_profile": "pista_rampa",
                                                                    "transition_m": 10.0}))
         pit_ramp_def.edit_pit_ramps(cls.project, edits, pit_rose.Declaration(source="Rampas de prueba", decided_by="Samuel (IMGA)", reason="Spec 032, T31"))
@@ -416,6 +433,74 @@ class FrozenTest(_GuideCase):
         self.assertEqual(found, self.original)
         self.assertTrue(any(key.startswith("des.pit_guide_") for key, _scope in found))
         self.assertTrue(report.matches)
+
+
+class CarryTest(_GuideCase):
+    """RF-022-31 con la DIFF-022j, RF-032-22, RF-015-16: «Traer las pistas al avance siguiente…» trae la rampa por guía del frente F1 en A1 al mismo frente en A2 (spec 032, T21)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        probe = cls.blank()
+        cls.plan = probe.guided_plan("rampa_traida")
+        cls.created = probe.made_plain(cls.plan, "traer")
+        cls.uid = cls.created.operation_uid
+        cls.key = params.ramps_key(cls.plan.code, "f1", "a2")
+
+    def test_bringing_the_ramp_copies_it_to_the_next_advance_and_recomputing_calculates_it_there(self) -> None:
+        """RF-022-31, RF-032-22, RF-015-16: el par de A1 nombra la rampa de F1 y la clave de F1 en A2; traerla crea una rampa **nueva** (``rampa_traida_a2``, «RAMPA TRAÍDA (A2)»: una rampa es
+        de un solo avance) con los mismos valores y **su guía copiada** en una capa suya, la añade a las rampas de F1 en A2 y deja los avances obsoletos **con esa causa**. La persona lleva
+        la guía copiada a la cara de A2 (aquí, la desplaza lo que avanzó el frente de A1 a A2 y a la mitad norte de la cara: la de A1 no se toca) y recalcular los avances **calcula la rampa traída sobre el avance
+        siguiente**: cada celda de su banda va a su rasante en la excavación y el MDT de A2 (≤ 10⁻⁹ m), más al este que la de A1 (en la cara de A2), y sus cifras salen con
+        el ámbito de F1 en A2 y su código; la de A1 sigue en A1, con las suyas."""
+        pair = advance_carry.carry_pair(self.project, self.plan.code, "a1", version=self.v1.uid)
+        (slot,) = pair.ramps
+        self.assertEqual((slot.front, slot.codes, slot.key, slot.held), ("f1", ("rampa_traida",), self.key, ()))
+        self.clock.advance(minutes=1)
+        carried = road_carry.carry_ramps(self.project, self.v1.uid, pair.ramps, label=pair.next_name, source_label=pair.period_name, decided_by="Samuel (IMGA)")
+        type(self).snapshot()
+        self.assertEqual([(item.source_code, item.code, item.name) for item in carried.ramps], [("rampa_traida", "rampa_traida_a2", "RAMPA TRAÍDA (A2)")])
+        store = core_params.ParameterStore(self.project)
+        for name in GUIDE_KEYS:
+            if name != "guide":
+                self.assertEqual(store.get(design_params.pitramp_key("rampa_traida_a2", name)).value, store.get(design_params.pitramp_key("rampa_traida", name)).value, name)
+        (item,) = carried.ramps
+        self.assertEqual(json.loads(store.get(design_params.pitramp_key("rampa_traida_a2", "guide")).value), {"layer": item.guide, "feature": "GUÍA RAMPA TRAÍDA (A2)"})
+        now = plan_store.read_plan(self.project, self.plan.code, version=self.v1.uid)
+        self.assertEqual((now.front("f1").ramps_in("a1"), now.front("f1").ramps_in("a2")), (("rampa_traida",), ("rampa_traida_a2",)))
+        self.assertEqual(now.problems(), ())
+        self.assertEqual(self.stale_causes(self.uid), {(PARAMETER, self.key)})
+        position = {(result.front, result.period): result.position_m for result in self.created.calculation.outcome.results}
+        advanced = position[("f1", "a2")] - position[("f1", "a1")]
+        self.assertGreater(advanced, 5.0, "la cara de A2 está más lejos de la guía de A1 que el desvío máximo")
+        moved = prep.line_entity(*((X_GUIDE + advanced, y) for y in CARRY_NORTH))
+        pp.rewrite_layer(self.project, self.clock, pp.Layer(item.guide, "line", (moved,), (("nombre", "TEXT"), ("revueltas", "TEXT")), (("GUÍA RAMPA TRAÍDA (A2)", ""),)))
+        type(self).snapshot()
+        uid = self.recompute_by_hand(self.uid)
+        self.assertEqual(self.stale_operations(), set())
+        calculation = advance_run.advance_calculate(self.prepare(now, restored=None), directory=self.folder("oracle_carry"))
+        found = {(item.front, item.period, item.code): item for item in calculation.calibration.ramps}
+        calculation.discard()
+        self.assertEqual(set(found), {("f1", "a1", "rampa_traida"), ("f1", "a2", "rampa_traida_a2")})
+        for period, code in (("a1", "rampa_traida"), ("a2", "rampa_traida_a2")):
+            with self.subTest(avance=period):
+                cells = found[("f1", period, code)].ramp.cells
+                inside = np.asarray(cells.inside, dtype=bool)
+                self.assertGreater(int(inside.sum()), 50)
+                for prefix in ("res_exc_", "res_mdt_"):
+                    stored = self.stored(f"{prefix}{self.plan.code}_{period}")[cells.rows, cells.cols]
+                    np.testing.assert_allclose(stored[inside], np.asarray(cells.level, dtype=np.float64)[inside], rtol=0.0, atol=1e-9, err_msg=prefix)
+        scopes = {(scope["advance"], scope["ramp"]) for _value, scope in self.ramp_figures(uid).values()}
+        self.assertEqual(scopes, {("a1", "rampa_traida"), ("a2", "rampa_traida_a2")})
+        mdt = self.stored(f"res_mdt_{self.plan.code}_a2")
+        columns = []
+        for item in (("f1", "a1", "rampa_traida"), ("f1", "a2", "rampa_traida_a2")):
+            mask = np.zeros(mdt.shape, dtype=bool)
+            cells = found[item].ramp.cells
+            mask[cells.rows, cells.cols] = np.asarray(cells.inside, dtype=bool)
+            columns.append(np.nonzero(mask)[1])
+        a1, a2 = columns
+        self.assertGreater(float(np.median(a2)), float(np.median(a1)), "la de A2 va en la cara de A2, más al este que la de A1")
 
 
 class RejectTest(_GuideCase):

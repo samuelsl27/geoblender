@@ -28,30 +28,56 @@ de ``design``, S-5) y se importa al usarlo, como las demás órdenes de entidade
   pone al día lo que sigue a toda orden de entidades (:func:`~.entity_store.after_entity_change`, una vez al final: la capa de entidades y la de ejes de pistas).
 - **La pista nueva queda obsoleta, con su causa, cuando cambia el MDT del que parte** (RF-015-16, sin regla nueva: el MDT es su superficie de entrada): al recalcular el avance siguiente.
 
+**Las rampas por guía de un avance** (spec 032, T21; RF-032-22; RF-022-31 con la DIFF-022j): la orden ofrece también las del frente del avance de partida, que se traen **al mismo frente
+del avance siguiente**. Quien llama (``reserves.advance_carry``: ``design`` no sabe de planes) da, por frente, un :class:`RampSlot` (sus rampas en el avance de partida, la clave del avance
+siguiente y las que ese ya tiene). :func:`ramp_candidates` las enumera (solo lee); :func:`plan_ramp_carry` dice **sin escribir** lo que hará :func:`carry_ramps`, que, en **una** transacción
+de la operación de proyecto ``des.edit_pit_ramps`` (la de las definiciones de rampa, con su tabla y las capas de las guías copiadas como salidas), crea por cada una **una definición nueva** —una rampa es de un solo avance
+(``res.plan_ramp_repeated``): **la copia lleva código nuevo**, el que sale de su nombre como el de toda rampa nueva (``pit_ramp_def.ramp_code``), y su nombre es el de la original con el
+avance siguiente entre paréntesis («Rampa oeste (A2)»; traída otra vez, sin acumular los sufijos, y con un número si está ocupado)—, con **sus valores copiados** (cada uno en el ámbito de la
+original —el proyecto o la versión— con su tipo, su origen, su decisor y la fecha de su decisión y el motivo «Copiada de la rampa…») y **su guía copiada**: la línea de la original, con
+sus vértices tal como están (las revueltas siguen en sus números), en una **capa nueva** del proyecto, «GUÍA <rampa nueva>» (la forma de la que se dibuja en la vista, ``pit_guide_draw``:
+editable en QGIS), de modo que la persona la lleva a la cara del avance siguiente sin tocar la guía de la original (una entrada, que no se modifica); y **añade su código** a las rampas del avance siguiente (la clave del plan, tras las que ya tenía, con la persona que trae como decisor). Eso deja
+el plan de avances obsoleto con esa causa (RF-015-16): **la rampa traída se calcula sobre el avance siguiente** al recalcularlo («Recalcular lo obsoleto»), con las reglas de la 032 sobre su
+frente. No modifica las rampas de origen ni el avance de partida. Rechazos, sin escribir nada: la versión (``require_version``), una rampa pedida que no es del avance de partida
+(``des.carry_unknown_ramp``), un código que no es una definición de rampa (``des.pit_guide_advance_ramp_unknown``) o que no es por guía (``des.pit_guide_advance_ramp_type``) y la guía que
+no se puede leer (los de ``pit_guide``: la capa o la línea que no están…). **La guía copiada está donde la de la original**: si la cara del avance siguiente queda más lejos que el desvío
+máximo, recalcular el plan se rechaza nombrando la rampa (``des.pit_guide_deviation``) hasta que la persona mueva la guía copiada.
+
 Python puro (nivel 8), con numpy a través del cálculo de la pista. Importa ``design.entity_store``, ``design.road_store`` y ``design.steps``: lo importan las órdenes al usarlo, no ``bl`` al registrarse.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
+import uuid
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
+
+import numpy as np
 
 from ..core.datasets import registry as dataset_registry
 from ..core.errors import GeoblenderError
 from ..core.params import ParameterStore, ParamKind
 from ..core.project.model import Progress
+from ..core.provenance.operations import begin_operation
 from ..core.versions import read as versions_read
 from ..core.versions.model import Version, VersionError
 from ..gis.masks.compile import STEP_BUDGET_S
-from ..gis.store import StoreProject
-from . import entities, entity_store, provenance, road_store, steps
+from ..gis.messages import GisError
+from ..gis.provenance import FEATURES
+from ..gis.provenance import dataset_name as gis_dataset_name
+from ..gis.store import ResultWriter, StoreProject, list_gis_datasets, load_features
+from ..gis.vector import FeatureLayer
+from . import entities, entity_store, pit_guide, pit_ramp_def, provenance, road_store, steps
 from .entities import EntityKind, EntityRecord, EntityState
 from .messages import DesignError
-from .params import PlatformParam, RoadParam, entity_key
+from .params import PIT_RAMP_GUIDE, PitRampParam, PlatformParam, RoadParam, check_pitramp_value, entity_key, pitramp_key
+from .pit_guide_draw import drawn_layer
+from .pit_rose import coded_check_names
 from .preview import Notice
 from .store import require_version
 
@@ -63,14 +89,21 @@ __all__ = [
     "TAKEN",
     "Carry",
     "CarryReport",
+    "CarryRamp",
     "CarryRoad",
     "Cause",
+    "RampCandidate",
+    "RampCarry",
+    "RampSlot",
     "RoadCandidate",
     "RoadResult",
     "candidates",
     "carry_calculate_steps",
+    "carry_ramps",
     "carry_roads",
     "plan_carry",
+    "plan_ramp_carry",
+    "ramp_candidates",
     "road_calculator",
 ]
 
@@ -84,6 +117,8 @@ _BROUGHT = "Copiada de {label}"
 _FOLLOW = "; sus referencias siguen los códigos de las pistas copiadas"
 _COPY = "copia"
 """Lo que se pone entre paréntesis tras el nombre de la original si quien llama no da una etiqueta."""
+_GUIDE_PREFIX = "GUÍA"
+"""Lo que lleva delante el nombre de la capa de la guía copiada de una rampa traída (como el de la que se dibuja en la vista: «GUÍA <rampa>»)."""
 _PHASE = "road_carry"
 _DONE_PHASE = "road_carried"
 _CHAIN_SHARE = 1
@@ -501,3 +536,274 @@ def carry_calculate_steps(project: StoreProject, carried: Carry, *, decided_by: 
         report.cancelled = True
         raise
     yield Progress(_DONE_PHASE, total, total, f"{len(report.created)} de {len(roads)} pistas calculadas sobre «{carried.target}»", result=report)
+
+
+# --- Las rampas por guía de un avance (spec 032, T21; RF-032-22; RF-022-31 con la DIFF-022j) ------------------------------------------------------
+
+
+class RampSlot(Protocol):
+    """Las rampas por guía de un frente en el avance de partida y adónde se traen (lo da ``reserves.advance_carry.FrontRamps``): el código y el nombre del frente, el avance de partida
+    para una persona (``place``), los códigos de sus rampas en él (``codes``), la clave que las nombra (``source_key``), la del mismo frente en el avance siguiente (``key``) y las rampas
+    que ese ya tiene (``held``)."""
+
+    @property
+    def front(self) -> str: ...
+
+    @property
+    def front_name(self) -> str: ...
+
+    @property
+    def place(self) -> str: ...
+
+    @property
+    def codes(self) -> tuple[str, ...]: ...
+
+    @property
+    def source_key(self) -> str: ...
+
+    @property
+    def key(self) -> str: ...
+
+    @property
+    def held(self) -> tuple[str, ...]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class RampCandidate:
+    """Una rampa por guía del avance de partida: su ``code``, su ``name`` y su frente (``front``, ``front_name``)."""
+
+    code: str
+    name: str
+    front: str
+    front_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class CarryRamp:
+    """Una rampa que se trae: su código y nombre en origen (``source_code``, ``source_name``), su frente (``front``, ``front_name``), su código (``code``) y nombre (``name``) nuevos, la clave
+    del avance siguiente a la que se añade (``key``), cuántos valores se copian (``parameters``) y el dato de la capa nueva con la copia de su guía (``guide``)."""
+
+    source_code: str
+    source_name: str
+    front: str
+    front_name: str
+    code: str
+    name: str
+    key: str
+    parameters: int = 0
+    guide: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RampCarry:
+    """Lo que trae (o traería, ``written`` ``False``) :func:`carry_ramps` en la versión ``version`` (su código): las rampas en su orden (``ramps``), los avisos (``notices``) y, si se
+    escribió, la operación ``des.edit_pit_ramps`` que lo registró (``operation_uid``)."""
+
+    version: str
+    ramps: tuple[CarryRamp, ...]
+    notices: tuple[Notice, ...]
+    written: bool = False
+    operation_uid: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _RampRow:
+    """Un valor de la rampa nueva: su clave, la fila de la original (su tipo, su origen, su decisor y su fecha), su valor, su motivo y su ámbito (``version``: el uid, o ``None``, el proyecto)."""
+
+    key: str
+    record: Any
+    value: object
+    reason: str
+    version: str | None
+
+
+def ramp_candidates(project: StoreProject, slots: Sequence[RampSlot]) -> tuple[RampCandidate, ...]:
+    """Las rampas por guía de ``slots`` (por frente, en su orden), con su nombre (el código, si no es una definición de rampa del proyecto: lo rechaza :func:`carry_ramps`). Solo lee."""
+    if not slots:
+        return ()
+    with project.read() as conn:
+        names = pit_ramp_def.ramp_names(conn)
+    return tuple(RampCandidate(code, names.get(code, code), slot.front, slot.front_name) for slot in slots for code in slot.codes)
+
+
+def _ramp_name(name: str, label: str | None, source_label: str | None, taken: set[str]) -> str:
+    """El nombre de la rampa traída de la que se llama ``name``: el nombre base con ``label`` entre paréntesis («Rampa oeste (A2)»), sin el ``source_label`` que ya llevaba (traída otra vez no
+    acumula los sufijos) y, si ya lo lleva otra rampa (sin distinguir mayúsculas), con un número. Lo apunta entre los ocupados (``taken``, en minúsculas)."""
+    base = name
+    ending = f" ({source_label})" if source_label else ""
+    if ending and name.endswith(ending) and len(name) > len(ending):
+        base = name[:-len(ending)]
+    candidate = f"{base} ({label or _COPY})"
+    number = 1
+    while candidate.casefold() in taken:
+        number += 1
+        candidate = f"{base} ({label or _COPY}) {number}"
+    taken.add(candidate.casefold())
+    return candidate
+
+
+def _ramp_record(store: ParameterStore, conn: sqlite3.Connection, key: str, version: Version) -> tuple[Any, str | None]:
+    """La fila de ``key`` que vale en ``version`` y su ámbito: la propia de la versión o, si no tiene, la del proyecto (``None``)."""
+    found = store.get(key, version=version.uid, conn=conn)
+    if found is not None:
+        return found, version.uid
+    return store.get(key, conn=conn), None
+
+
+@dataclass(frozen=True, slots=True)
+class _GuideCopy:
+    """La copia de la guía de una rampa traída: el nombre de su capa nueva y de su línea (``name``), el de su dato (``dataset``) y la capa de una línea (``layer``)."""
+
+    name: str
+    dataset: str
+    layer: FeatureLayer
+
+
+def _guide_line(project: StoreProject, layers: dict[str, FeatureLayer], ramp: str, code: str, layer_name: str, feature: str) -> np.ndarray:
+    """Los vértices **tal como están en su capa** (absolutos, ``(k, 2)``; sin quitar los repetidos, para que las revueltas sigan en sus números) de la línea ``feature`` de la capa
+    ``layer_name``, la guía de la rampa ``ramp`` (código ``code``). Los rechazos de la guía de la 032 (``des.pit_guide_layer_unknown``, ``_not_lines``, ``_feature_unknown``…). Solo lee."""
+    if layer_name not in layers:
+        try:
+            found = load_features(project, layer_name)
+        except (GisError, ValueError):
+            found = None
+        if not isinstance(found, FeatureLayer):
+            raise DesignError("des.pit_guide_layer_unknown", obj=f"Rampa «{ramp}»", field=pitramp_key(code, PitRampParam.GUIDE), value=layer_name, profile=ramp, layer=layer_name)
+        layers[layer_name] = found
+    layer = layers[layer_name]
+    reject = pit_guide._Rejector(ramp, code, layer_name, feature)  # noqa: SLF001  (los rechazos de la guía, los mismos de la 032)
+    index, _points, _numbers = pit_guide._line(layer, feature, reject)  # noqa: SLF001
+    return np.array(np.asarray(layer.parts[index][0], dtype=np.float64).reshape(-1, 2), dtype=np.float64)
+
+
+def _guide_name(name: str, taken: set[str]) -> tuple[str, str]:
+    """El nombre de la capa de la guía copiada de la rampa ``name`` («GUÍA Rampa oeste (A2)», como la que se dibuja en la vista) y el de su dato; con un número si el dato ya está (``taken``)."""
+    base = f"{_GUIDE_PREFIX} {name}"
+    candidate, number = base, 1
+    while gis_dataset_name(FEATURES, candidate) in taken:
+        number += 1
+        candidate = f"{base} {number}"
+    dataset = gis_dataset_name(FEATURES, candidate)
+    taken.add(dataset)
+    return candidate, dataset
+
+
+def _build_ramps(project: StoreProject, conn: sqlite3.Connection, store: ParameterStore, found: Version, slots: Sequence[RampSlot], wanted: Sequence[str] | None,
+                 label: str | None, source_label: str | None) -> tuple[RampCarry, list[_RampRow], dict[str, str], list[_GuideCopy]]:
+    """Lo que :func:`plan_ramp_carry` y :func:`carry_ramps` comparten, solo leyendo: la :class:`RampCarry`, los valores que se escribirían, el valor nuevo de cada clave del avance siguiente
+    que cambia y la copia de cada guía."""
+    names = pit_ramp_def.ramp_names(conn)
+    listed = [(slot, code) for slot in slots for code in slot.codes]
+    chosen = listed
+    if wanted is not None:
+        picked: set[tuple[str, str]] = set()
+        for ref in dict.fromkeys(wanted):
+            match = next(((slot.front, code) for slot, code in listed if code == ref.strip()), None) or next(
+                ((slot.front, code) for slot, code in listed if names.get(code) == ref.strip()), None)
+            if match is None:
+                raise DesignError("des.carry_unknown_ramp", obj=f"Versión {found.code}", field="rampa", value=ref, ramp=ref, period=source_label or "—", version=found.code)
+            picked.add(match)
+        chosen = [(slot, code) for slot, code in listed if (slot.front, code) in picked]
+    rows: list[_RampRow] = []
+    guides: list[_GuideCopy] = []
+    if not chosen:
+        return RampCarry(found.code, (), ()), rows, {}, guides
+    taken_names = {name.casefold() for name in names.values()}
+    taken_codes = set(names)
+    taken_layers = {record.name for record in list_gis_datasets(project)}
+    layers: dict[str, FeatureLayer] = {}
+    revision = entity_store._revision_label(conn, found)
+    added: dict[str, list[str]] = {}
+    ramps: list[CarryRamp] = []
+    for slot, code in chosen:
+        if code not in names:
+            raise DesignError("des.pit_guide_advance_ramp_unknown", obj=slot.place, field=slot.source_key, value=code, place=slot.place, ramps=", ".join(names.values()) or "—")
+        kind, _scope = _ramp_record(store, conn, pitramp_key(code, PitRampParam.TYPE), found)
+        if kind is None or kind.value != PIT_RAMP_GUIDE:
+            raise DesignError("des.pit_guide_advance_ramp_type", obj=slot.place, field=slot.source_key, value=code, place=slot.place, ramp=names[code])
+        name = _ramp_name(names[code], label, source_label, taken_names)
+        fresh = pit_ramp_def.ramp_code(name, taken_codes)
+        taken_codes.add(fresh)
+        why = f"Copiada de la rampa {code} «{names[code]}» ({revision}) al avance siguiente{f' «{label}»' if label else ''} con «Traer las pistas al avance siguiente…»"
+        made = 0
+        copied: str | None = None
+        for param in PitRampParam:
+            record, scope = _ramp_record(store, conn, pitramp_key(code, param), found)
+            if record is None or record.value is None:
+                continue
+            value: object = record.value
+            reason = why
+            if param is PitRampParam.GUIDE:  # la guía, copiada en una capa suya: se mueve sin tocar la de la original
+                ref = json.loads(str(record.value))
+                layer_name, feature = str(ref["layer"]), str(ref["feature"])
+                line = _guide_line(project, layers, names[code], code, layer_name, feature)
+                switchbacks, _where = _ramp_record(store, conn, pitramp_key(code, PitRampParam.SWITCHBACKS), found)
+                vertices = () if switchbacks is None or switchbacks.value is None else tuple(json.loads(str(switchbacks.value)).get("vertices", ()))
+                shown, dataset = _guide_name(name, taken_layers)
+                copied = dataset
+                guides.append(_GuideCopy(shown, dataset, drawn_layer(shown, line, vertices)))
+                value = check_pitramp_value(name, fresh, PitRampParam.GUIDE, {"layer": dataset, "feature": shown})
+                reason = f"{why}; su guía es copia de la línea «{feature}» de la capa «{layer_name}» en la capa nueva «{dataset}»"
+            if record.kind is ParamKind.CALCULADO:
+                reason += "; era CALCULADO: se copia su valor, no la cifra"
+            rows.append(_RampRow(pitramp_key(fresh, param), record, value, reason, scope))
+            made += 1
+        added.setdefault(slot.key, list(slot.held)).append(fresh)
+        ramps.append(CarryRamp(code, names[code], slot.front, slot.front_name, fresh, name, slot.key, made, copied))
+    keys = {key: ", ".join(dict.fromkeys(codes)) for key, codes in added.items()}
+    done = Notice("des.carry_ramps_done", {"count": len(ramps), "source": source_label or "—", "target": label or "—", "version": found.code})
+    return RampCarry(found.code, tuple(ramps), (done,)), rows, keys, guides
+
+
+def plan_ramp_carry(project: StoreProject, version: Version | str, slots: Sequence[RampSlot], *, codes: Iterable[str] | None = None, label: str | None = None,
+                    source_label: str | None = None) -> RampCarry:
+    """Lo que traería :func:`carry_ramps` **sin escribir nada** (UI-18): las rampas nuevas con su código, su nombre y la clave del avance siguiente. Los mismos rechazos."""
+    wanted = None if codes is None else ((codes,) if isinstance(codes, str) else tuple(codes))
+    found = require_version(project, version.uid if isinstance(version, Version) else version, pit_ramp_def.EDIT_PIT_RAMPS)
+    with project.read() as conn:
+        built, _rows, _keys, _guides = _build_ramps(project, conn, ParameterStore(project), found, slots, wanted, label, source_label)
+    return built
+
+
+def carry_ramps(project: StoreProject, version: Version | str, slots: Sequence[RampSlot], *, codes: Iterable[str] | None = None, label: str | None = None,
+                source_label: str | None = None, decided_by: str | None = None) -> RampCarry:
+    """**Trae al avance siguiente las rampas por guía** de ``slots`` en la versión editable ``version`` (véase el módulo), en **una** transacción de la operación ``des.edit_pit_ramps``.
+    ``codes``: las rampas que se piden, por su código o su nombre (por defecto, todas; vacío, ninguna); ``label``: el avance siguiente, entre paréntesis tras el nombre de cada una;
+    ``source_label``: el avance de partida, que se quita antes si ya lo llevaba; ``decided_by``: quien decide añadirlas al avance siguiente (por defecto, la persona de la sesión). Nada se
+    escribe si no hay nada que traer. Lo que falla al escribir lo deshace todo y deja la operación fallida."""
+    wanted = None if codes is None else ((codes,) if isinstance(codes, str) else tuple(codes))
+    found = require_version(project, version.uid if isinstance(version, Version) else version, pit_ramp_def.EDIT_PIT_RAMPS)
+    store = ParameterStore(project)
+    with project.read() as conn:
+        built, rows, keys, guides = _build_ramps(project, conn, store, found, slots, wanted, label, source_label)
+    if not built.ramps:
+        return built
+    who = (decided_by or "").strip() or str(project.session.user_host)
+    settings = {"created": [[item.code, item.name] for item in built.ramps], "renamed": [], "completed": [], "version": found.code,
+                "copied": {item.code: item.source_code for item in built.ramps}, "guides": [item.dataset for item in guides], "advance": label}
+    handle = begin_operation(project, pit_ramp_def.EDIT_PIT_RAMPS, settings=settings, executor="blender")  # type: ignore[arg-type]
+    with ResultWriter(project, handle) as out:  # un fallo deja la operación fallida y nada escrito
+        for guide in guides:
+            out.drawn_features(guide.name, guide.layer)
+        out.install()
+        with project.write_transaction() as conn:
+            specs = out.write(conn)
+            pit_ramp_def.create_table(conn)
+            for item in built.ramps:
+                conn.execute(f"INSERT INTO {pit_ramp_def.TABLE} (uid, code, name, created_by, created_at) VALUES (?, ?, ?, ?, ?)",
+                             (uuid.uuid4().hex, item.code, item.name, project.session.user_host, handle.started_at))
+            coded_check_names(pit_ramp_def.ramp_names(conn).items(), "des.pit_ramp_name_repeated", "definiciones de rampa")  # nombres únicos (RF-018-04)
+            for row in rows:
+                kind = ParamKind.ADOPTADO if row.record.kind is ParamKind.CALCULADO else row.record.kind
+                store.create(conn, row.key, row.value, kind=kind, source=row.record.source, source_kind=row.record.source_kind, decided_by=row.record.decided_by,  # type: ignore[arg-type]
+                             decided_at=row.record.decided_at, reason=row.reason, version=row.version)
+            source = f"«Traer las pistas al avance siguiente…» desde el avance «{source_label or '—'}»"
+            for key, value in keys.items():
+                reason = f"Rampas por guía traídas del avance «{source_label or '—'}»: " + ", ".join(item.code for item in built.ramps if item.key == key)
+                if store.get(key, version=found.uid, conn=conn) is None:
+                    store.create(conn, key, value, kind=ParamKind.ADOPTADO, source=source, source_kind="person", decided_by=who, reason=reason, version=found.uid)
+                else:
+                    store.change(conn, key, value=value, kind=ParamKind.ADOPTADO, source=source, source_kind="person", decided_by=who, reason=reason, version=found.uid)
+            handle.complete(conn, outputs=(*specs, pit_ramp_def.dataset_spec()),
+                            message=f"Rampas por guía traídas al avance siguiente: {len(built.ramps)} definiciones nuevas, copia de las del avance «{source_label or '—'}», con su guía")
+    return RampCarry(built.version, built.ramps, built.notices, written=True, operation_uid=handle.uid)

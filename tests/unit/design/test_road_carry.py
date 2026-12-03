@@ -15,11 +15,16 @@ from __future__ import annotations
 
 import json
 import unittest
+from dataclasses import dataclass
+
+import numpy as np
 from typing import Any, ClassVar
 
 from tests.support import entity_fixtures as efx
+from tests.support import phases_project as pp
 from tests.support import quarry_fixtures as qfx
 from tests.support.package import import_geoblender
+from tests.support.provenance_contract import registered
 from tests.support.versions_fixtures import change_counter, create_version
 
 core_params = import_geoblender("core.params")
@@ -28,6 +33,10 @@ entities = import_geoblender("design.entities")
 entity_store = import_geoblender("design.entity_store")
 messages = import_geoblender("design.messages")
 road_carry = import_geoblender("design.road_carry")
+gis_provenance = import_geoblender("gis.provenance")
+gis_store = import_geoblender("gis.store")
+pit_ramp_def = import_geoblender("design.pit_ramp_def")
+res_params = import_geoblender("reserves.params")
 versions_model = import_geoblender("core.versions.model")
 progress_model = import_geoblender("core.project.model")
 
@@ -274,6 +283,229 @@ class CarryDefinitionsTest(CarryCase):
             self.assertEqual([item.name for item in third.carried], ["Pista A (Año 3) 2", "Ramal (Año 3) 2"], "un nombre ocupado lleva un número")
         names = sorted(record.name for record in self.registry(version).values())
         self.assertEqual(len(names), len(set(names)), names)
+
+
+@dataclass(frozen=True)
+class Slot:
+    """Las rampas por guía de un frente en el avance de partida y adónde se traen (lo que nombra ``reserves.advance_carry``)."""
+
+    front: str
+    front_name: str
+    place: str
+    codes: tuple[str, ...]
+    source_key: str
+    key: str
+    held: tuple[str, ...] = ()
+
+
+RAMP_PLAN = "pl01"
+RAMPS: dict[str, tuple[str, dict[str, Any], str | None]] = {
+    # código: (nombre, valores, ámbito: None el proyecto, el código de la versión si no)
+    "rampa_oeste": ("Rampa oeste", {"type": "guide", "gradient_pct": 10.0, "road_profile": "pista_rampa", "guide": {"layer": "gis_fea_guias", "feature": "guía oeste"},
+                                    "levels": {"start": 1076.0, "top": 1085.0}, "deviation_m": 5.0, "margin_m": 0.5, "mode": "widen", "hump_m": 0.0,
+                                    "switchbacks": {"vertices": [2]}}, None),
+    "rampa_este": ("Rampa este", {"type": "guide", "gradient_pct": 9.0, "road_profile": "pista_rampa", "guide": {"layer": "gis_fea_guias", "feature": "guía este"},
+                                  "levels": {"start": "floor", "top": 1090.0}, "deviation_m": 4.0, "margin_m": 0.0, "mode": "inside", "hump_m": 1.0}, "V01"),
+    "rampa_perdida": ("Rampa perdida", {"type": "guide", "gradient_pct": 10.0, "road_profile": "pista_rampa", "guide": {"layer": "gis_fea_no_esta", "feature": "guía"},
+                                        "levels": {"start": 1076.0, "top": 1085.0}, "deviation_m": 5.0, "margin_m": 0.5, "mode": "widen", "hump_m": 0.0}, None),
+    "espiral": ("Espiral", {"type": "spiral", "sense": "cw", "start": "fondo", "gradient_pct": 8.0, "road_profile": "pista_rampa", "transition_m": 10.0}, None),
+}
+
+
+GUIDE_LINES = {"guía oeste": [(40.0, 60.0), (40.0, 90.0), (40.0, 90.0005), (55.0, 120.0)], "guía este": [(150.0, 60.0), (150.0, 120.0)]}
+"""Las guías de las rampas de prueba (locales, m; la del oeste con un vértice repetido: la copia conserva los números de sus vértices)."""
+
+
+def ramp_key(code: str, param: str) -> str:
+    return design_params.pitramp_key(code, param)
+
+
+def stored_value(value: Any) -> Any:
+    """Un valor de una rampa como se guarda: los de lista, en su texto JSON canónico."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False) if isinstance(value, dict) else value
+
+
+def slots(period: str = "a1", next_period: str = "a2", **held: tuple[str, ...]) -> tuple[Slot, ...]:
+    """El frente «Oeste» con la rampa ``rampa_oeste`` y el «Este» con ``rampa_este`` en ``period``, que se traen a ``next_period``."""
+    return tuple(Slot(front, name, f"Plan «Cantera», frente «{name}», periodo «{period.upper()}»", codes, res_params.ramps_key(RAMP_PLAN, front, period),
+                      res_params.ramps_key(RAMP_PLAN, front, next_period), held.get(front, ()))
+                 for front, name, codes in (("oeste", "Oeste", ("rampa_oeste",)), ("este", "Este", ("rampa_este",))))
+
+
+class CarryRampsTest(CarryCase):
+    """RF-022-31 con la DIFF-022j, RF-032-22: «Traer las pistas al avance siguiente…» trae también **las rampas por guía** del frente del avance de partida al mismo frente del siguiente: una
+    definición nueva por cada una (``des_pit_ramp``, con su código y su nombre), con su guía y sus valores copiados, y su código añadido a las rampas del avance siguiente
+    (``res.plan.{p}.ramps.{f}.{i}``), en **una** transacción de ``des.edit_pit_ramps``. **En orden** (``test_a`` a ``test_f``)."""
+
+    found: ClassVar[Any]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        core_params.register_families((*design_params.PITRAMP_FAMILIES, *res_params.PLAN_FAMILIES))
+        cls.addClassCleanup(core_params.unregister_families, "res")
+        cls.enterClassContext(registered(*pit_ramp_def.OPERATIONS))
+        cls.guides = pp.Layer("gis_fea_guias", "line", tuple(((pp.absolute(points),),) for points in GUIDE_LINES.values()), (("nombre", "TEXT"),),
+                              tuple((name,) for name in GUIDE_LINES))
+        pp.write_layer(cls.project, cls.clock, cls.guides)
+        store = core_params.ParameterStore(cls.project)
+        cls.clock.advance(minutes=1)
+        with cls.project.write_transaction() as conn:
+            pit_ramp_def.create_table(conn)
+            for code, (name, values, scope) in RAMPS.items():
+                conn.execute(f"INSERT INTO {pit_ramp_def.TABLE} (uid, code, name, created_by, created_at) VALUES (?, ?, ?, ?, ?)",
+                             (f"uid_{code}", code, name, PERSON, "2026-12-03T10:00:00+00:00"))
+                for param, value in values.items():
+                    store.create(conn, ramp_key(code, param), stored_value(value), kind="HIPÓTESIS" if param == "deviation_m" else "ADOPTADO", source="Prueba de la T21 de la 032",
+                                 source_kind="person", decided_by=PERSON, reason="Prueba de la T21", version=scope)
+            store.create(conn, res_params.ramps_key(RAMP_PLAN, "este", "a2"), "rampa_previa", kind="ADOPTADO", source="Prueba de la T21", source_kind="person", decided_by=PERSON,
+                         reason="Prueba de la T21", version="V01")
+        cls.clock.advance(minutes=1)
+
+    def ramp_rows(self) -> list[tuple[str, str]]:
+        return [(str(code), str(name)) for code, name in self.query(f"SELECT code, name FROM {pit_ramp_def.TABLE} ORDER BY fid")]
+
+    def ramp_footprint(self) -> tuple[Any, ...]:
+        return (self.ramp_rows(), self.query("SELECT count(*) FROM gb_parameter")[0][0], self.query("SELECT count(*) FROM gb_parameter_history")[0][0],
+                self.query("SELECT count(*) FROM gb_dataset")[0][0], self.query("SELECT count(*) FROM gpkg_contents")[0][0])
+
+    def test_a_the_candidates_are_the_guided_ramps_of_the_fronts_in_that_advance(self) -> None:
+        """RF-022-31 («la orden ofrece también las rampas por guía del frente de ese periodo»): las rampas de cada frente en el avance de partida, con su nombre y su frente; leer no escribe
+        nada."""
+        before = self.ramp_footprint()
+        found = road_carry.ramp_candidates(self.project, slots())
+        self.assertEqual([(item.code, item.name, item.front, item.front_name) for item in found], [("rampa_oeste", "Rampa oeste", "oeste", "Oeste"), ("rampa_este", "Rampa este", "este", "Este")])
+        self.assertEqual(road_carry.ramp_candidates(self.project, ()), ())
+        self.assertEqual(self.ramp_footprint(), before)
+
+    def test_b_the_plan_says_what_will_be_brought_without_writing(self) -> None:
+        """RF-022-31, UI-18: ``plan_ramp_carry`` dice, **sin escribir**, la rampa nueva de cada una: su código (sale de su nombre, como el de toda rampa nueva), su nombre (el de la original con el
+        avance siguiente entre paréntesis) y la clave del avance siguiente a la que se añade."""
+        before = self.ramp_footprint()
+        plan = road_carry.plan_ramp_carry(self.project, "V01", slots(), label="A2")
+        self.assertFalse(plan.written)
+        self.assertEqual([(item.source_code, item.code, item.name, item.front, item.key) for item in plan.ramps],
+                         [("rampa_oeste", "rampa_oeste_a2", "Rampa oeste (A2)", "oeste", res_params.ramps_key(RAMP_PLAN, "oeste", "a2")),
+                          ("rampa_este", "rampa_este_a2", "Rampa este (A2)", "este", res_params.ramps_key(RAMP_PLAN, "este", "a2"))])
+        self.assertEqual(self.ramp_footprint(), before)
+
+    def test_c_the_ramps_are_copied_with_their_guide_and_values_and_added_to_the_next_advance(self) -> None:
+        """RF-022-31 con la DIFF-022j, RF-032-22: ``carry_ramps`` crea una definición nueva por cada rampa (una rampa es de un solo avance: la copia lleva **código nuevo**), con **sus
+        valores** copiados en el mismo ámbito (el proyecto o la versión) y **su guía copiada** en una capa nueva «GUÍA <rampa>» (la línea de la original vértice a vértice, con sus revueltas;
+        la de la original no cambia), con su tipo, su origen, su decisor y la fecha de su decisión y un motivo que dice de dónde salen; su código se
+        **añade** a las rampas del mismo frente en el avance siguiente (tras las que ya tenía) con una persona como decisor; las originales y el avance de partida no cambian; todo en una
+        operación ``des.edit_pit_ramps`` con la tabla de las rampas como salida."""
+        store = core_params.ParameterStore(self.project)
+        before = {code: {param: store.get(ramp_key(code, param), version=None if scope is None else self.v1.uid) for param in values} for code, (_name, values, scope) in RAMPS.items()}
+        self.clock.advance(minutes=1)
+        found = type(self).found = road_carry.carry_ramps(self.project, "V01", slots(este=("rampa_previa",)), label="A2", decided_by=PERSON)
+        self.assertTrue(found.written)
+        self.assertEqual([(item.source_code, item.code, item.name) for item in found.ramps], [("rampa_oeste", "rampa_oeste_a2", "Rampa oeste (A2)"),
+                                                                                             ("rampa_este", "rampa_este_a2", "Rampa este (A2)")])
+        self.assertEqual(self.ramp_rows()[-2:], [("rampa_oeste_a2", "Rampa oeste (A2)"), ("rampa_este_a2", "Rampa este (A2)")])
+        for source, copy in (("rampa_oeste", "rampa_oeste_a2"), ("rampa_este", "rampa_este_a2")):
+            _name, values, scope = RAMPS[source]
+            version = None if scope is None else self.v1.uid
+            for param, value in values.items():
+                with self.subTest(rampa=copy, valor=param):
+                    row, original = store.get(ramp_key(copy, param), version=version), before[source][param]
+                    self.assertIsNotNone(row, "en el mismo ámbito que la original")
+                    if param != "guide":
+                        self.assertEqual(row.value, stored_value(value))
+                    self.assertEqual((row.kind, row.source, row.decided_by, row.decided_at), (original.kind, original.source, original.decided_by, original.decided_at))
+                    if scope is None:
+                        self.assertIsNone(store.get(ramp_key(copy, param), version=self.v1.uid), "solo en el ámbito de la original")
+            guide = json.loads(store.get(ramp_key(copy, "guide"), version=version).value)
+            line = "GUÍA " + dict((item.code, item.name) for item in found.ramps)[copy]
+            self.assertEqual(guide, {"layer": gis_provenance.dataset_name(gis_provenance.FEATURES, line), "feature": line}, "su guía, en una capa suya")
+            self.assertEqual(dict((item.code, item.guide) for item in found.ramps)[copy], guide["layer"])
+            copied = gis_store.load_features(self.project, guide["layer"])
+            self.assertEqual((copied.kind, copied.fids, copied.values["nombre"]), ("line", (1,), (line,)))
+            np.testing.assert_array_equal(np.asarray(copied.parts[0][0], dtype=np.float64).reshape(-1, 2),
+                                          pp.absolute(GUIDE_LINES[values["guide"]["feature"]]), "la línea de la original, vértice a vértice")
+            self.assertEqual(copied.values["revueltas"], ("2" if source == "rampa_oeste" else "",))
+        original = gis_store.load_features(self.project, "gis_fea_guias")
+        self.assertEqual(original.fids, (1, 2), "la guía de la original no cambia")
+        (why,) = [reason for (reason,) in self.query(
+            "SELECT h.reason FROM gb_parameter_history AS h JOIN gb_parameter AS p ON p.uid = h.parameter_uid WHERE p.key = ? AND p.scope = 'project'", ramp_key("rampa_oeste_a2", "mode"))]
+        self.assertIn("Copiada de la rampa rampa_oeste «Rampa oeste»", why)
+        self.assertEqual({code: {param: store.get(ramp_key(code, param), version=None if scope is None else self.v1.uid) for param in values}
+                          for code, (_name, values, scope) in RAMPS.items()}, before, "las rampas de origen no cambian")
+        west, east = (store.get(res_params.ramps_key(RAMP_PLAN, front, "a2"), version=self.v1.uid) for front in ("oeste", "este"))
+        self.assertEqual((west.value, east.value), ("rampa_oeste_a2", "rampa_previa, rampa_este_a2"))
+        self.assertEqual((west.kind, west.decided_by, east.decided_by), ("ADOPTADO", PERSON, PERSON))
+        self.assertIsNone(store.get(res_params.ramps_key(RAMP_PLAN, "oeste", "a1"), version=self.v1.uid), "el avance de partida no cambia")
+        ((op_type, status),) = self.query("SELECT op_type, status FROM gb_operation WHERE uid = ?", found.operation_uid)
+        self.assertEqual((op_type, status), (pit_ramp_def.EDIT_PIT_RAMPS, "done"))
+        written = {name for (name,) in self.query("SELECT d.name FROM gb_operation_io AS io JOIN gb_dataset AS d ON d.uid = io.item_uid WHERE io.operation_uid = ? "
+                                                    "AND io.direction = 'out'", found.operation_uid)}
+        self.assertEqual(written, {pit_ramp_def.TABLE, *(item.guide for item in found.ramps)})
+        self.assertEqual(found.notices[0].code, "des.carry_ramps_done")
+        for notice in found.notices:
+            for language in ("es", "en"):
+                self.assertNotIn("{", notice.text(language))
+        self.assertIn("A2", found.notices[0].text("es"))
+
+    def test_d_a_ramp_brought_again_takes_the_name_of_its_period_and_never_piles_them_up(self) -> None:
+        """RF-022-31 (1), H3-N5: traída otra vez al avance siguiente (con ``source_label``), la copia de la copia se llama como la original con el periodo de destino («Rampa oeste (A3)», no
+        «Rampa oeste (A2) (A3)») y, si ese nombre ya está ocupado, lleva un número."""
+        moved = (Slot("oeste", "Oeste", "Plan «Cantera», frente «Oeste», periodo «A2»", ("rampa_oeste_a2",), res_params.ramps_key(RAMP_PLAN, "oeste", "a2"),
+                      res_params.ramps_key(RAMP_PLAN, "oeste", "a3")),)
+        self.clock.advance(minutes=1)
+        second = road_carry.carry_ramps(self.project, "V01", moved, label="A3", source_label="A2", decided_by=PERSON)
+        self.assertEqual([(item.code, item.name) for item in second.ramps], [("rampa_oeste_a3", "Rampa oeste (A3)")])
+        again = road_carry.plan_ramp_carry(self.project, "V01", moved, label="A3", source_label="A2")
+        self.assertEqual([(item.code, item.name) for item in again.ramps], [("rampa_oeste_a3_2", "Rampa oeste (A3) 2")])
+
+    def test_e_what_cannot_be_brought_is_refused_without_writing(self) -> None:
+        """RF-022-31, RF-032-22, UI-09: una rampa pedida que no es del avance de partida (``des.carry_unknown_ramp``), un código del avance que no es una definición de rampa
+        (``des.pit_guide_advance_ramp_unknown``), una que no es por guía (``des.pit_guide_advance_ramp_type``) y una cuya guía no se puede copiar (``des.pit_guide_layer_unknown``) se
+        rechazan con su lugar **sin escribir nada**; una versión que no existe, con su
+        rechazo de siempre. Sin rampas que traer (ninguna pedida o ningún frente con rampas), no se escribe nada."""
+        before = self.ramp_footprint()
+        broken = (Slot("oeste", "Oeste", "Plan «Cantera», frente «Oeste», periodo «A1»", ("no_existe",), res_params.ramps_key(RAMP_PLAN, "oeste", "a1"),
+                       res_params.ramps_key(RAMP_PLAN, "oeste", "a2")),)
+        spiral = (Slot("oeste", "Oeste", "Plan «Cantera», frente «Oeste», periodo «A1»", ("espiral",), res_params.ramps_key(RAMP_PLAN, "oeste", "a1"),
+                       res_params.ramps_key(RAMP_PLAN, "oeste", "a2")),)
+        lost = (Slot("oeste", "Oeste", "Plan «Cantera», frente «Oeste», periodo «A1»", ("rampa_perdida",), res_params.ramps_key(RAMP_PLAN, "oeste", "a1"),
+                     res_params.ramps_key(RAMP_PLAN, "oeste", "a2")),)
+        for expected, given, extra in (("des.carry_unknown_ramp", slots(), {"codes": ["otra"]}), ("des.pit_guide_advance_ramp_unknown", broken, {}),
+                                       ("des.pit_guide_advance_ramp_type", spiral, {}), ("des.pit_guide_layer_unknown", lost, {})):
+            with self.subTest(expected=expected), self.assertRaises(messages.DesignError) as caught:
+                road_carry.carry_ramps(self.project, "V01", given, label="A2", **extra)
+            self.assertEqual(caught.exception.code, expected)
+            for language in ("es", "en"):
+                self.assertNotIn("{", caught.exception.text_in(language))
+            if expected in ("des.pit_guide_advance_ramp_unknown", "des.pit_guide_advance_ramp_type"):
+                self.assertIn("frente «Oeste», periodo «A1»", caught.exception.text)
+        with self.assertRaises(versions_model.VersionError):
+            road_carry.carry_ramps(self.project, "V99", slots(), label="A2")
+        for given, extra in (((), {}), (slots(), {"codes": []})):
+            found = road_carry.carry_ramps(self.project, "V01", given, label="A2", **extra)
+            self.assertEqual((found.written, found.ramps), (False, ()))
+        self.assertEqual(self.ramp_footprint(), before)
+
+    def test_f_a_failure_midway_leaves_nothing(self) -> None:
+        """RF-022-31: la copia es **una** transacción: si falla un valor a mitad, no queda ni la definición nueva ni ningún valor ni el cambio del avance siguiente, y la operación queda
+        fallida."""
+        from unittest import mock
+
+        before = self.ramp_footprint()
+        real = core_params.ParameterStore.create
+        calls: list[str] = []
+
+        def failing(store: Any, conn: Any, name: str, *args: Any, **kwargs: Any) -> Any:
+            calls.append(name)
+            if len(calls) == 5:
+                raise RuntimeError("fallo de prueba")
+            return real(store, conn, name, *args, **kwargs)
+
+        moved = (Slot("oeste", "Oeste", "Plan «Cantera», frente «Oeste», periodo «A3»", ("rampa_oeste_a3",), res_params.ramps_key(RAMP_PLAN, "oeste", "a3"),
+                      res_params.ramps_key(RAMP_PLAN, "oeste", "a4")),)
+        with mock.patch.object(core_params.ParameterStore, "create", failing), self.assertRaises(RuntimeError):
+            road_carry.carry_ramps(self.project, "V01", moved, label="A4", source_label="A3")
+        self.assertEqual(self.ramp_footprint(), before)
+        self.assertEqual(self.query("SELECT status FROM gb_operation WHERE op_type = ? ORDER BY fid DESC LIMIT 1", pit_ramp_def.EDIT_PIT_RAMPS), [("failed",)])
 
 
 class FakeRoads:

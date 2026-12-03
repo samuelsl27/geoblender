@@ -14899,6 +14899,23 @@ es = "Cada pista tarda hasta unos {seconds} s por cada 2 millones de celdas de s
 ["The new roads will be out of date, with the MDT as the cause, when the advance «{next}» is recalculated; nothing becomes out of date now."]
 es = "Las pistas nuevas quedarán obsoletas, con el MDT por causa, cuando se recalcule el avance «{next}»; ahora no queda obsoleto nada."
 
+# Las rampas por guía en «Traer las pistas al avance siguiente…» (spec 032, T21; RF-032-22) ---------------
+
+["{ramp} (front «{front}»)"]
+es = "{ramp} (frente «{front}»)"
+
+["Choose at least one road or guided ramp to bring"]
+es = "Elija al menos una pista o una rampa por guía que traer"
+
+["Guided ramps to bring (the ones of its fronts in that advance):"]
+es = "Rampas por guía que se traen (las de sus frentes en ese avance):"
+
+["New guided ramps in the same front of the advance «{next}»: {names}. They copy the values of the originals and their guide, in a new layer of their own named after the new ramp, which you can move in QGIS without touching the original; the originals do not change."]
+es = "Rampas por guía nuevas en el mismo frente del avance «{next}»: {names}. Copian los valores de las originales y su guía, en una capa nueva suya con el nombre de la rampa nueva, que puede mover en QGIS sin tocar la original; las originales no cambian."
+
+["The plan of advances becomes out of date: «Recompute the stale results» inserts them on the face of «{next}». If the face is farther from the guide than its maximum deviation, the recompute is refused naming the ramp: move its copied guide first."]
+es = "El plan de avances queda obsoleto: «Recalcular lo obsoleto» las inserta en la cara de «{next}». Si la cara queda de la guía más lejos que su desvío máximo, el recálculo se rechaza nombrando la rampa: mueva antes su guía copiada."
+
 ["Roads brought to the advance «{next}»: {done} calculated and {left} left uncalculated"]
 es = "Pistas traídas al avance «{next}»: {done} calculadas y {left} sin calcular"
 

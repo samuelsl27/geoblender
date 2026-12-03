@@ -16,7 +16,8 @@ orden cuando una pista «no cabe». Con una pista real de la 017 grabada en el M
   **no escribe nada** y dice cuál la ocupa (``des.entity_start_taken``);
 - (e) **Esc** (RF-022-29, UI-16, UI-10, UI-11): lanzada como la interfaz (en el modal, un paso por evento), Esc a mitad deja las definiciones y **dice qué quedó sin calcular y cómo calcularlo**, sin
   temporizador, sin texto en la barra de estado y sin modales en marcha;
-- (f) el último periodo del plan se rechaza **nombrando el plan y el periodo** y sin escribir nada (RF-022-31); un plan sin avances en la versión, también.
+- (f) el último periodo del plan se rechaza **nombrando el plan y el periodo** y sin escribir nada (RF-022-31); un plan sin avances en la versión, también;
+- (g) (spec 032, T21) **las rampas por guía** del frente en ese avance: una casilla por rampa en el diálogo, lo que se hará dicho antes y traerlas desde un guion.
 
 Se ejecuta con ``tools/run_blender_tests.py``.
 """
@@ -85,7 +86,7 @@ class CarryRoadsOpTest(advances_op.AdvancesOpTest):
 
     def carry_fake(self, **values: Any) -> Any:
         """El operador de mentira con el plan y el periodo de «Traer las pistas…» y la colección de las pistas."""
-        shown = {"plan": "pl01", "period": "a1", "in_steps": False, "rows": _Rows()}
+        shown = {"plan": "pl01", "period": "a1", "in_steps": False, "rows": _Rows(), "ramp_rows": _Rows()}
         properties = values.pop("properties", SimpleNamespace(is_property_set=lambda name: False))
         report = values.pop("report", lambda kind, text: None)
         return operator_self(self.cls_of(CARRY), report=report, properties=properties, **{**shown, **values})
@@ -286,6 +287,61 @@ class CarryRoadsOpTest(advances_op.AdvancesOpTest):
                 self.assertEqual(self.state(), before)
         self.i18n.set_language("es")
 
+
+    # --- g: las rampas por guía del avance (spec 032, T21) ------------------------------------------------------------------
+
+    def test_g_the_guided_ramps_of_the_advance_are_offered_and_brought_to_the_next_one(self) -> None:
+        """Spec 032, T21 (RF-032-22; RF-022-31 con la DIFF-022j), UI-04, UI-08, UI-18, UI-28: con una rampa por guía en el frente F1 del primer avance de ``pl03`` (su definición y la clave del plan,
+        escritas en V01), el diálogo ofrece **una casilla por rampa** (con su nombre y su frente) y **dice antes de escribir** qué rampas nuevas salen en el avance siguiente, que copian valores y guía
+        (en una capa suya) y que el plan queda obsoleto hasta recalcularlo; cabe a las tres escalas, sin claves internas. Ejecutada desde un guion con solo la rampa marcada, crea la rampa nueva
+        («Rampa F1 (A2)», código ``rampa_f1_a2``), su guía copiada y la añade a F1 en A2, y lo dice; no trae ninguna pista."""
+        pit_ramp_def, dparams, rparams = _module("design.pit_ramp_def"), _module("design.params"), _module("reserves.params")
+        store = self.core_params.ParameterStore(self.project)
+        values = {"type": "guide", "gradient_pct": 10.0, "road_profile": "pista_principal", "guide": {"layer": "gis_fea_av_arranques", "feature": "1"},
+                  "levels": {"start": 1076.0, "top": 1085.0}, "deviation_m": 5.0, "margin_m": 0.5, "mode": "widen", "hump_m": 0.0}
+        key = rparams.ramps_key("pl03", "f1", "a1")
+        with self.project.write_transaction() as conn:
+            pit_ramp_def.create_table(conn)
+            conn.execute(f"INSERT INTO {pit_ramp_def.TABLE} (uid, code, name, created_by, created_at) VALUES (?, ?, ?, ?, ?)", ("uid_rampa_f1", "rampa_f1", "Rampa F1", PERSON,
+                                                                                                                              "2027-01-01T00:00:00+00:00"))
+            for param, value in values.items():
+                checked = dparams.check_pitramp_value("Rampa F1", "rampa_f1", param, value) if isinstance(value, dict) else value
+                store.create(conn, dparams.pitramp_key("rampa_f1", param), checked, kind="HIPÓTESIS", source="Prueba de la T21", source_kind="person", decided_by=PERSON, reason="Prueba",
+                             version=self.v01.code)
+            store.change(conn, key, value="rampa_f1", kind="ADOPTADO", source="Prueba de la T21", source_kind="person", decided_by=PERSON, reason="Prueba", version=self.v01.code)
+        dialog = mock.Mock(return_value={"RUNNING_MODAL"})
+        context = SimpleNamespace(window=bpy.context.window_manager.windows[0], window_manager=SimpleNamespace(invoke_props_dialog=dialog))
+        cls = self.cls_of(CARRY)
+        before = self.state()
+        proposal = self.carry_fake(plan="pl03", period="a1", properties=SimpleNamespace(is_property_set=lambda name: name in ("plan", "period")))
+        self.assertEqual(cls.invoke(proposal, context, None), {"RUNNING_MODAL"})
+        self.assertEqual([(row.name, row.label, row.selected) for row in proposal.ramp_rows], [("rampa_f1", "Rampa F1 (frente «F1»)", True)])
+        for row in proposal.rows:
+            row.selected = False
+        fake = self.carry_fake(plan="pl03", period="a1", rows=proposal.rows, ramp_rows=proposal.ramp_rows)
+        cls.draw(fake, bpy.context)
+        shown = " ".join(fake.layout.texts()).replace("  ", " ")
+        for fragment in ("Rampas por guía que se traen", "Rampas por guía nuevas en el mismo frente del avance «A2»: «Rampa F1 (A2)»", "en una capa nueva suya con el nombre de la rampa nueva",
+                         "El plan de avances queda obsoleto"):
+            self.assertIn(fragment, shown)
+        self.assertEqual(us.violations(shown), [], shown)
+        for forbidden in ("res.plan", "rampa_f1", "des_pit"):
+            self.assertNotIn(forbidden, shown)
+        self.assertEqual(dh.misfits(dh.height(fake.layout), self.res_plan.DIALOG_WIDTH), [], f"el diálogo: {dh.height(fake.layout)} px")
+        self.assertEqual(self.state(), before, "invocar y dibujar no escriben nada")
+        told: list[tuple[set[str], str]] = []
+        roads = sorted(self.entities())
+        found = cls.execute(self.carry_fake(plan="pl03", period="a1", rows=_Rows(), ramp_rows=proposal.ramp_rows, report=lambda level, text: told.append((level, text))), bpy.context)
+        self.assertEqual(found, {"FINISHED"})
+        with self.project.read() as conn:
+            self.assertEqual(pit_ramp_def.ramp_names(conn).get("rampa_f1_a2"), "Rampa F1 (A2)")
+        self.assertEqual(store.get(rparams.ramps_key("pl03", "f1", "a2"), version=self.v01.uid).value, "rampa_f1_a2")
+        guide = store.get(dparams.pitramp_key("rampa_f1_a2", "guide"), version=self.v01.uid).value
+        self.assertIn("gis_fea_guia_rampa_f1_a2", guide)
+        self.assertEqual(sorted(self.entities()), roads, "no trae ninguna pista")
+        said = " ".join(text for _level, text in told)
+        self.assertIn("1 rampa por guía traída del avance «A1» al «A2»", said)
+        self.assertEqual(us.violations(said), [], said)
 
 # Las pruebas que hereda de ``AdvancesOpTest`` se ocultan: aquí solo se quiere su proyecto y sus ayudas.
 for _name in [item for item in dir(advances_op.AdvancesOpTest) if item.startswith("test_")]:

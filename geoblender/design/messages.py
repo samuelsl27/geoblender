@@ -2130,6 +2130,25 @@ CATALOG: tuple[Message, ...] = (
         one_msgid="{count} road brought from «{source}» to «{target}» in {version}, without its results: it is left as «not calculated» and is calculated next; its start surface is «{target}».",
         one_es="{count} pista traída de «{source}» a «{target}» en {version}, sin sus resultados: queda «sin calcular» y se calcula a continuación; su superficie de partida es «{target}».",
     ),
+    # Las rampas por guía de un avance traídas al siguiente (spec 032, T21; RF-032-22; RF-022-31 con la DIFF-022j) ---------------------------------
+    Message(
+        "des.carry_unknown_ramp",
+        "«{ramp}» is not one of the guided ramps of the advance «{period}» in {version}; nothing is brought.",
+        "«{ramp}» no es una de las rampas por guía del avance «{period}» en {version}; no se trae nada.",
+    ),
+    Message(
+        "des.carry_ramps_done",
+        "{count} guided ramps brought from the advance «{source}» to «{target}» in {version}, as new ramps with their guide and their values: the plan of advances is out of date "
+        "until «Recompute the stale results», which inserts them on the face of «{target}».",
+        "{count} rampas por guía traídas del avance «{source}» al «{target}» en {version}, como rampas nuevas con su guía y sus valores: el plan de avances queda obsoleto hasta "
+        "«Recalcular lo obsoleto», que las inserta en la cara de «{target}».",
+        "note",
+        count="count",
+        one_msgid="{count} guided ramp brought from the advance «{source}» to «{target}» in {version}, as a new ramp with its guide and its values: the plan of advances is out of date "
+        "until «Recompute the stale results», which inserts it on the face of «{target}».",
+        one_es="{count} rampa por guía traída del avance «{source}» al «{target}» en {version}, como rampa nueva con su guía y sus valores: el plan de avances queda obsoleto hasta "
+        "«Recalcular lo obsoleto», que la inserta en la cara de «{target}».",
+    ),
     Message(
         "des.carry_with_predecessor",
         "«{name}» is brought too: «{other}», which you chose, leaves from its surface and cannot start anywhere else.",

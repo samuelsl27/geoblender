@@ -16,6 +16,7 @@ advance_carry = import_geoblender("reserves.advance_carry")
 plan_model = import_geoblender("reserves.plan_model")
 res_messages = import_geoblender("reserves.messages")
 res_provenance = import_geoblender("reserves.provenance")
+params = import_geoblender("reserves.params")
 
 
 def plan(periods: int = 4) -> object:
@@ -47,6 +48,23 @@ class PairTest(unittest.TestCase):
                 self.assertIn("Plan de la cantera", text)
             self.assertIn("Año 4" if period == "a4" else "a9", caught.exception.text_in("es"))
         self.assertEqual(res_messages.lookup("res.carry_last_period").severity, "error")
+
+    def test_c_the_pair_names_the_guided_ramps_of_each_front_and_where_they_go(self) -> None:
+        """RF-022-31 con la DIFF-022j, RF-032-22: el par de un periodo dice, por cada frente que tiene rampas por guía en él, sus códigos, la clave que las nombra, **la clave del
+        mismo frente en el periodo siguiente** (adonde se traen) y las que ya tiene ese avance, con el lugar para una persona; los frentes sin rampas en el periodo no salen."""
+        base = plan()
+        east = plan_model.Front("este", "Este", ("A",), ramps={"a1": ("rampa_e",), "a2": ("rampa_e2",)})
+        west = plan_model.Front("oeste", "Oeste", ("B",), ramps={"a2": ("rampa_o",)})
+        with_ramps = plan_model.Plan(base.code, base.name, periods=base.periods, fronts=(east, west))
+        (item,) = advance_carry.period_pair(with_ramps, "a1").ramps
+        self.assertEqual((item.front, item.front_name, item.codes, item.held), ("este", "Este", ("rampa_e",), ("rampa_e2",)))
+        self.assertEqual((item.source_key, item.key), (params.ramps_key("pl01", "este", "a1"), params.ramps_key("pl01", "este", "a2")))
+        self.assertEqual(item.place, "Plan «Plan de la cantera», frente «Este», periodo «Año 1»")
+        found = advance_carry.period_pair(with_ramps, "a2").ramps
+        self.assertEqual([(item.front, item.codes, item.key, item.held) for item in found],
+                         [("este", ("rampa_e2",), params.ramps_key("pl01", "este", "a3"), ()), ("oeste", ("rampa_o",), params.ramps_key("pl01", "oeste", "a3"), ())])
+        self.assertEqual(advance_carry.period_pair(with_ramps, "a3").ramps, ())
+        self.assertEqual(advance_carry.period_pair(base, "a1").ramps, ())
 
 
 if __name__ == "__main__":
