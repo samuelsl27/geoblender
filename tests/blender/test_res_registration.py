@@ -51,12 +51,12 @@ ENTRY = "011"
 ENTRY_TITLE = ("Volumetrics between surfaces", "Cubicación entre superficies")
 OURS = ("res.", "res_")  # las claves de la 011 en los registros de core
 VERIFY_CONSTRAINTS = "res.verify_constraints"  # la de la 012 (T21), con sus pruebas aparte
-COUNTS = {"parámetros": 5, "familias": 33, "operaciones": 12, "grupos": 0, "cifras": 62}
+COUNTS = {"parámetros": 5, "familias": 34, "operaciones": 12, "grupos": 0, "cifras": 62}
 """Lo de ``res`` en ``core``: la cubicación (3 parámetros, 5 familias, 5 operaciones, 23 cifras) y,
 con la 012 (T21), la verificación por recinto (el espesor mínimo, ``res.verify_constraints`` y sus
 5 cifras y, con la 016, T30, la sexta: el corte de acopios) y, con la 022 (T02), cuatro operaciones
 más (``res.phases``, ``res.edit_plan``, ``res.advances`` y ``res.advance_tonnage``, sin
-comportamiento), con la 031 (T02) dos más (``res.balance`` y ``res.edit_balance``, sin comportamiento) y, con la 022 (T03), su umbral de informe, 26 familias de parámetros (las reglas de las fases y el plan de avances; la producción y el objetivo, una por magnitud) y 20 cifras y, con la 031 (T03), dos familias (los excedentes y la re-excavación declarados de un periodo del balance) y 13 cifras ``res.bal_*``."""
+comportamiento), con la 031 (T02) dos más (``res.balance`` y ``res.edit_balance``, sin comportamiento) y, con la 022 (T03), su umbral de informe, 26 familias de parámetros (las reglas de las fases y el plan de avances; la producción y el objetivo, una por magnitud) y 20 cifras y, con la 031 (T03), dos familias (los excedentes y la re-excavación declarados de un periodo del balance) y 13 cifras ``res.bal_*`` y, con la 032 (T31), una familia más del plan de avances: las rampas por guía de un avance."""
 PLAN_OPERATIONS = ("res.phases", "res.edit_plan", "res.advances", "res.advance_tonnage")
 """Los cuatro tipos de la spec 022 (T02): sin comportamiento y **sin órdenes todavía** (T39 a T43)."""
 BALANCE_OPERATIONS = ("res.balance", "res.edit_balance")

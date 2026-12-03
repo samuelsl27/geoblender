@@ -5477,6 +5477,9 @@ es = "Modo del frente"
 ["Share of the front in the period"]
 es = "Reparto del frente en el periodo"
 
+["Guided ramps of the front in the period"]
+es = "Rampas por guía del frente en el periodo"
+
 # Fases y avances (spec 022, T03; plan 022 §5.2.3): el nombre de cada cifra (reserves/provenance.py).
 
 ["Area of the phase"]
@@ -16347,6 +16350,41 @@ es = "Las revueltas necesitan sus vértices y su radio interior, su sobreancho y
 ["The ramp is saved, but it could not be added to the pit «{pit}»: {error}"]
 es = "La rampa está guardada, pero no se ha podido añadir a la corta «{pit}»: {error}"
 
+# La rampa por guía de un avance (spec 032, T31): el destino «Avance de un plan» de «Rampa por guía…».
+
+["Pit or advance"]
+es = "Corta o avance"
+
+["Pit of the active version, from the calculated ones, or advance of a plan (its front in one of its periods) the ramp is added to"]
+es = "Corta de la versión activa, de las calculadas, o avance de un plan (su frente en uno de sus periodos) al que se añade la rampa"
+
+["Advance: {plan} · {front} · {period}"]
+es = "Avance: {plan} · {front} · {period}"
+
+["There are no calculated pits in the active version nor plans of advances"]
+es = "No hay cortas calculadas en la versión activa ni planes de avances"
+
+["Front of a plan of advances in one of its periods"]
+es = "Frente de un plan de avances en uno de sus periodos"
+
+["There are no plans of advances with fronts and periods"]
+es = "No hay planes de avances con frentes y periodos"
+
+["Choose the advance of a plan of advances: its front and its period"]
+es = "Elija el avance de un plan de avances: su frente y su periodo"
+
+["The advance «{advance}» already has the ramp «{code}»"]
+es = "El avance «{advance}» ya tiene la rampa «{code}»"
+
+["Guided ramp «{code}» added to the advance «{advance}»"]
+es = "Rampa por guía «{code}» añadida al avance «{advance}»"
+
+["The guided ramp «{code}» is added to the advance «{advance}»: its advances are out of date until «Recompute the stale results»"]
+es = "La rampa por guía «{code}» se añade al avance «{advance}»: sus avances quedan obsoletos hasta «Recalcular lo obsoleto»"
+
+["The ramp is saved, but it could not be added to the advance «{advance}»: {error}"]
+es = "La rampa está guardada, pero no se ha podido añadir al avance «{advance}»: {error}"
+
 ["vertices {vertices} · Ri {radius} · widening {widening} · {gradient} %"]
 es = "vértices {vertices} · Ri {radius} · sobreancho {widening} · {gradient} %"
 
@@ -16485,8 +16523,8 @@ es = "Los bancos de encima de la rampa retroceden su ancho: la rampa se excava e
 ["The ramp goes on material that is left: nothing is excavated outside the pit without the ramp"]
 es = "La rampa va sobre material que se deja: no se excava nada fuera de la corta sin rampa"
 
-["Ramp of a pit along a guide drawn in plan: define it with its gradient, landings, turnouts and switchbacks and add it to the pit, which is left out of date until it is recomputed"]
-es = "Rampa de una corta que sigue una guía dibujada en planta: se define con su pendiente, rellanos, apartaderos y revueltas y se añade a la corta, que queda obsoleta hasta que se recalcula"
+["Ramp of a pit along a guide drawn in plan: define it with its gradient, landings, turnouts and switchbacks and add it to the pit or to an advance of a plan, which is left out of date until it is recomputed"]
+es = "Rampa de una corta que sigue una guía dibujada en planta: se define con su pendiente, rellanos, apartaderos y revueltas y se añade a la corta o a un avance de un plan, que queda obsoleto hasta que se recalcula"
 
 ["Guide of a ramp drawn in the view"]
 es = "Guía de una rampa dibujada en la vista"

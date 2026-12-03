@@ -63,6 +63,7 @@ from .params import (
     front_key,
     period_key,
     plan_key,
+    ramps_key,
     share_key,
 )
 from .polygons import Polygon
@@ -99,6 +100,7 @@ __all__ = [
     "Problem",
     "RoadGroup",
     "element_code",
+    "ramp_codes",
 ]
 
 REST = "rest"
@@ -120,6 +122,16 @@ _KIND_PREFIX = {"period": "period", "front": "front", "fill": "fill"}
 
 
 # --- Lo genérico -----------------------------------------------------------------------------------------------------------
+
+
+def ramp_codes(value: object) -> tuple[str, ...]:
+    """Los códigos de las rampas por guía de un avance (spec 032, T31) del valor de ``res.plan.{p}.ramps.{f}.{i}``: un texto con los códigos separados por comas, en su
+    orden y sin repetir (``None`` o vacío: ninguno). :class:`TypeError` si no es un texto (un error del programa)."""
+    if value is None:
+        return ()
+    if not isinstance(value, str):
+        raise TypeError(f"las rampas de un avance son un texto con sus códigos separados por comas, no {value!r}")
+    return tuple(dict.fromkeys(part.strip() for part in value.split(",") if part.strip()))
 
 
 def _text(value: object, what: str) -> str:
@@ -266,7 +278,9 @@ class Front:
     línea de arranque y un azimut de avance; ``distance``: un punto o una línea de arranque y la distancia por el recinto), su ``azimuth_deg`` (hacia donde **avanza** la
     excavación, desde el norte, horario), su ``z_ref_m`` (la cota de referencia **fijada** por la persona; ``None``: se calcula, P-6), su ``profile`` (el nombre de su
     perfil de banco de la 013), su ``final`` (el nombre de su superficie final), su ``start`` (el de su capa de arranque) y su reparto: ``shares``, periodo (su código) → %
-    del objetivo de ese periodo. Lo que falta es ``None`` y un periodo sin reparto, sin clave. Un modo desconocido es un error del programa."""
+    del objetivo de ese periodo. Lo que falta es ``None`` y un periodo sin reparto, sin clave. Un modo desconocido es un error del programa. **Sus rampas por guía** (spec 032, T31;
+    RF-032-22 con la DIFF-022j): ``ramps``, periodo (su código) → los códigos de sus definiciones de rampa (``des_pit_ramp``) en ese avance, en su orden; un periodo sin rampas, sin
+    clave."""
 
     code: str
     name: str
@@ -278,6 +292,7 @@ class Front:
     final: str | None = None
     start: str | None = None
     shares: Mapping[str, float] = field(default_factory=dict)
+    ramps: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         _text(self.code, "el código de un frente")
@@ -294,6 +309,14 @@ class Front:
         shares = {_text(code, "el periodo de un reparto"): _real(value, f"el reparto del frente «{self.code}» en «{code}»")
                   for code, value in dict(self.shares).items()}
         object.__setattr__(self, "shares", MappingProxyType(shares))
+        ramps: dict[str, tuple[str, ...]] = {}
+        for code, codes in dict(self.ramps).items():
+            if isinstance(codes, str):
+                raise TypeError(f"las rampas del frente «{self.code}» en «{code}» son una lista de códigos, no un texto")
+            found = tuple(dict.fromkeys(_text(item, "el código de una rampa por guía") for item in codes))
+            if found:
+                ramps[_text(code, "el periodo de unas rampas")] = found
+        object.__setattr__(self, "ramps", MappingProxyType(ramps))
 
     def renamed(self, name: str) -> Front:
         """El mismo frente con otro nombre: el código (y con él sus parámetros) no cambia."""
@@ -307,6 +330,10 @@ class Front:
     def share(self, period: str) -> float | None:
         """El reparto (%) del frente en el periodo ``period`` (su código); ``None`` si no lo tiene."""
         return self.shares.get(period)
+
+    def ramps_in(self, period: str) -> tuple[str, ...]:
+        """Los códigos de las rampas por guía del frente en el periodo ``period`` (spec 032, T31); ninguno si no tiene."""
+        return self.ramps.get(period, ())
 
 
 @dataclass(frozen=True, slots=True)
@@ -456,10 +483,11 @@ class Plan:
         return replace(self, fills=_put(self.fills, fill))
 
     def without_period(self, code: str) -> Plan:
-        """El plan sin el periodo ``code``, **con** lo que dependía de él: el reparto de cada frente en ese periodo y los rellenos declarados para él.
+        """El plan sin el periodo ``code``, **con** lo que dependía de él: el reparto de cada frente en ese periodo, sus rampas por guía en él y los rellenos declarados para él.
         :class:`KeyError` si no está."""
         self.period(code)
-        fronts = tuple(replace(front, shares={key: value for key, value in front.shares.items() if key != code}) for front in self.fronts)
+        fronts = tuple(replace(front, shares={key: value for key, value in front.shares.items() if key != code},
+                               ramps={key: value for key, value in front.ramps.items() if key != code}) for front in self.fronts)
         return replace(self, periods=tuple(item for item in self.periods if item.code != code), fronts=fronts,
                        fills=tuple(item for item in self.fills if item.period != code))
 
@@ -477,7 +505,7 @@ class Plan:
 
     def values(self) -> dict[str, float | str | None]:
         """Cada parámetro del plan por clave (``reserves.params``) con su valor o ``None`` (sin declarar): los del plan, los de cada periodo, los de cada frente y el reparto
-        de cada frente en cada periodo. Es lo que guarda ``reserves.plan_store.edit_plan`` y lo que :meth:`from_values` vuelve a leer."""
+        de cada frente en cada periodo y (spec 032, T31) sus rampas por guía en cada periodo (los códigos separados por comas; ``None``, ninguna). Es lo que guarda ``reserves.plan_store.edit_plan`` y lo que :meth:`from_values` vuelve a leer."""
         found: dict[str, float | str | None] = {}
         for param in PlanParam:
             found[plan_key(self.code, param)] = getattr(self, param.value)
@@ -489,6 +517,9 @@ class Plan:
                 found[front_key(self.code, front.code, fparam)] = getattr(front, fparam.value)
             for period in self.periods:
                 found[share_key(self.code, front.code, period.code)] = front.shares.get(period.code)
+            for period in self.periods:
+                codes = front.ramps_in(period.code)
+                found[ramps_key(self.code, front.code, period.code)] = ", ".join(codes) if codes else None
         return found
 
     @classmethod
@@ -502,7 +533,8 @@ class Plan:
         for item_code, item_name, domain in fronts:
             shares = {period.code: values[share_key(code, item_code, period.code)] for period in built_periods
                       if values.get(share_key(code, item_code, period.code)) is not None}
-            built_fronts.append(Front(item_code, item_name, tuple(domain), shares=shares,
+            ramps = {period.code: ramp_codes(values.get(ramps_key(code, item_code, period.code))) for period in built_periods}
+            built_fronts.append(Front(item_code, item_name, tuple(domain), shares=shares, ramps=ramps,
                                       **{fparam.value: values.get(front_key(code, item_code, fparam)) for fparam in FrontParam}))
         built_fills = tuple(Fill(*item) for item in fills)
         return cls(code, name, periods=built_periods, fronts=tuple(built_fronts), fills=built_fills,
@@ -550,6 +582,16 @@ class Plan:
             for period_code in front.shares:
                 if period_code not in known:
                     found.append(Problem("res.plan_share_period_unknown", front.shown, {"code": period_code}))
+            for period_code in front.ramps:
+                if period_code not in known:
+                    found.append(Problem("res.plan_ramp_period_unknown", front.shown, {"code": period_code}))
+        owners: dict[str, tuple[str, str]] = {}
+        for front in self.fronts:  # una rampa por guía es de un solo avance (spec 032, T31): «Traer las pistas…» la copia con otro código
+            for period_code, codes in front.ramps.items():
+                for ramp in codes:
+                    if ramp in owners and owners[ramp] != (front.code, period_code):
+                        found.append(Problem("res.plan_ramp_repeated", front.shown, {"code": ramp}))
+                    owners.setdefault(ramp, (front.code, period_code))
         for fill in self.fills:
             if fill.period not in known:
                 found.append(Problem("res.plan_fill_period_unknown", fill.shown, {"code": fill.period}))

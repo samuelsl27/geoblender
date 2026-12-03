@@ -204,6 +204,9 @@ __all__ = [
     "BALANCE_TABLE",
     "EDIT_BALANCE",
     "ADVANCE_FIXED_ROLE",
+    "ADVANCE_GUIDE_ROLE",
+    "ADVANCE_GUIDE_SCOPE_KEY",
+    "advance_guide_figures",
     "ADVANCE_RESTORED_ROLE",
     "DatasetFamily",
     "OperationType",
@@ -1061,6 +1064,11 @@ ADVANCE_RESTORED_ROLE = "restored"
 """El papel de la superficie restaurada que consume ``res.advances`` (la de partida es :data:`~reserves.volumes.START`)."""
 ADVANCE_FIXED_ROLE = "fixed_contours"
 """El papel de la capa de contornos fijados que consume ``res.advances`` (la propuesta editable ``res_apx_`` de otro plan, u otra capa de polígonos)."""
+ADVANCE_GUIDE_ROLE = "advance_guide"
+"""El papel de la capa de la guía de una rampa por guía de un avance (spec 032, T31; RF-032-21): una capa de líneas del proyecto que consume ``res.advances`` (su geometría y su hash;
+editarla en QGIS deja el plan obsoleto). Varias capas de guías comparten el papel; se distinguen por su nombre."""
+ADVANCE_GUIDE_SCOPE_KEY = "ramp"
+"""La clave del ámbito de una cifra de una rampa por guía de un avance (spec 032, T31): el código de la rampa, con ``plan``, ``front`` y ``advance`` (el periodo)."""
 
 
 def advance_final_role(front: str) -> str:
@@ -1079,13 +1087,14 @@ def advance_start_layer_role(front: str) -> str:
 
 
 def advances_inputs(*, plan_tables: Sequence[Use], partition: str, surfaces: Mapping[str, str], front_layers: Mapping[str, str], contours: str | None = None,
-                    column: MaterialColumn | None = None) -> tuple[Use, ...]:
+                    column: MaterialColumn | None = None, guides: Sequence[str] = ()) -> tuple[Use, ...]:
     """Lo que consume ``res.advances`` (spec 022, T31; plan 022 §5.2.3; RF-022-25), en su orden, **cada dato con su papel** (uno que se repite con el mismo papel es un error de la 008): las tablas
     del plan (``plan_tables``, con sus papeles), la partición (``partition``: el dato ``res_phs_``, papel :data:`PHASES_ROLE`), las superficies (``surfaces``: por papel de ``reserves.advance_store`` ``start``,
     ``final:<frente>``, ``fill:<relleno>`` y ``restored`` → el nombre de su dato: papeles :data:`~reserves.volumes.START`, :func:`advance_final_role`, :func:`advance_fill_role` y
     :data:`ADVANCE_RESTORED_ROLE`), la capa de arranque de cada frente (``front_layers``: código del frente → el nombre de su capa; :func:`advance_start_layer_role`), los contornos fijados si los hay
     (:data:`ADVANCE_FIXED_ROLE`) y, con la columna de materiales, la columna (:data:`MATERIALS_ROLE`) y la base y el espesor de cada unidad que los tiene como datos
     (:func:`~reserves.volumes.base_role` y :func:`~reserves.volumes.thickness_role`, como la cubicación). **No** los parámetros ni los K (P-8): eso es :func:`advances_params`.
+    Spec 032 (T31): ``guides``, las capas de las guías de las rampas por guía de sus avances (:data:`ADVANCE_GUIDE_ROLE`), al final.
     ``ValueError`` si una superficie tiene un papel que no conoce."""
     from .volumes import base_role, thickness_role  # al usarlo: habilitar no lo carga (T52 de la 031)
     found: list[Use] = list(plan_tables)
@@ -1113,6 +1122,7 @@ def advances_inputs(*, plan_tables: Sequence[Use], partition: str, surfaces: Map
             for ref, role in ((unit.base, base_role(unit.code)), (unit.thickness, thickness_role(unit.code))):
                 if ref is not None and ref.dataset is not None:
                     found.append(Use(ref.dataset, role))
+    found.extend(Use(name, ADVANCE_GUIDE_ROLE) for name in dict.fromkeys(guides))
     return tuple(found)
 
 
@@ -1125,19 +1135,53 @@ def advances_params(keys: Sequence[str]) -> tuple[str, ...]:
 
 def advances_settings(*, code: str, name: str, partition: str, start: str, restored: str | None, start_field: str | None, contours: str | None, contour_front_field: str,
                       contour_period_field: str, magnitude: str, sha256: Mapping[str, str], point_scale: float | None = None,
-                      fixed: Sequence[Mapping[str, Any]] = ()) -> dict[str, Any]:
+                      fixed: Sequence[Mapping[str, Any]] = (), ramp_names: Mapping[str, str] | None = None) -> dict[str, Any]:
     """Los ajustes de ``res.advances`` (``gb_operation.settings``; JSON sin rutas; spec 022, T31): lo que la vuelve a pedir igual con sus entradas —el ``code`` inmutable del plan y su ``name``, el
     código de la ``partition`` de fases, la superficie de ``start`` y la ``restored`` (o ``None``), el campo ``start_field`` de las capas de arranque, la capa de ``contours`` fijados con sus dos campos, la
     ``magnitude`` (``t`` o ``m3``) en que se calibró— y el hash de contenido de todo lo leído (``sha256``: el plan, la partición, cada superficie, cada arranque, los contornos y la columna). Desde la
     T32, y solo si los hay, el factor de escala de la proyección con que se cubicó (``point_scale``: lo repiten el recálculo y la reproducción) y los avances **fijados a mano** sobre la propia capa
-    propuesta (``fixed``: ``reserves.advance_recompute.fixed_settings``; son datos de la operación, no cifras: su geometría exacta)."""
+    propuesta (``fixed``: ``reserves.advance_recompute.fixed_settings``; son datos de la operación, no cifras: su geometría exacta). Desde la spec 032 (T31), y solo si los hay, el nombre
+    libre de cada rampa por guía de sus avances (``ramp_names``, código → nombre: reproducir no tiene el proyecto)."""
     found: dict[str, Any] = {"code": code, "name": name, "partition": partition, "start": start, "restored": restored, "start_field": start_field, "contours": contours,
                              "contour_front_field": contour_front_field, "contour_period_field": contour_period_field, "magnitude": magnitude, "sha256": dict(sha256)}
     if point_scale is not None:
         found["point_scale"] = point_scale
     if fixed:
         found["fixed"] = [dict(item) for item in fixed]
+    if ramp_names:
+        found["ramp_names"] = dict(ramp_names)
     return found
+
+
+def advance_guide_figures(plan: str, front: str, period: str, ramp: str, values: Mapping[str, float | int | None]) -> tuple[FigureSpec, ...]:
+    """Las cifras CALCULADO de la rampa por guía ``ramp`` del frente ``front`` en el periodo ``period`` del plan ``plan`` (spec 032, T31; RF-032-19, 20 y 22): las de
+    ``design.provenance.PIT_GUIDE_FIGURES`` (las de una rampa por guía de una corta: la misma definición, la misma unidad), en su orden, con el ámbito ``{"plan", "front", "advance",
+    "ramp"}`` (el de las cifras de un avance, más el código de la rampa). ``values`` da cada una por su clave (todas; ``None`` la que no existe, que no se registra). ``ValueError`` si falta o
+    sobra una, un código no es ``[a-z][a-z0-9_]*`` o un valor no es un real finito (ni negativo, salvo las cotas) o un recuento no es un entero."""
+    from ..design.provenance import PIT_GUIDE_FIGURES  # al usarlo: la 022 sin rampas por guía no lo carga
+
+    scope = {"plan": _scope_code(plan, "del plan"), "front": _scope_code(front, "del frente"), "advance": _scope_code(period, "del periodo"),
+             ADVANCE_GUIDE_SCOPE_KEY: _scope_code(ramp, "de la rampa")}
+    declared = {figure.key: figure for figure in PIT_GUIDE_FIGURES}
+    if not isinstance(values, Mapping):
+        raise ValueError(f"las cifras de una rampa por guía son un diccionario, no {values!r}")
+    extra = sorted(str(key) for key in values if key not in declared)
+    missing = [key for key in declared if key not in values]
+    if extra or missing:
+        raise ValueError(f"las cifras de la rampa «{ramp}»: sobran {', '.join(extra) or 'ninguna'} y faltan {', '.join(missing) or 'ninguna'}")
+    found: list[FigureSpec] = []
+    for key, figure in declared.items():
+        value = values[key]
+        if value is None:
+            continue
+        if figure.unit == "-":
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"la cifra «{key}» es un entero no negativo, no {value!r}")
+            found.append(FigureSpec(key, value, figure.unit, scope=scope))
+            continue
+        number = _balance_value(figure, value)
+        found.append(FigureSpec(key, number, figure.unit, scope=scope))
+    return tuple(found)
 
 
 def advance_tonnage_inputs(*, advances: str, plan_tables: Sequence[Use], start: str | None, fills: Mapping[str, str]) -> tuple[Use, ...]:

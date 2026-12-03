@@ -4152,6 +4152,28 @@ CATALOG: tuple[Message, ...] = (
         "Rampa «{profile}»: «{field}» = «{value}»: el proyecto no tiene ninguna capa de entidades llamada «{layer}»; elija una capa de "
         "líneas del proyecto o dibuje la guía; no se calcula nada con esta rampa.",
     ),
+    # La rampa por guía de un avance de la 022 (spec 032, T31; RF-032-22): lo que se rechaza al leerla del plan, antes de calcular. -----------------------
+    Message(
+        "des.pit_guide_advance_ramp_unknown",
+        "{place}: «{field}» = «{value}» is not a ramp definition of the project; the ramps are: {ramps}; create it with Design ▸ Pit by benches ▸ "
+        "Guided ramp…; nothing is calculated.",
+        "{place}: «{field}» = «{value}» no es una definición de rampa del proyecto; las rampas son: {ramps}; créela con Diseño ▸ Corta por bancos ▸ "
+        "Rampa por guía…; no se calcula nada.",
+    ),
+    Message(
+        "des.pit_guide_advance_ramp_type",
+        "{place}: the ramp «{ramp}» («{field}» = «{value}») is not a guided ramp (it is a spiral or a zigzag of a pit): an advance only takes guided "
+        "ramps; choose one made with «Guided ramp…»; nothing is calculated.",
+        "{place}: la rampa «{ramp}» («{field}» = «{value}») no es una rampa por guía (es una espiral o un zig-zag de una corta): en un avance solo "
+        "caben rampas por guía; elija una hecha con «Rampa por guía…»; no se calcula nada.",
+    ),
+    Message(
+        "des.pit_guide_advance_road_unknown",
+        "{place}: «{field}» = «{value}» of the ramp «{ramp}» is not a haul road profile of the version; the profiles are: {profiles}; create it "
+        "in Design ▸ Haul roads and entities ▸ Haul road profile…; nothing is calculated.",
+        "{place}: «{field}» = «{value}» de la rampa «{ramp}» no es un perfil de pista de la versión; los perfiles son: {profiles}; créelo en "
+        "Diseño ▸ Pistas y entidades ▸ Perfil de pista…; no se calcula nada.",
+    ),
     # La guía dibujada en la vista (spec 032, T17; RF-032-24, D-9): se rechaza antes de escribir nada. -----------------------------------
     Message(
         "des.pit_guide_draw_name",

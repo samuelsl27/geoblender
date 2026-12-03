@@ -112,7 +112,8 @@ def plan_figures(calculation: AdvanceCalculation) -> tuple[FigureSpec, ...]:
     """Las cifras de ``calculation`` (RF-022-12, 14, 22 a 24 y 25; CALCULADO, todas con ``{"plan": código}`` en su ámbito; véase el módulo): por frente y periodo ``res.advance_position_m``,
     ``res.advance_reached_t`` o ``_m3`` (la magnitud del plan), ``res.advance_target_t`` o ``_m3`` y ``res.advance_diff_pct``; por periodo ``res.advance_end_date`` (los días desde el inicio del plan) y
     ``res.advance_years``; por fase y avance ``res.affected_m2``, ``res.restored_m2`` y ``res.unaffected_m2``; por avance ``res.advance_net_m3`` (el neto del MDT); las de la 011 de cada avance
-    (``res.cut_m3``, ``res.unit_volume_m3``…, con el avance en su ámbito) y las de los momentos (``res.stages_*``). ``ValueError`` si el cálculo no se puede crear."""
+    (``res.cut_m3``, ``res.unit_volume_m3``…, con el avance en su ámbito), las de los momentos (``res.stages_*``) y (spec 032, T31) las de cada rampa por guía de un avance
+    (``des.pit_guide_*``, con ``{"plan", "front", "advance", "ramp"}``: ``reserves.provenance.advance_guide_figures``). ``ValueError`` si el cálculo no se puede crear."""
     outcome = calculation.outcome
     if not calculation.creatable or outcome is None or calculation.figures is None or calculation.areas is None or calculation.mdt is None:
         raise ValueError("un cálculo que no se puede crear no tiene cifras")
@@ -136,6 +137,8 @@ def plan_figures(calculation: AdvanceCalculation) -> tuple[FigureSpec, ...]:
             found += _scoped(table.volume.figures, code, advance=table.advance)
     if calculation.moments is not None:
         found += _scoped(calculation.moments.figures(), code)
+    for item in calculation.calibration.ramps if calculation.calibration is not None else ():  # spec 032, T31: las de cada rampa por guía, por avance
+        found += declared.advance_guide_figures(code, item.front, item.period, item.code, item.values)
     return tuple(found)
 
 
@@ -237,7 +240,7 @@ def _create_steps(project: StoreProject, calculation: AdvanceCalculation, title:
             settings = declared.advances_settings(
                 code=code, name=title, partition=request.partition, start=request.start, restored=request.restored, start_field=request.start_field, contours=request.contours,
                 contour_front_field=request.contour_front_field, contour_period_field=request.contour_period_field, magnitude=outcome.magnitude, sha256=dict(prepared.sha256),
-                point_scale=prepared.job.point_scale)
+                point_scale=prepared.job.point_scale, ramp_names=prepared.ramp_names)
             inputs = _inputs(project, prepared)
             keys = declared.advances_params(prepared.keys)
 
@@ -300,7 +303,7 @@ def _inputs(project: StoreProject, prepared: PreparedAdvances) -> tuple[Use, ...
         tables = tuple(Use(table, plan_store.ROLES[table]) for table in plan_store.TABLES if dataset_registry.get(conn, table) is not None)
     plan = prepared.plan
     return declared.advances_inputs(plan_tables=tables, partition=prepared.partition_dataset, surfaces=prepared.surfaces, front_layers={front.code: str(front.start) for front in plan.fronts},
-                                    contours=prepared.request.contours, column=prepared.job.column)
+                                    contours=prepared.request.contours, column=prepared.job.column, guides=prepared.guides)
 
 
 def _write_values(project: StoreProject, prepared: PreparedAdvances, title: str, decided_by: str | None, conn: sqlite3.Connection) -> None:

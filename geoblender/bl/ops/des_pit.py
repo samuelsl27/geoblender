@@ -131,6 +131,8 @@ class _Choices:
     roses: list[tuple[str, str, str]] = field(default_factory=list)
     ramps: list[tuple[str, str, str]] = field(default_factory=list)
     pits: list[tuple[str, str, str]] = field(default_factory=list)
+    advances: list[tuple[str, str, str]] = field(default_factory=list)
+    targets: list[tuple[str, str, str]] = field(default_factory=list)
     text_fields: dict[str, list[tuple[str, str, str]]] = field(default_factory=dict)
     number_fields: dict[str, list[tuple[str, str, str]]] = field(default_factory=dict)
 
@@ -257,6 +259,46 @@ def _chosen_pit(operator: Any) -> str:
     typed = str(getattr(operator, "pit", "")).strip()
     picked = str(getattr(operator, "pit_pick", _NONE))
     return typed or ("" if picked == _NONE else picked)
+
+
+ADVANCE_SEP = "|"
+"""Lo que separa el plan, el frente y el periodo en el identificador de un avance de la lista de «Rampa por guía…» (sus códigos: ``[a-z][a-z0-9_]*``)."""
+ADVANCE_PREFIX = "advance" + ADVANCE_SEP
+"""Lo que lleva delante, en la lista de «Rampa por guía…», el identificador de un avance (``advance|plan|frente|periodo``); el de una corta es su código (``PIT-001``)."""
+
+
+def refresh_advance_list(project: Any) -> None:
+    """Vuelve a leer de ``project`` los avances que ofrece «Rampa por guía…» como destino (spec 032, T31; RF-032-22): cada frente de cada plan de avances del proyecto en cada uno de sus
+    periodos, con los valores de la versión activa (sus nombres: UI-08); sin versión activa o sin planes, «—». Solo lee; si no se puede leer, el error sigue."""
+    from ...reserves import plan_store  # al usarlo: habilitar no carga los avances
+
+    _CHOICES.advances = [(_NONE, NOT_SHOWN, tr("There are no plans of advances with fronts and periods"))]
+    version = scene_versions.active()
+    if version is None:
+        return
+    found: list[tuple[str, str, str]] = []
+    with project.read() as conn:
+        for stored in plan_store.read_plans(conn):
+            plan = plan_store.read_plan(project, stored.code, version=version.uid, conn=conn)
+            if plan is None:
+                continue
+            for front in plan.fronts:
+                for period in plan.periods:
+                    found.append((ADVANCE_PREFIX + ADVANCE_SEP.join((plan.code, front.code, period.code)),
+                                  tr("Advance: {plan} · {front} · {period}", plan=plan.shown, front=front.shown, period=period.shown),
+                                  tr("Front of a plan of advances in one of its periods")))
+    if found:
+        _CHOICES.advances = found
+
+
+def guide_target_items(_self: Any, _context: Any) -> list[tuple[str, str, str]]:
+    """Dónde va una rampa por guía (spec 032, T31; RF-032-22): las cortas calculadas de la versión activa y, detrás, los avances (frente y periodo) de los planes, en **una** lista (el
+    diálogo no gana ninguna fila: a 1,5556 no cabría); sin ninguno, «—». Una lista viva del módulo."""
+    if not _CHOICES.pits:
+        _fixed_choices()
+    found = [item for item in (*_CHOICES.pits, *_CHOICES.advances) if item[0] != _NONE]
+    _CHOICES.targets = found or [(_NONE, NOT_SHOWN, tr("There are no calculated pits in the active version nor plans of advances"))]
+    return _CHOICES.targets
 
 
 def _propose_pit(operator: Any, context: Any) -> None:
@@ -1678,7 +1720,7 @@ GUIDE_RAMP = "geoblender.des_pit_guide_ramp"
 
 
 class GEOBLENDER_OT_des_pit_guide_ramp(_PitRampDialog, DesignCommandAware, ProvenanceAwareOperator, bpy.types.Operator):
-    """Ramp of a pit along a guide drawn in plan: define it with its gradient, landings, turnouts and switchbacks and add it to the pit, which is left out of date until it is recomputed"""
+    """Ramp of a pit along a guide drawn in plan: define it with its gradient, landings, turnouts and switchbacks and add it to the pit or to an advance of a plan, which is left out of date until it is recomputed"""
 
     bl_idname = GUIDE_RAMP
     bl_label = "Guided ramp…"
@@ -1689,7 +1731,8 @@ class GEOBLENDER_OT_des_pit_guide_ramp(_PitRampDialog, DesignCommandAware, Prove
         name="Pit", description="Code or name of the pit of the active version the ramp is added to (empty: the one chosen in the list or the one of the object selected in the 3D view)",
         options=_FIELD)
     pit_pick: EnumProperty(  # type: ignore[valid-type]
-        name="Pit", description="Pit of the active version the ramp is added to, from the calculated ones", items=pit_pick_items, options=_FIELD)
+        name="Pit or advance", description="Pit of the active version, from the calculated ones, or advance of a plan (its front in one of its periods) the ramp is added to",
+        items=guide_target_items, options=_FIELD)
 
     @classmethod
     def poll(cls, context: Any) -> bool:
@@ -1708,7 +1751,13 @@ class GEOBLENDER_OT_des_pit_guide_ramp(_PitRampDialog, DesignCommandAware, Prove
         activa, no se abre: lo dice con su salida (UI-13)."""
         self.ramp_type = design_params.PIT_RAMP_GUIDE
         _propose_pit(self, context)
-        if not [item for item in _CHOICES.pits if item[0] != _NONE]:
+        try:
+            refresh_advance_list(SESSION.project)
+        except (GeoblenderError, sqlite3.Error, OSError, ValueError):
+            LOGGER.debug("No se pudo leer la lista de avances", exc_info=True)
+        pits = [item for item in _CHOICES.pits if item[0] != _NONE]
+        advances = [item for item in _CHOICES.advances if item[0] != _NONE]
+        if not pits and not advances:
             self.report({"ERROR"}, tr("There are no calculated pits in the active version: create one with Design ▸ Pit by benches ▸ New pit…"))
             return {"CANCELLED"}
         if str(self.pit).strip() in {item[0] for item in _CHOICES.pits}:
@@ -1726,12 +1775,15 @@ class GEOBLENDER_OT_des_pit_guide_ramp(_PitRampDialog, DesignCommandAware, Prove
         self._draw_guide(self.layout, with_type=False)
 
     def _draw_pit(self, layout: Any) -> None:
-        layout.prop(self, "pit_pick", text=tr("Pit"), translate=False)
+        """Dónde va la rampa: una corta o (spec 032, T31) un avance de un plan, en una sola lista."""
+        layout.prop(self, "pit_pick", text=tr("Pit or advance"), translate=False)
 
     def execute(self, context: Any) -> set[str]:
         """Crea la rampa por guía (``des.edit_pit_ramps``, como la ventana de las rampas) y **la añade a la corta** (RF-032-02): su código entra en las rampas de la corta (el valor
         ``ramps`` de la entidad, en la versión activa, con la misma fuente y el mismo decisor), que queda **obsoleta con esa causa** hasta «Recalcular lo obsoleto». Antes de
-        escribir nada se mira que la corta existe en la versión activa y que el cambio vale (las reglas de cambiar un parámetro de una entidad); si no, nada se escribe."""
+        escribir nada se mira que la corta existe en la versión activa y que el cambio vale (las reglas de cambiar un parámetro de una entidad); si no, nada se escribe. **Con el
+        destino «Avance de un plan»** (spec 032, T31; RF-032-22), la añade al avance elegido: su código entra en ``res.plan.{p}.ramps.{f}.{i}`` de la versión activa y los avances
+        del plan, si ya están creados, quedan obsoletos con esa causa."""
         from ...design import pit_ramp_def  # al usarlo: habilitar no lo carga (RNF-001-03)
 
         self.ramp_type = design_params.PIT_RAMP_GUIDE
@@ -1741,7 +1793,11 @@ class GEOBLENDER_OT_des_pit_guide_ramp(_PitRampDialog, DesignCommandAware, Prove
             self.report({"ERROR"}, blocked or tr("Choose the active version first: Project ▸ Versions ▸ Active version"))
             return {"CANCELLED"}
         try:
-            pit = _guide_pit(project, version, _pit_of(_chosen_pit(self), context))
+            chosen = _chosen_pit(self)
+            if chosen.startswith(ADVANCE_PREFIX):
+                target: Any = _guide_advance(project, version, chosen.removeprefix(ADVANCE_PREFIX))
+            else:
+                target = _guide_pit(project, version, _pit_of(_chosen_pit(self), context))
         except (GeoblenderError, sqlite3.Error, OSError, ValueError) as exc:
             self.report({"ERROR"}, design_error_text(exc))
             return {"CANCELLED"}
@@ -1759,9 +1815,15 @@ class GEOBLENDER_OT_des_pit_guide_ramp(_PitRampDialog, DesignCommandAware, Prove
         if done != {"FINISHED"} or not attached:
             return done
         try:
-            text = _add_ramp_to_pit(project, version, pit, attached[0], self)
+            if isinstance(target, _GuideAdvance):
+                text = _add_ramp_to_advance(project, version, target, attached[0], self)
+            else:
+                text = _add_ramp_to_pit(project, version, target, attached[0], self)
         except (GeoblenderError, sqlite3.Error, OSError, ValueError) as exc:
-            self.report({"ERROR"}, tr("The ramp is saved, but it could not be added to the pit «{pit}»: {error}", pit=pit.name, error=design_error_text(exc)))
+            if isinstance(target, _GuideAdvance):
+                self.report({"ERROR"}, tr("The ramp is saved, but it could not be added to the advance «{advance}»: {error}", advance=target.name, error=design_error_text(exc)))
+            else:
+                self.report({"ERROR"}, tr("The ramp is saved, but it could not be added to the pit «{pit}»: {error}", pit=target.name, error=design_error_text(exc)))
             return {"CANCELLED"}
         self.report({"INFO"}, text)
         return {"FINISHED"}
@@ -1817,6 +1879,62 @@ def _add_ramp_to_pit(project: Any, version: Any, pit: _GuidePit, code: str, dial
         ui_provenance.redraw()
     parameter_changed(project, pit.key, version.uid)
     return tr("The guided ramp «{code}» is added to the pit «{pit}»: the pit is out of date until «Recompute the stale results»", code=code, pit=pit.name)
+
+
+@dataclass(frozen=True)
+class _GuideAdvance:
+    """El avance al que se añade una rampa por guía (spec 032, T31): el plan, el frente y el periodo (sus códigos), su nombre para una persona y la clave de sus rampas."""
+
+    plan: str
+    front: str
+    period: str
+    name: str
+    key: str
+
+
+def _guide_advance(project: Any, version: Any, ref: str) -> _GuideAdvance:
+    """El avance ``ref`` (``plan|frente|periodo``) de un plan del proyecto con los valores de la versión activa ``version``. :class:`ValueError` con su causa si no lo es (solo lee)."""
+    from ...reserves import params as res_params  # al usarlo: habilitar no carga los avances
+    from ...reserves import plan_store
+
+    parts = str(ref).split(ADVANCE_SEP)
+    plan = plan_store.read_plan(project, parts[0], version=version.uid) if len(parts) == 3 else None
+    if plan is not None:
+        front = next((item for item in plan.fronts if item.code == parts[1]), None)
+        period = next((item for item in plan.periods if item.code == parts[2]), None)
+        if front is not None and period is not None:
+            return _GuideAdvance(plan.code, front.code, period.code, f"{plan.shown} · {front.shown} · {period.shown}", res_params.ramps_key(plan.code, front.code, period.code))
+    raise ValueError(tr("Choose the advance of a plan of advances: its front and its period"))
+
+
+def _add_ramp_to_advance(project: Any, version: Any, advance: _GuideAdvance, code: str, dialog: Any) -> str:
+    """Añade la rampa ``code`` a las rampas del avance ``advance`` en la versión ``version`` (``res.plan.{p}.ramps.{f}.{i}``, los códigos separados por comas, en su orden) con la fuente,
+    el decisor y el motivo del diálogo ``dialog``, y hace lo que sigue a cambiar un parámetro (las reglas antes de escribir, Ctrl+Z que no lo deshace, los indicadores): los avances
+    del plan, si están creados, quedan obsoletos con esa causa (RF-032-02, RF-032-22, RF-015-16). Devuelve lo que se dice; si ya la tenía, no escribe nada."""
+    from ...reserves import plan_model  # al usarlo: habilitar no carga los avances
+    from .core_provenance import check_parameter_change, parameter_changed
+
+    store = ParameterStore(project)
+    with project.read() as conn:
+        record = store.get(advance.key, version=version.uid, conn=conn)
+    held = list(plan_model.ramp_codes(None if record is None else record.value))
+    if code in held:
+        return tr("The advance «{advance}» already has the ramp «{code}»", advance=advance.name, code=code)
+    value = ", ".join([*held, code])
+    who = str(dialog.decided_by).strip() or str(project.session.user_host)
+    source = str(dialog.source).strip() or who
+    reason = str(dialog.reason).strip() or tr("Guided ramp «{code}» added to the advance «{advance}»", code=code, advance=advance.name)
+    check_parameter_change(project, advance.key, value, version.uid)
+    with project.write_transaction() as conn:
+        if store.get(advance.key, version=version.uid, conn=conn) is None:
+            store.create(conn, advance.key, value, kind="ADOPTADO", source=source, source_kind="person", decided_by=who, reason=reason, version=version.uid)
+        else:
+            store.change(conn, advance.key, value=value, kind="ADOPTADO", source=source, source_kind="person", decided_by=who, reason=reason, version=version.uid)
+    undo_watch.record(UndoKind.PARAMETER, advance.key)  # Ctrl+Z no lo deshace
+    if ui_provenance.refresh(force=True):
+        ui_provenance.redraw()
+    parameter_changed(project, advance.key, version.uid)
+    return tr("The guided ramp «{code}» is added to the advance «{advance}»: its advances are out of date until «Recompute the stale results»", code=code, advance=advance.name)
 
 
 # --- Expandir banco… (T32b; HU-018-2; RF-018-22, RF-018-23, RF-018-34, RF-015-28; plan 018 §5.3.3) -----------------------------------------------------

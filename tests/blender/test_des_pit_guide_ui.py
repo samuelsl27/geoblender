@@ -16,6 +16,8 @@ Sin proyecto (lo barato, en el «verde»; lo que escribe en un proyecto, en ``mi
   lo tecleado y la forma.
 - RF-032-25, UI-10 (f): la barra de estado dice la rampa por guía que se inserta, cuál de cuántas y su avance, con «Esc: cancelar».
 - RF-032-24, UI-36 (g): la ficha de una corta lleva el botón «Añadir rampa por guía…» con su código; «Elemento activo» no lo enseña como texto.
+- RF-032-22 (spec 032, T31) (h): «Rampa por guía…» añade la rampa a una corta **o a un avance de un plan**: la misma lista («Corta o avance»), con las cortas y detrás los avances
+  (sin ninguna fila más: con una, a 1,5556 ya no cabía, 645 px × 1,5556 > 1.001); el avance elegido se lee del plan y la rampa se añade a la clave de sus rampas.
 
 Se ejecuta con ``tools/run_blender_tests.py``.
 """
@@ -114,6 +116,7 @@ class PitGuideDialogTest(unittest.TestCase):
             for name in decimals:
                 self.assertEqual(rna.properties[name].type, "STRING", name)
         self.assertIn("pit_pick", bpy.ops.geoblender.des_pit_guide_ramp.get_rna_type().properties.keys())
+
         self.assertFalse(bpy.ops.geoblender.des_pit_guide_ramp.poll())
         for cls in (self.cls, self.des_pit.GEOBLENDER_OT_des_save_pit_ramp):  # principio 10: todo texto de las dos órdenes tiene su español
             texts = {cls.__doc__.strip()}
@@ -280,6 +283,48 @@ class PitGuideDialogTest(unittest.TestCase):
         with mock.patch.object(self.des_panels, "entity_lines", return_value=SimpleNamespace(lines=tuple(lines))):
             shown = self.des_panels.entity_object_lines(None, SimpleNamespace(geoblender=SimpleNamespace(dataset_uid="x")))
         self.assertNotIn(self.des_panels.ROW_GUIDE_RAMP, [line.kind for line in shown])
+
+    # --- (h) El destino «Avance de un plan» (spec 032, T31) ---------------------------------------------------------------------------------------
+
+    def test_h_the_ramp_goes_to_the_advance_of_a_plan(self) -> None:
+        """RF-032-22, RF-032-02 (spec 032, T31): el avance elegido (``plan|frente|periodo``) se lee del plan con los valores de la versión activa y su clave es la de sus rampas; uno que
+        el plan no tiene es un rechazo con su causa. Añadir la rampa escribe en esa clave de la versión los códigos que tenía y el nuevo, en su orden, tras las reglas de cambiar un
+        parámetro, y lo anuncia (los avances quedan obsoletos con esa causa); si ya la tenía, no escribe nada."""
+        res_model, plan_store = _module("reserves.plan_model"), _module("reserves.plan_store")
+        core_provenance = _module("bl.ops.core_provenance")
+        choices = self.des_pit._CHOICES
+        self.addCleanup(setattr, choices, "pits", list(choices.pits))
+        self.addCleanup(setattr, choices, "advances", list(choices.advances))
+        choices.pits = [("PIT-001", "CORTA (PIT-001)", "Pit of the active version")]
+        choices.advances = [(self.des_pit.ADVANCE_PREFIX + "cantera|f1|a1", "Avance: Cantera · F1 · A1", "Front of a plan of advances in one of its periods")]
+        self.assertEqual([item[0] for item in self.des_pit.guide_target_items(None, None)], ["PIT-001", "advance|cantera|f1|a1"])
+        self.assertEqual(self.cls.__annotations__["pit_pick"].keywords["items"], self.des_pit.guide_target_items)
+        choices.pits, choices.advances = [(self.des_pit._NONE, "—", "")], []
+        self.assertEqual([item[0] for item in self.des_pit.guide_target_items(None, None)], [self.des_pit._NONE])
+        front = res_model.Front("f1", "F1", ("A",), "azimuth", 90.0, None, "p", "final", "arranque", {"a1": 100.0})
+        plan = res_model.Plan("cantera", "Cantera", periods=(res_model.Period("a1", "A1", "years", years=1.0),), fronts=(front,))
+        version = SimpleNamespace(uid="uid-v01", code="V01")
+        with mock.patch.object(plan_store, "read_plan", return_value=plan):
+            found = self.des_pit._guide_advance(None, version, "cantera|f1|a1")
+            with self.assertRaises(ValueError):
+                self.des_pit._guide_advance(None, version, "cantera|f9|a1")
+        self.assertEqual((found.key, found.name), ("res.plan.cantera.ramps.f1.a1", "Cantera · F1 · A1"))
+        store = mock.MagicMock()
+        store.get.return_value = SimpleNamespace(value="rampa_a")
+        project = mock.MagicMock()
+        project.session.user_host = "persona@equipo"
+        dialog = SimpleNamespace(decided_by="", source="", reason="")
+        with mock.patch.object(self.des_pit, "ParameterStore", return_value=store), mock.patch.object(core_provenance, "check_parameter_change") as check,                 mock.patch.object(core_provenance, "parameter_changed") as changed, mock.patch.object(self.des_pit.undo_watch, "record"),                 mock.patch.object(self.des_pit.ui_provenance, "refresh", return_value=False):
+            text = self.des_pit._add_ramp_to_advance(project, version, found, "rampa_b", dialog)
+            check.assert_called_once_with(project, found.key, "rampa_a, rampa_b", "uid-v01")
+            store.change.assert_called_once()
+            self.assertEqual((store.change.call_args.args[1], store.change.call_args.kwargs["value"], store.change.call_args.kwargs["version"]),
+                             (found.key, "rampa_a, rampa_b", "uid-v01"))
+            changed.assert_called_once_with(project, found.key, "uid-v01")
+            self.assertIn("Cantera · F1 · A1", text)
+            again = self.des_pit._add_ramp_to_advance(project, version, found, "rampa_a", dialog)
+            self.assertEqual(store.change.call_count, 1)
+            self.assertIn("ya tiene", again)
 
 
 if __name__ == "__main__":

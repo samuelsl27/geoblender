@@ -149,7 +149,7 @@ def recompute_advances(request: RecomputeRequest, *, budget_s: float = STEP_BUDG
     wanted = declared.advances_settings(
         code=asked.plan, name=title, partition=asked.partition, start=asked.start, restored=asked.restored, start_field=asked.start_field, contours=asked.contours,
         contour_front_field=asked.contour_front_field, contour_period_field=asked.contour_period_field, magnitude=prepared.plan.effective_magnitude, sha256=dict(prepared.sha256),
-        point_scale=prepared.job.point_scale, fixed=fixed_settings(prepared.hand_fixed))
+        point_scale=prepared.job.point_scale, fixed=fixed_settings(prepared.hand_fixed), ramp_names=prepared.ramp_names)
     handle = begin_operation(project, declared.ADVANCES, executor=Executor.BLENDER, settings=wanted, inputs=_inputs(project, prepared), params=declared.advances_params(prepared.keys),
                              group_uid=request.group_uid, supersedes=request.operation_uid, version=prepared.version.uid)
     return handle, _recompute_steps(project, handle, prepared, steps, title)

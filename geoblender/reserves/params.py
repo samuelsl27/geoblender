@@ -110,6 +110,7 @@ __all__ = [
     "period_key",
     "phase_key",
     "plan_key",
+    "ramps_key",
     "share_key",
     "swell_key",
 ]
@@ -249,6 +250,8 @@ _022_D5 = "Spec 022, D-5: 0,5 % del objetivo de cada periodo; sin confirmar (Sam
 _022_D19 = ("Spec 022, D-19: 365,25 días por año para las fechas de fin y las duraciones en años (t/año no se convierte a días: "
             "core/units.py); sin confirmar (Samuel, IMGA, 26/11/2026)")
 _022_D7 = "Spec 022, D-7 y D-18: sin valor por defecto; lo declara una persona (Samuel, IMGA, 26/11/2026)"
+_032_RAMPS = ("Spec 032, RF-032-22 (DIFF-022j de la 022, aprobada con D-12): las rampas por guía del frente en el periodo, por los códigos de sus "
+              "definiciones de rampa (des_pit_ramp), separados por comas; sin valor, ninguna; las añade «Rampa por guía…» (Samuel, IMGA, 02/12/2026)")
 _022_ZREF = ("Plan 022 §5.2.2 y P-6: la cota de referencia del frente es CALCULADA (el ancla por encima del máximo de la partida "
              "en su dominio); este valor, sin él, es esa y, con él, la que fija una persona (Samuel, IMGA, 26/11/2026)")
 
@@ -393,8 +396,11 @@ PLAN_FAMILIES: tuple[ParamFamily, ...] = (
     # El reparto de un frente en un periodo (RF-022-10)
     _plan_family("res.plan.{p}.share.{f}.{i}", "float", "%", None, 0.0, 100.0, ("RF-022-10",), _022_PLAN,
                  "Share of the front in the period"),
+    # Las rampas por guía de un frente en un periodo (spec 032, T31; RF-032-22 con la DIFF-022j): un texto con los códigos de sus definiciones
+    _plan_family("res.plan.{p}.ramps.{f}.{i}", "text", "-", None, None, None, ("RF-022-11", "RF-032-22"), _032_RAMPS,
+                 "Guided ramps of the front in the period"),
 )
-"""Las 26 familias de versión de la spec 022 (plan 022 §5.2.2), en su orden. Van aparte de :data:`FAMILIES` (las de la 011); ``bl`` las registra junto a ellas."""
+"""Las 27 familias de versión de la spec 022 (plan 022 §5.2.2) en su orden: las 26 de la 022 y, la última, la de las rampas por guía de un avance (spec 032, T31; DIFF-022j). Van aparte de :data:`FAMILIES` (las de la 011); ``bl`` las registra junto a ellas."""
 
 
 def _code(code: object, what: str) -> str:
@@ -436,6 +442,12 @@ def front_key(plan: str, front: str, param: FrontParam | str) -> str:
 def share_key(plan: str, front: str, period: str) -> str:
     """La clave del reparto (%) del frente ``front`` en el periodo ``period`` del plan ``plan`` (``res.plan.plan_1.share.oeste.a1``)."""
     return f"res.plan.{_code(plan, 'del plan')}.share.{_code(front, 'del frente')}.{_code(period, 'del periodo')}"
+
+
+def ramps_key(plan: str, front: str, period: str) -> str:
+    """La clave de las rampas por guía (spec 032, T31; RF-032-22) del frente ``front`` en el periodo ``period`` del plan ``plan`` (``res.plan.plan_1.ramps.oeste.a1``): un texto con los códigos de
+    sus definiciones de rampa (``des_pit_ramp``) separados por comas, en su orden; sin valor, ninguna."""
+    return f"res.plan.{_code(plan, 'del plan')}.ramps.{_code(front, 'del frente')}.{_code(period, 'del periodo')}"
 
 
 def check_value(key: str, value: object) -> ParamValue | None:

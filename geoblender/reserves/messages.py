@@ -759,6 +759,14 @@ CATALOG: tuple[Message, ...] = (
         "warning",
     ),
     Message(
+        "res.advance_ramp_off_target",
+        "The guided ramp «{ramp}» of the advance «{advance}» cuts {value} m³ more than the front: with it the advance reaches {reached} {unit} against a target of {target} {unit} "
+        "({diff} %), outside the calibration tolerance of {tolerance} %; the front is not recalibrated: move the ramp to another advance or change the plan.",
+        "La rampa por guía «{ramp}» del avance «{advance}» desmonta {value} m³ de más: con ella el avance alcanza {reached} {unit} frente a un objetivo de {target} {unit} "
+        "({diff} %), fuera de la tolerancia de calibración del {tolerance} %; el frente no se recalibra: lleve la rampa a otro avance o cambie el plan.",
+        "warning",
+    ),
+    Message(
         "res.advance_capacity_deficit",
         "In the period «{period}» the swollen waste, {waste} m³, passes the capacity of the fill and the dump, "
         "{capacity} m³: deficit of {value} m³. The plan can still be created.",
@@ -1017,6 +1025,20 @@ CATALOG: tuple[Message, ...] = (
         "res.plan_share_period_unknown",
         "the front «{item}» has a share in the period «{code}», which the plan does not have",
         "el frente «{item}» tiene un reparto en el periodo «{code}», que el plan no tiene",
+        "note",
+    ),
+    Message(
+        "res.plan_ramp_period_unknown",
+        "the front «{item}» has guided ramps in the period «{code}», which the plan does not have",
+        "el frente «{item}» tiene rampas por guía en el periodo «{code}», que el plan no tiene",
+        "note",
+    ),
+    Message(
+        "res.plan_ramp_repeated",
+        "the guided ramp «{code}» of the front «{item}» is also in another advance: a guided ramp belongs to one advance (bring it to the next one with «Bring the roads "
+        "to the next advance…», which copies it with another code)",
+        "la rampa por guía «{code}» del frente «{item}» está también en otro avance: una rampa por guía es de un solo avance (llévela al siguiente con «Traer las "
+        "pistas al avance siguiente…», que la copia con otro código)",
         "note",
     ),
     Message(

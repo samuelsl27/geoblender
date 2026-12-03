@@ -10,7 +10,9 @@ la escombrera declarados y la restaurada; las bases y los espesores de la column
 (:func:`~reserves.advance_recompute.fixed_from_settings`).
 
 **Se comprueba que lo congelado es lo que leyó la operación**: los hashes de contenido de sus ajustes (el plan, la partición, cada superficie, cada arranque, los contornos, la columna y los avances fijados a
-mano): ``ValueError`` con el nombre de lo que difiere. **Los K no están**: no son parámetros de ``res.advances`` (P-8) y la reproducción no pesa (``with_tonnage`` falso), así que no los necesita.
+mano): ``ValueError`` con el nombre de lo que difiere. **Las rampas por guía de sus avances** (spec 032, T31) se leen de sus parámetros congelados (``des.pitramp.{q}.*`` y el perfil
+de pista), del nombre de cada una que anotó la operación (``ramp_names``) y de la capa de cada guía congelada (``ADVANCE_GUIDE_ROLE``), con el mismo código que al preparar
+(``advance_store.read_advance_ramps``). **Los K no están**: no son parámetros de ``res.advances`` (P-8) y la reproducción no pesa (``with_tonnage`` falso), así que no los necesita.
 Python puro con numpy (nivel 9).
 """
 
@@ -167,6 +169,7 @@ def frozen_advances_units(request: ReproduceRequest, *, crs: CrsRef, vertical: V
                                                                                    contour_front_field=asked.contour_front_field, contour_period_field=asked.contour_period_field), plan)
     by_hand = advance_store.merge_fixed((), fixed_from_settings(settings, plan))
     starts = {front.code: advance_store._start_xy(layers[str(front.start)][0], layers[str(front.start)][1], front, asked.start_field) for front in plan.fronts}
+    ramps, _ramp_keys, guides, ramp_names = advance_store.read_advance_ramps(plan, lambda: _ramp_source(request, settings))
     yield
     column: MaterialColumn | None = None
     column_sources: dict[str, SurfaceSource] = {}
@@ -193,7 +196,7 @@ def frozen_advances_units(request: ReproduceRequest, *, crs: CrsRef, vertical: V
     job = AdvanceJob(plan, grid, arrays["start"], phases, fronts, fills, arrays.get("restored"), advance_store.merge_fixed(contours, by_hand), column,
                      {unit.code: base_arrays[base_role(unit.code)] for unit in (column.units if column else ()) if base_role(unit.code) in base_arrays},
                      {unit.code: base_arrays[thickness_role(unit.code)] for unit in (column.units if column else ()) if thickness_role(unit.code) in base_arrays},
-                     column_params, min_thickness, presence, face_tolerance, settings.get("point_scale"))
+                     column_params, min_thickness, presence, face_tolerance, settings.get("point_scale"), ramps)
     found = advance_store._hashes(plan, phases, names, arrays, grid, starts, contours, column, base_arrays)
     if by_hand:
         found["hand_fixed"] = advance_store.contours_sha256(by_hand)
@@ -205,4 +208,19 @@ def frozen_advances_units(request: ReproduceRequest, *, crs: CrsRef, vertical: V
     yield
     return PreparedAdvances(  # type: ignore[return-value]
         asked, None, job, MappingProxyType({START: start_source, **column_sources}), MappingProxyType(dict(names)), partition_item.name, (), MappingProxyType({}), MappingProxyType(found),  # type: ignore[arg-type]
-        MappingProxyType({}), warnings, crs.epsg, stages_tolerance, by_hand)
+        MappingProxyType({}), warnings, crs.epsg, stages_tolerance, by_hand, None, guides, MappingProxyType(ramp_names))
+
+
+def _ramp_source(request: ReproduceRequest, settings: Mapping[str, Any]) -> Any:
+    """Lo congelado de las rampas por guía de los avances (``design.pit_guide_front.FrozenRampSource``): los parámetros congelados, el nombre de cada rampa de los ajustes y la capa de cada
+    guía de las entradas congeladas con el papel :data:`~reserves.provenance.ADVANCE_GUIDE_ROLE`, por su nombre."""
+    from ..design.pit_guide_front import FrozenRampSource  # solo con rampas por guía
+
+    def guide_layer(name: str) -> Any:
+        found = [item for item in request.inputs if item.role == declared.ADVANCE_GUIDE_ROLE and item.name == name]
+        if len(found) != 1:
+            raise ValueError(f"lo congelado no tiene la capa de la guía «{name}»")
+        return _read(found[0], read_features)
+
+    names = settings.get("ramp_names")
+    return FrozenRampSource({key: _value(request, key) for key in request.params}, names if isinstance(names, Mapping) else {}, guide_layer)

@@ -121,7 +121,7 @@ class BalanceFamiliesTest(unittest.TestCase):
         found = core_params.definition(key)
         self.assertEqual((found.key, found.unit, found.default), (key, "m3", None))
         self.assertIn("plan_a", core_params.parameter_label(key))
-        self.assertEqual(core_params.unregister_families("res"), 5 + 26 + 2)
+        self.assertEqual(core_params.unregister_families("res"), 5 + 27 + 2)  # la 27.ª de la 022: las rampas por guía de un avance (spec 032, T31)
         self.assertEqual(core_params.unregister_definitions("res"), 4)
         self.assertEqual(dict(core_params.FAMILIES), before_families)
         self.assertEqual(dict(core_params.DEFINITIONS), before_definitions)

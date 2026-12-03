@@ -355,7 +355,7 @@ class PhasesAndAdvancesCardTest(unittest.TestCase):
             with self.subTest(family=family.pattern):
                 self.assertIn(family.pattern, named)
         self.assertEqual(len(provenance.PLAN_FIGURES), 20)
-        self.assertEqual(len(params.PLAN_FAMILIES), 26)
+        self.assertEqual(len(params.PLAN_FAMILIES), 27)  # las 26 de la 022 y las rampas por guía de un avance (spec 032, T31)
 
     def test_data_dependencies_and_measures_of_the_022_are_told(self) -> None:
         """RF-022-25, 26; RNF-022-01 a 06 (plan 022 §2, §5.2.3, §7.3; ADR-0034; T45): los datos que posee (sin el ``res_phase`` previsto), de qué ``design`` depende, lo que

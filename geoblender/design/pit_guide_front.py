@@ -33,26 +33,38 @@ excavación del avance, ``design.advance_surface``: la escalera rígida de su pe
 Lo que da (:class:`GuidedFront`): la superficie con las rampas (la rejilla entera, nueva y de solo lectura) y cada rampa (:class:`FrontGuided`)
 con su eje y su banda como ``RampPath``. **Nada se escribe** y ninguna entrada se modifica; cerrar el generador a mitad no deja nada. Python
 puro (nivel 8), con numpy.
+
+**Leer la rampa de un avance** (spec 032, T31; RF-032-02, 21 y 22): una rampa de un avance es **la misma definición** que la de una corta (la fila de
+``des_pit_ramp`` y sus valores ``des.pitramp.{q}.*``, de tipo ``guide``); el plan de avances nombra por avance los códigos de las suyas
+(``res.plan.{p}.ramps.{f}.{i}``, de ``reserves``). :func:`read_front_ramps` las lee como ``pit_store._ramps`` lee las de una corta —el tipo, la pendiente,
+el perfil de pista y, de los suyos, los que tienen valor; ``pit_ramp_def.check_ramp`` con la pendiente máxima de su perfil— de una :class:`RampSource`:
+:class:`ProjectRampSource` (lo vivo de una versión: lo que lee una operación que empezara ahora; la capa de la guía la lee quien llama, con sus
+comprobaciones) o :class:`FrozenRampSource` (lo congelado de una operación: reproducir sin proyecto), y da las :class:`FrontRamp` con **las claves que
+lee** (las de cada rampa y las de su perfil de pista, sin la clase normativa: los parámetros de la operación) y **las capas de sus guías** (sus
+entradas). Así no sabe de planes, periodos ni frentes: quien llama dice el lugar (``place``) y el campo de los rechazos.
 """
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from types import MappingProxyType
+from typing import Any, Protocol
 
 import numpy as np
 
 from ..core.project.model import Progress
 from ..gis.grid import Grid
 from ..gis.masks.compile import STEP_BUDGET_S
+from ..gis.messages import GisError
 from ..gis.vector import FeatureLayer
 from . import pipeline, road_profiles
 from .envelopes import SlopeField, exact_steps
 from .messages import DesignError
 from .model import Direction
-from .params import PitRampParam, pitramp_key
+from .params import PITRAMP_GUIDE_ONLY, PitRampParam, RoadProfileParam, pitramp_key, road_profile_key
 from .pit_guide import Guide, read_guide
 from .pit_guide_axis import (
     REACH_EXTRA_M,
@@ -75,10 +87,11 @@ from .pit_guide_insert import Inserted, insert_steps
 from .pit_guide_report import FIGURE_KEYS, FILL_TOLERANCE_M, BenchVolumes, axis_figures, check, crown_setback_m, ramp_volumes
 from .pit_guide_store import ramp_path
 from .pit_model import Finding, RampPath
-from .pit_ramp_def import PIT_RAMP_GUIDE, PitRampDef, guide_values
+from .pit_ramp_def import PIT_RAMP_GUIDE, PitRampDef, check_ramp, guide_values
 from .road_profiles import RoadProfile
 
-__all__ = ["FACE_TOL_M", "PHASE", "FrontGuided", "FrontRamp", "GuidedFront", "front_face", "front_steps"]
+__all__ = ["FACE_TOL_M", "PHASE", "READ_COMMON", "FrontGuided", "FrontRamp", "FrozenRampSource", "GuidedFront", "ProjectRampSource", "RampSource", "RampsRead", "front_face",
+           "front_steps", "read_front_ramps"]
 
 PHASE = "pit_guide_front"
 """La fase de los pasos de las rampas por guía de un frente."""
@@ -357,3 +370,162 @@ def front_steps(surface: np.ndarray, grid: Grid, ramps: Sequence[FrontRamp], *, 
     result = np.array(current, dtype=np.float64)
     result.flags.writeable = False
     return GuidedFront(result, tuple(done))
+
+
+# --- Leer la rampa de un avance (spec 032, T31) -----------------------------------------------------------------------------
+
+
+READ_COMMON: tuple[PitRampParam, ...] = (PitRampParam.TYPE, PitRampParam.GRADIENT, PitRampParam.ROAD_PROFILE)
+"""Los valores de la 018 que lee también una rampa por guía (como ``pit_store._GUIDE_COMMON``): el tipo, la pendiente y el perfil de pista."""
+_ROAD_READ: tuple[RoadProfileParam, ...] = tuple(item for item in RoadProfileParam if item is not RoadProfileParam.CLASS)
+"""Los valores del perfil de pista que son parámetros de la operación: los 14 menos su clase normativa (como ``provenance.pit_params``)."""
+
+
+class RampSource(Protocol):
+    """De dónde se lee una rampa de un avance: los nombres de las definiciones de rampa (código → nombre), los valores resueltos de unas claves (``None``: sin valor),
+    el perfil de pista de un código (``None`` si no existe), los nombres de los perfiles de pista (código → nombre) y la capa de entidades de una guía por su nombre (``ValueError`` o ``GisError`` si no lo es)."""
+
+    def ramp_names(self) -> Mapping[str, str]: ...
+
+    def values(self, keys: Sequence[str]) -> Mapping[str, Any]: ...
+
+    def road_profile(self, code: str) -> RoadProfile | None: ...
+
+    def road_names(self) -> Mapping[str, str]: ...
+
+    def guide_layer(self, name: str) -> FeatureLayer: ...
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class RampsRead:
+    """Las rampas de un avance leídas (:func:`read_front_ramps`): las :class:`FrontRamp` en su orden, las claves de los parámetros que se leyeron (``keys``, sin repetir) y los
+    nombres de las capas de sus guías (``layers``, sin repetir: entradas de la operación)."""
+
+    ramps: tuple[FrontRamp, ...] = ()
+    keys: tuple[str, ...] = ()
+    layers: tuple[str, ...] = ()
+
+
+def read_front_ramps(codes: Sequence[str], source: RampSource, *, place: str, field: str) -> RampsRead:
+    """Las rampas por guía de códigos ``codes`` (en su orden, sin repetir) de ``source`` (véase el módulo). Los rechazos (``DesignError``), con el lugar ``place`` (el avance,
+    para una persona) y el campo ``field`` (la clave del plan que las nombra): un código que no es una definición de rampa (``des.pit_guide_advance_ramp_unknown``), una que no es
+    por guía (``des.pit_guide_advance_ramp_type``), un perfil de pista que la versión no tiene (``des.pit_guide_advance_road_unknown``), un valor que falta o está fuera de rango y la
+    pendiente por encima de la máxima del perfil (los de ``check_ramp``) y la capa de la guía que no está (``des.pit_guide_layer_unknown``)."""
+    if not codes:
+        return RampsRead()
+    names = dict(source.ramp_names())
+    found: list[FrontRamp] = []
+    keys: list[str] = []
+    layers: dict[str, FeatureLayer] = {}
+    for code in dict.fromkeys(codes):
+        if code not in names:
+            raise DesignError("des.pit_guide_advance_ramp_unknown", obj=place, field=field, value=code, place=place, ramps=", ".join(names.values()) or "—")
+        name = names[code]
+        type_key = pitramp_key(code, PitRampParam.TYPE)
+        if source.values([type_key]).get(type_key) != PIT_RAMP_GUIDE:
+            raise DesignError("des.pit_guide_advance_ramp_type", obj=place, field=field, value=code, place=place, ramp=name)
+        read = (*READ_COMMON, *PITRAMP_GUIDE_ONLY)
+        resolved = source.values([pitramp_key(code, param) for param in read])
+        values = {param.value: resolved.get(pitramp_key(code, param)) for param in read}
+        wanted = values.get(PitRampParam.ROAD_PROFILE.value)
+        road = source.road_profile(wanted) if isinstance(wanted, str) and wanted else None
+        if isinstance(wanted, str) and wanted and road is None:
+            raise DesignError("des.pit_guide_advance_road_unknown", obj=place, field=pitramp_key(code, PitRampParam.ROAD_PROFILE), value=wanted, place=place, ramp=name,
+                              profiles=", ".join(source.road_names().values()) or "—")
+        ramp = check_ramp(name, code, values, max_gradient_pct=1.0 if road is None else road.max_gradient_pct, road_profile_name="" if road is None else road.name)
+        assert road is not None  # check_ramp rechaza la rampa sin perfil de pista
+        layer_name = guide_values(ramp).guide.layer
+        if layer_name not in layers:
+            try:
+                layers[layer_name] = source.guide_layer(layer_name)
+            except (ValueError, GisError):
+                raise DesignError("des.pit_guide_layer_unknown", obj=f"Rampa «{name}»", field=pitramp_key(code, PitRampParam.GUIDE), value=layer_name, profile=name,
+                                  layer=layer_name) from None
+        found.append(FrontRamp(ramp, layers[layer_name], layer_name, road))
+        keys += [pitramp_key(code, param) for param in READ_COMMON]
+        keys += [pitramp_key(code, param) for param in PITRAMP_GUIDE_ONLY if getattr(ramp, param.value) is not None]  # leer uno sin fila la crearía «sin confirmar»
+        keys += [road_profile_key(road.code, param) for param in _ROAD_READ]
+    return RampsRead(tuple(found), tuple(dict.fromkeys(keys)), tuple(layers))
+
+
+class ProjectRampSource:
+    """:class:`RampSource` de lo vivo de la versión ``version_uid`` de ``project`` (lo que lee una operación que empezara ahora: versión → proyecto → valor por defecto de su
+    definición; nada se escribe); la capa de una guía, con ``guide_layer`` (la lee quien llama, con sus comprobaciones: el CRS)."""
+
+    def __init__(self, project: Any, version_uid: str, guide_layer: Callable[[str], FeatureLayer]) -> None:
+        self._project = project
+        self._version = version_uid
+        self._guide_layer = guide_layer
+
+    def ramp_names(self) -> Mapping[str, str]:
+        from .pit_ramp_def import read_ramps  # al usarlo: el plan sin rampas por guía no lo carga
+
+        with self._project.read() as conn:
+            return {item.code: item.name for item in read_ramps(conn)}
+
+    def values(self, keys: Sequence[str]) -> Mapping[str, Any]:
+        from ..core.params import PROJECT_SCOPE, VERSION_SCOPE, ParameterStore, definition
+
+        wanted = list(dict.fromkeys(keys))
+        with self._project.read() as conn:
+            found = ParameterStore(self._project).resolve_many(conn, wanted, (VERSION_SCOPE, PROJECT_SCOPE), version=self._version) if wanted else {}
+        values: dict[str, Any] = {}
+        for key in wanted:
+            resolved = found.get(key)
+            if resolved is not None:
+                values[key] = None if resolved.value_json is None else json.loads(resolved.value_json)
+            else:
+                declared = definition(key)
+                values[key] = None if declared is None else declared.default
+        return values
+
+    def road_profile(self, code: str) -> RoadProfile | None:
+        stored_by_code = self._stored()
+        if code not in stored_by_code:
+            return None
+        keys = [road_profile_key(code, param) for param in RoadProfileParam]
+        return road_profiles.road_profiles_from(self.values(keys), (code,), stored_by_code)[code]
+
+    def road_names(self) -> Mapping[str, str]:
+        return self._stored()
+
+    def _stored(self) -> dict[str, str]:
+        with self._project.read() as conn:
+            stored = road_profiles.read_profiles(conn)
+        road_profiles.check_names(stored)
+        return {item.code: item.name for item in stored}
+
+    def guide_layer(self, name: str) -> FeatureLayer:
+        return self._guide_layer(name)
+
+
+class FrozenRampSource:
+    """:class:`RampSource` de lo **congelado** de una operación (reproducir sin proyecto): sus parámetros congelados (``values``: clave → valor), el nombre de cada rampa que anotó
+    en sus ajustes (``names``; el código, la que no lo tiene) y la capa de cada guía de sus entradas congeladas (``guide_layer``)."""
+
+    def __init__(self, values: Mapping[str, Any], names: Mapping[str, str], guide_layer: Callable[[str], FeatureLayer]) -> None:
+        self._values = dict(values)
+        prefix = "des.pitramp."
+        codes = {key[len(prefix):].rsplit(".", 1)[0] for key in self._values if key.startswith(prefix)}
+        self._names = {code: str(names.get(code, code)) for code in sorted(codes)}
+        self._guide_layer = guide_layer
+
+    def ramp_names(self) -> Mapping[str, str]:
+        return dict(self._names)
+
+    def values(self, keys: Sequence[str]) -> Mapping[str, Any]:
+        return {key: self._values.get(key) for key in keys}
+
+    def road_profile(self, code: str) -> RoadProfile | None:
+        from .road_store import frozen_profile  # al usarlo: reproducir unos avances sin rampas por guía no carga las pistas
+
+        if not any(key.startswith(f"des.roadprofile.{code}.") for key in self._values):
+            return None
+        return frozen_profile(self._values, code)
+
+    def road_names(self) -> Mapping[str, str]:
+        prefix = "des.roadprofile."
+        return {code: code for code in sorted({key[len(prefix):].split(".", 1)[0] for key in self._values if key.startswith(prefix)})}
+
+    def guide_layer(self, name: str) -> FeatureLayer:
+        return self._guide_layer(name)

@@ -60,6 +60,8 @@ EXPECTED: dict[str, tuple] = {
     "res.plan.{p}.front.{f}.start": ("-", "text", None, INF, False, False, None, *_HYP, (), ("RF-022-10",)),
     "res.plan.{p}.front.{f}.mode": ("-", "text", None, INF, False, False, None, *_HYP, ("azimuth", "distance"), ("RF-022-10",)),
     "res.plan.{p}.share.{f}.{i}": ("%", "float", 0.0, 100.0, False, False, None, *_HYP, (), ("RF-022-10",)),
+    # Spec 032, T31 (RF-032-22 con la DIFF-022j): las rampas por guía de un frente en un periodo, por sus códigos
+    "res.plan.{p}.ramps.{f}.{i}": ("-", "text", None, INF, False, False, None, *_HYP, (), ("RF-022-11", "RF-032-22")),
 }
 WITH_DEFAULT = {"res.plan.{p}.magnitude": "t", "res.plan.{p}.days_per_year": 365.25, "res.plan.{p}.tolerance_pct": 0.5}
 """Los únicos con valor por defecto, ADOPTADO «sin confirmar» (D-4, D-5 y D-19). Los demás, ninguno: ni siquiera ``step_m``, que sin valor es «el paso de la rejilla del proyecto»."""
@@ -99,10 +101,10 @@ class ReportToleranceTest(unittest.TestCase):
 
 class FamiliesTest(unittest.TestCase):
     def test_the_families_of_the_plan_in_their_order(self) -> None:
-        """RF-022-02, 08, 09, 12, 16, 21 (plan 022 §5.2.2, ADR-0027): las 26 familias, en su orden y sin repetir, de ``res``, aparte de las 5 de la 011; ninguna solapa con
-        otra ni con las de la columna de materiales."""
+        """RF-022-02, 08, 09, 12, 16, 21 (plan 022 §5.2.2, ADR-0027): las 26 familias, en su orden y sin repetir, de ``res``, aparte de las 5 de la 011, y la 27.ª, la de las rampas por
+        guía de un avance (spec 032, T31); ninguna solapa con otra ni con las de la columna de materiales."""
         self.assertEqual([family.pattern for family in params.PLAN_FAMILIES], list(EXPECTED))
-        self.assertEqual(len(EXPECTED), 26)
+        self.assertEqual(len(EXPECTED), 27)
         self.assertEqual(len(params.FAMILIES), 5)
         everything = (*params.FAMILIES, *params.PLAN_FAMILIES)
         for family in params.PLAN_FAMILIES:
@@ -289,7 +291,7 @@ class FamiliesTest(unittest.TestCase):
         self.assertEqual(core_params.definition(params.plan_key("cantera", "magnitude")).default, "t")
         self.assertIs(core_params.DEFINITIONS[REPORT_TOL], params.PLAN_PARAMS[REPORT_TOL])
         self.assertEqual(core_params.parameter_label(key), "Duración del periodo · cantera · a1")
-        self.assertEqual(core_params.unregister_families("res"), 5 + 26)
+        self.assertEqual(core_params.unregister_families("res"), 5 + 27)
         self.assertEqual(core_params.unregister_definitions("res"), 4)
         self.assertEqual(dict(core_params.FAMILIES), before_families)
         self.assertEqual(dict(core_params.DEFINITIONS), before_definitions)
@@ -330,6 +332,8 @@ ADVANCE_CODES: dict[str, str] = {
     "res.advance_grid_unknown": "error",
     # T68 (E-3): el valor que debe tener el campo «frente» de la capa de arranque
     "res.advance_start_value": "error",
+    # Spec 032, T31: la rampa por guía de un avance que lo saca de la tolerancia
+    "res.advance_ramp_off_target": "warning",
 }
 
 

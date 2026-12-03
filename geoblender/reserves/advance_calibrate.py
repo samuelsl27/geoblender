@@ -431,6 +431,30 @@ class KernelEvaluator:
             yield
         return self._figure(accumulators.result())
 
+    def measure_steps(self, surface: np.ndarray) -> Generator[None, None, float]:
+        """``V`` de la excavación ``surface`` (m, de la forma de la ventana; en las celdas del dominio, la que se mide; fuera, no cuenta): el mismo kernel que :meth:`evaluate_steps`, una banda
+        por unidad de trabajo, **sin contar como evaluación** ni asentar nada (spec 032, T31: lo alcanzado con las rampas por guía de un avance, que se insertan tras calibrar)."""
+        if self._empty or self._window is None:
+            yield
+            return 0.0
+        found = np.asarray(surface, dtype=np.float64)
+        if found.shape != self._start.shape:
+            raise ValueError(f"la excavación que se mide es de la forma de la ventana {self._start.shape}, no {found.shape}")
+        accumulators = Accumulators(self._grid, domains=1, min_thickness_m=self._job.min_thickness_m, units=self._units, presence_m=self._job.presence_m)
+        for band in self._bands:
+            rows = band.rows
+            start = self._start[rows]
+            final = np.where(self._domain[rows], found[rows], start) if band.counted else start
+            values = BandValues(rows.start, start, final, bases=tuple(None if item is None else item[rows] for item in self._bases),
+                                thicknesses=tuple(None if item is None else item[rows] for item in self._thicknesses))
+            try:
+                band_step(accumulators, values, band.weights)
+            except NegativeThickness as error:
+                assert self._column is not None
+                raise negative_thickness(self._column.units[error.unit], error.value) from None
+            yield
+        return self._figure(accumulators.result())
+
     def _figure(self, result: KernelResult) -> float:
         """``V``: el desmonte del dominio (m³) o las toneladas de las unidades útiles in situ (``tonnage.tonnage``: la de la cubicación)."""
         if self._column is None:

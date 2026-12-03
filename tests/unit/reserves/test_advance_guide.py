@@ -239,10 +239,24 @@ class AdvanceGuideTest(_Calibrated):
         changed = whole(self.job, self.calibration, 0) != whole(self.job, self.plain, 0)
         self.assertTrue(bool(changed.any()))
 
-    def test_f_the_calibration_is_the_one_of_the_front_without_ramps(self) -> None:
-        """RF-022-12: las posiciones, lo alcanzado y el objetivo son los del frente sin rampas (el desmonte de más es una cifra de la rampa); sin rampas, ``ramps`` vacío."""
-        self.assertEqual([(item.position_m, item.reached) for item in self.calibration.results], [(item.position_m, item.reached) for item in self.plain.results])
+    def test_f_the_positions_are_those_without_ramps_and_the_extra_cut_counts_in_what_is_reached(self) -> None:
+        """RF-022-12 (spec 032, T31; decisión menor de la sesión principal, revisable): las posiciones y los objetivos son los del frente sin rampas (la rampa se inserta tras calibrar y
+        no recalibra), pero **su desmonte de más cuenta en lo alcanzado** del periodo (≤ 10⁻⁹ relativo en m³) y, como lo saca de la tolerancia del 0,01 %, sale el aviso
+        ``res.advance_ramp_off_target`` del avance, con la rampa; sin rampas, ``ramps`` vacío y ningún aviso."""
+        self.assertEqual([(item.front, item.period, item.position_m, item.target) for item in self.calibration.results],
+                         [(item.front, item.period, item.position_m, item.target) for item in self.plain.results])
+        (item,) = self.calibration.ramps
+        cut = item.values["des.pit_guide_cut_m3"]
+        first, plain = self.calibration.results[0], self.plain.results[0]
+        self.assertAlmostEqual(first.reached - plain.reached, cut, delta=1e-9 * cut)
+        self.assertGreater(abs(first.diff), self.job.plan.effective_tolerance_pct / 100.0 * first.period_target)
+        warned = [finding for finding in self.calibration.findings if finding.code == "res.advance_ramp_off_target"]
+        self.assertEqual([(finding.front, finding.period, finding.values["ramp"]) for finding in warned], [("f1", "a1", "R1")])
+        self.assertIn("R1", warned[0].text("es"))
+        for later, before in zip(self.calibration.results[1:], self.plain.results[1:], strict=True):
+            self.assertGreaterEqual(later.reached, before.reached)
         self.assertEqual(self.plain.ramps, ())
+        self.assertFalse([finding for finding in self.plain.findings if finding.code == "res.advance_ramp_off_target"])
 
 
 class InsideGuideTest(_Calibrated):

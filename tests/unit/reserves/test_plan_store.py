@@ -247,7 +247,7 @@ class ModelTest(unittest.TestCase):
         self.assertIsNone(values["res.plan.cantera.production_m3"])
         self.assertEqual(values["res.plan.cantera.share.f1.a2"], 50.0)
         self.assertEqual(values["res.plan.cantera.front.f2.start"], "Arranque F2")
-        self.assertEqual(len(values), 9 + 4 * 4 + 2 * 6 + 2 * 4)
+        self.assertEqual(len(values), 9 + 4 * 4 + 2 * 6 + 2 * 4 + 2 * 4)  # y las rampas por guía de cada frente en cada periodo (spec 032, T31), vacías
         again = model.Plan.from_values(
             "cantera", "Cantera", [(item.code, item.name) for item in plan.periods], [(item.code, item.name, item.domain) for item in plan.fronts],
             [(item.code, item.name, item.kind, item.period, item.surface) for item in plan.fills], values)

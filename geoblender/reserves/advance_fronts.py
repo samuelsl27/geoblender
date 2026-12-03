@@ -27,19 +27,23 @@ su orden, parte de ``mín(E[k], E'[k−1])`` (lo que excavó una rampa de un ava
 frente en ese periodo (``design.pit_guide_front.front_steps``, con las reglas de la 032: la cara general del frente, el asiento, la banda, la inserción en los bancos del frente
 con su perfil, las comprobaciones —la banda fuera del dominio del frente es un rechazo— y las cifras), con ``E'[k−1]`` como superficie de partida del avance (el tope de
 «dentro»). La excavación del periodo pasa a ser la que lleva sus rampas (``E'[k]``) y la ventana crece, si hace falta, hasta cubrir lo que excavan; cada rampa, con sus cifras,
-va en :attr:`PlanCalibration.ramps` (:class:`AdvanceRamp`) **por avance**. La calibración (las posiciones, lo alcanzado y la diferencia con el objetivo) es la del frente sin
-rampas: el desmonte de más de una rampa es una cifra suya y no se recalibra. Sin rampas por guía, nada cambia (bit a bit).
+va en :attr:`PlanCalibration.ramps` (:class:`AdvanceRamp`) **por avance**. **La calibración no se rehace** (las posiciones son las del frente sin rampas: la rampa se inserta
+después de calibrar), pero **su desmonte de más cuenta en lo alcanzado** (spec 032, T31; RF-022-12; decisión menor de la sesión principal, revisable): del primer avance con
+rampas de un frente en adelante, lo alcanzado es ``V(E'[k])`` (el mismo kernel, :meth:`~reserves.advance_calibrate.KernelEvaluator.measure_steps`) y, si con ello la diferencia
+pasa de la tolerancia del periodo (H-5) y sin la rampa no pasaba, el aviso ``res.advance_ramp_off_target`` con la rampa, el avance y lo alcanzado. Sin rampas por guía, nada
+cambia (bit a bit).
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Callable, Generator, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 import numpy as np
 
+from ..core.i18n import format_number
 from ..core.project.model import Progress
 from .advance_calendar import FrontTarget, front_targets, schedule
 from .advance_calibrate import FrontCalibration, KernelEvaluator, _evaluate, _progress, solve_front_steps
@@ -161,9 +165,10 @@ def _work(job: AdvanceJob, budget_s: float) -> Generator[str, None, PlanCalibrat
         calibrations.append((yield from _calibrate(job, front.code, mine, evaluator, keep, budget_s)))
     window, excavations = _combine(job, evaluators, snapshots)
     window, excavations, ramps = yield from _guide_ramps(job, evaluators, window, excavations, budget_s)
+    calibrations, ramp_findings = yield from _ramps_reached(job, evaluators, calibrations, window, excavations, ramps)
     results = tuple(next(item for item in calibration.results if item.period == period.code)
                     for period in plan.periods for calibration in calibrations)
-    findings = tuple(item for calibration in calibrations for item in calibration.findings)
+    findings = (*(item for calibration in calibrations for item in calibration.findings), *ramp_findings)
     coordinates = tuple(FrontCoordinate(front.code, evaluators[front.code].window, evaluators[front.code].domain, evaluators[front.code].coordinate)
                         for front in ordered if not evaluators[front.code].empty)
     return PlanCalibration(plan.code, dates, tuple(calibrations), results, window, excavations, findings, coordinates, ramps)
@@ -288,3 +293,61 @@ def _guide_ramps(job: AdvanceJob, evaluators: dict[str, KernelEvaluator], window
         part.flags.writeable = False
         placed.append(part)
     return window, tuple(placed), tuple(found)
+
+
+def _measure(evaluator: KernelEvaluator, surface: np.ndarray, message: str) -> Generator[str, None, float]:
+    steps = evaluator.measure_steps(surface)
+    try:
+        while True:
+            next(steps)
+            yield message
+    except StopIteration as stop:
+        return float(stop.value)
+
+
+def _ramps_reached(job: AdvanceJob, evaluators: dict[str, KernelEvaluator], calibrations: list[FrontCalibration], window: tuple[slice, slice] | None,
+                   excavations: tuple[np.ndarray, ...], ramps: tuple[AdvanceRamp, ...]) -> Generator[str, None, tuple[list[FrontCalibration], tuple[AdvanceFinding, ...]]]:
+    """Lo alcanzado con las rampas por guía (véase el módulo; spec 032, T31): de cada frente con rampas, desde el primer periodo con alguna, ``V`` de la excavación con ellas, y el aviso
+    ``res.advance_ramp_off_target`` del avance que la rampa saca de la tolerancia. Las posiciones no cambian; sin rampas, lo mismo."""
+    if not ramps or window is None:
+        return calibrations, ()
+    plan = job.plan
+    order = {period.code: index for index, period in enumerate(plan.periods)}
+    first: dict[str, int] = {}
+    for item in ramps:
+        first[item.front] = min(first.get(item.front, len(order)), order[item.period])
+    tolerance = plan.effective_tolerance_pct
+    unit = "t" if plan.effective_magnitude == "t" else "m³"
+    names = {period.code: period.shown for period in plan.periods}
+    found: list[FrontCalibration] = []
+    findings: list[AdvanceFinding] = []
+    for calibration in calibrations:
+        evaluator = evaluators[calibration.front]
+        start_at = first.get(calibration.front)
+        if start_at is None or evaluator.empty:
+            found.append(calibration)
+            continue
+        front = plan.front(calibration.front)
+        results: list[AdvanceResult] = []
+        for result in calibration.results:
+            index = order[result.period]
+            if index < start_at:
+                results.append(result)
+                continue
+            surface = np.array(job.start, dtype=np.float64)
+            surface[window] = excavations[index]
+            reached = yield from _measure(evaluator, surface[evaluator.window], f"Midiendo lo que alcanza el frente «{front.shown}» con sus rampas por guía…")
+            updated = replace(result, reached=reached)
+            results.append(updated)
+            limit = tolerance / 100.0 * result.period_target
+            if result.period_target <= 0.0 or abs(updated.diff) <= limit or abs(result.diff) > limit:
+                continue
+            mine = [item for item in ramps if item.front == result.front and order[item.period] <= index]
+            place = tuple(float(value) for value in mine[-1].ramp.guide.points[0][:2])
+            cut = math.fsum(float(item.values["des.pit_guide_cut_m3"] or 0.0) for item in mine)
+            findings.append(AdvanceFinding("res.advance_ramp_off_target", result.period, result.front, (place[0], place[1]), volume_m3=cut, values={
+                "ramp": ", ".join(item.ramp.name for item in mine), "advance": f"{front.shown} · {names[result.period]}", "value": format_number(cut, 0),
+                "reached": format_number(updated.reached, 0), "target": format_number(updated.target, 0), "unit": unit, "diff": format_number(updated.diff_pct, 2),
+                "tolerance": tolerance}))
+        found.append(replace(calibration, results=tuple(results)))
+    return found, tuple(findings)

@@ -33,6 +33,11 @@ calcular (:func:`prepare_advances`, :func:`prepare_advances_units`), con lo que 
   sola polilínea, así que varias partes se unirían con un tramo que no existe); sin entidad para el frente, ``res.advance_start_missing``; por **distancia**, un arranque fuera del dominio se rechaza con
   su propio mensaje (``res.advance_start_outside``; T15 lo echó en falta). Por azimut el arranque es la referencia del frente y no ha de estar dentro. **El aviso de un dominio sin conexión con el arranque
   (``res.advance_domain_unreachable``) lo da el cálculo**, que ya mide la distancia por el recinto (T30): preparar no la repite.
+* **Las rampas por guía de cada avance** (spec 032, T31; RF-032-02, 21 y 22; DIFF-022j): los códigos que el plan nombra por avance (``res.plan.{p}.ramps.{f}.{i}``) se leen
+  como las rampas de una corta (:func:`read_advance_ramps`, con ``design.pit_guide_front.read_front_ramps`` y lo vivo de la versión: la definición ``des_pit_ramp`` con sus valores
+  ``des.pitramp.{q}.*`` y su perfil de pista) y van al trabajo (``AdvanceJob.ramps``); **sus claves son parámetros de la operación** (cambiar uno deja el plan obsoleto con su causa) y
+  **la capa de cada guía, una entrada** (``PreparedAdvances.guides``, con su CRS comprobado y el hash de su registro en ``seen``: editarla en QGIS lo deja obsoleto). Un código que no
+  es una rampa, una que no es por guía, un perfil de pista que no está o una capa que no está se rechazan con el avance, el campo y el valor.
 * **Los contornos fijados** (RF-022-14, H-10): una capa de **polígonos** del proyecto que se elige (la propuesta editable ``res_apx_`` de la T31 o cualquier otra) con dos campos de texto, ``frente`` y
   ``periodo`` (:data:`CONTOUR_FRONT_FIELD`, :data:`CONTOUR_PERIOD_FIELD`: el código o el nombre), un :class:`~reserves.plan_model.FixedAdvance` por frente y periodo con **todas** sus partes (un contorno de varias
   partes es normal) y sus huecos; un frente o un periodo que el plan no tiene, o una geometría que no es un polígono, se rechazan con ``res.advance_contour_invalid``.
@@ -79,11 +84,11 @@ from . import provenance as declared
 from .advance_calibrate import KernelEvaluator
 from .materials import MaterialColumn, column_rows, read_column
 from .messages import ResError
-from .params import ANTHROPIC_PRESENCE, MIN_THICKNESS, STAGES_TOLERANCE, FrontParam, PlanParam, front_key, plan_key
+from .params import ANTHROPIC_PRESENCE, MIN_THICKNESS, STAGES_TOLERANCE, FrontParam, PlanParam, front_key, plan_key, ramps_key
 from .phases_layer import read_phase_layer
 from .phases_rules import line_cells
 from .plan_lacking import BENCH_VALUES, FACE_TOLERANCE, bench_keys, lacking, lacking_error, layer_label, required_keys
-from .plan_model import AdvanceAccess, AdvanceFinding, AdvanceJob, BenchSpec, FillInput, FixedAdvance, Front, FrontInput, Period, PhaseDomain, Plan
+from .plan_model import AdvanceAccess, AdvanceFinding, AdvanceGuide, AdvanceJob, BenchSpec, FillInput, FixedAdvance, Front, FrontInput, Period, PhaseDomain, Plan
 from .plan_names import partition_label
 from .plan_store import read_plan
 from .polygons import Polygon, domain_edges, weights
@@ -105,6 +110,7 @@ __all__ = [
     "plan_sha256",
     "prepare_advances",
     "prepare_advances_units",
+    "read_advance_ramps",
     "start_sha256",
     "surface_sha256",
 ]
@@ -160,7 +166,8 @@ class PreparedAdvances:
     ``res.stages_tolerance_pct`` con su valor por defecto si no tiene fila; T30: la comparación de la suma de los avances con la directa la necesita) y, desde la T32, los avances **fijados a mano**
     sobre la propia capa propuesta (``hand_fixed``: los que **trae** un recálculo, ``reserves.advance_recompute``; ya están dentro de ``job.fixed``, con su hash propio en ``sha256["hand_fixed"]``) y,
     desde la T51, la accesibilidad de las pistas de sus MDT (``access``: ``None`` al preparar; la pone :func:`reserves.advance_access.attach_access` con el proyecto, solo para «Calcular» y el recálculo;
-    **no es una entrada de la operación**: no entra en ``sha256``, ``seen`` ni ``keys``, y la reproducción congelada nunca la tiene)."""
+    **no es una entrada de la operación**: no entra en ``sha256``, ``seen`` ni ``keys``, y la reproducción congelada nunca la tiene). Desde la spec 032 (T31), las capas de las guías de
+    sus rampas por guía (``guides``, sin repetir: entradas de la operación) y el nombre de cada rampa (``ramp_names``, código → nombre: lo anota la operación en sus ajustes para reproducir)."""
 
     request: AdvanceRequest
     version: Version
@@ -177,6 +184,8 @@ class PreparedAdvances:
     stages_tolerance_pct: float
     hand_fixed: tuple[FixedAdvance, ...] = ()
     access: AdvanceAccess | None = None
+    guides: tuple[str, ...] = ()
+    ramp_names: Mapping[str, str] = MappingProxyType({})
 
     @property
     def plan(self) -> Plan:
@@ -467,6 +476,8 @@ def prepare_advances_units(project: StoreProject, request: AdvanceRequest, *, ve
         contour_seen[record.name] = record.content_sha256
     by_hand = () if hand_fixed is None else merge_fixed((), tuple(hand_fixed(plan)))
     starts = {front.code: _start_xy(layers[str(front.start)][0], str(front.start), front, request.start_field) for front in plan.fronts}
+    guide_records: dict[str, tuple[FeatureLayer, DatasetRecord]] = {}
+    ramps, ramp_keys, guides, ramp_names = read_advance_ramps(plan, lambda: _project_source(project, found, guide_records))
     yield
     column, column_sources, column_datasets = _column_of(project, found)
     for role, source in column_sources.items():
@@ -489,29 +500,70 @@ def prepare_advances_units(project: StoreProject, request: AdvanceRequest, *, ve
     resolved_column = _resolve(project, found, column_keys)
     plan_keys = tuple(plan.values())
     keys = (*plan_keys, *(key for profile in profiles for key in bench_keys(profile)), MIN_THICKNESS, ANTHROPIC_PRESENCE, FACE_TOLERANCE, STAGES_TOLERANCE,
-            *(key for key in column_keys if not key.endswith(".swell")))
+            *(key for key in column_keys if not key.endswith(".swell")), *ramp_keys)
     resolved_plan = _resolve(project, found, plan_keys)
     values: dict[str, ResolvedParam | None] = {key: resolved_plan.get(key) for key in plan_keys}
     values.update({key: profile_values.get(key) for key in profile_values})
     values.update({key: resolved_tail.get(key) for key in (MIN_THICKNESS, ANTHROPIC_PRESENCE, FACE_TOLERANCE, STAGES_TOLERANCE)})
     values.update({key: resolved_column.get(key) for key in column_keys})
+    if ramp_keys:
+        resolved_ramps = _resolve(project, found, ramp_keys)
+        values.update({key: resolved_ramps.get(key) for key in ramp_keys})
     fronts = tuple(FrontInput(front.code, profiles_by_front(plan, profiles)[front.code], arrays[f"final:{front.code}"], starts[front.code]) for front in plan.fronts)
     fills = tuple(FillInput(fill.code, arrays[f"fill:{fill.code}"]) for fill in plan.fills)
     job = AdvanceJob(plan, grid, arrays["start"], phases, fronts, fills, arrays.get("restored"), merge_fixed(contours, by_hand), column,
                      {code: base_arrays[base_role(code)] for code in _codes(column, "base", base_arrays)},
                      {code: base_arrays[thickness_role(code)] for code in _codes(column, "thickness", base_arrays)},
-                     {key: row for key, row in resolved_column.items()}, min_thickness, presence, face_tolerance, point_scale)
+                     {key: row for key, row in resolved_column.items()}, min_thickness, presence, face_tolerance, point_scale, ramps)
     for front in plan.fronts:  # lo que impide pesar la magnitud o medir el frente: los rechazos de la calibración (T14), al llamar y sin calcular nada
         KernelEvaluator.prepare(job, front.code).close()
     yield
     sha = _hashes(plan, phases, names, arrays, grid, starts, contours, column, base_arrays)
     if by_hand:
         sha["hand_fixed"] = contours_sha256(by_hand)
-    seen = _seen(project, found, (*names.values(), *column_datasets.values()), layers, contour_seen, partition_dataset, partition_seen)
+    seen = _seen(project, found, (*names.values(), *column_datasets.values()), {**layers, **guide_records}, contour_seen, partition_dataset, partition_seen)
     return PreparedAdvances(  # type: ignore[return-value]
         request, found, job, MappingProxyType({START: start_source, **{role: source for role, source in column_sources.items()}}),
         MappingProxyType(dict(names)), partition_dataset, tuple(dict.fromkeys(keys)), MappingProxyType(values), MappingProxyType(sha), MappingProxyType(seen), warnings,
-        int(project.record.crs_epsg), stages_tolerance, by_hand)
+        int(project.record.crs_epsg), stages_tolerance, by_hand, None, guides, MappingProxyType(ramp_names))
+
+
+def _project_source(project: StoreProject, version: Version, records: dict[str, tuple[FeatureLayer, DatasetRecord]]) -> Any:
+    """Lo vivo de la versión para leer las rampas por guía de los avances (``design.pit_guide_front.ProjectRampSource``): la capa de cada guía, con :func:`_read_layer` (su CRS) y una sola vez,
+    y su registro en ``records`` (el hash de lo que se leyó, ``seen``)."""
+    from ..design.pit_guide_front import ProjectRampSource  # solo con rampas por guía: el plan sin ellas no carga la cadena de la 032
+
+    def guide_layer(name: str) -> FeatureLayer:
+        if name not in records:
+            records[name] = _read_layer(project, name, version)
+        return records[name][0]
+
+    return ProjectRampSource(project, version.uid, guide_layer)
+
+
+def read_advance_ramps(plan: Plan, source: Callable[[], Any]) -> tuple[tuple[AdvanceGuide, ...], tuple[str, ...], tuple[str, ...], dict[str, str]]:
+    """Las rampas por guía de los avances de ``plan`` (spec 032, T31; RF-032-22): por frente y periodo, en el orden del plan, las que nombra ``res.plan.{p}.ramps.{f}.{i}``, leídas de la
+    ``RampSource`` que da ``source`` (``design.pit_guide_front``: lo vivo al preparar, lo congelado al reproducir; solo se pide si el plan tiene alguna). Devuelve los avances con sus rampas
+    (:class:`~reserves.plan_model.AdvanceGuide`), las claves de los parámetros que se leyeron, las capas de sus guías (sin repetir) y el nombre de cada rampa. Los rechazos, de
+    ``read_front_ramps``, nombran el plan, el frente, el periodo y la clave."""
+    wanted = [(front, period, front.ramps_in(period.code)) for front in plan.fronts for period in plan.periods if front.ramps_in(period.code)]
+    if not wanted:
+        return (), (), (), {}
+    from ..design.pit_guide_front import read_front_ramps  # solo con rampas por guía
+
+    reader = source()
+    found: list[AdvanceGuide] = []
+    keys: list[str] = []
+    layers: list[str] = []
+    names: dict[str, str] = {}
+    for front, period, codes in wanted:
+        place = f"Plan «{plan.shown}», frente «{front.shown}», periodo «{period.shown}»"
+        read = read_front_ramps(codes, reader, place=place, field=ramps_key(plan.code, front.code, period.code))
+        found += [AdvanceGuide(front.code, period.code, ramp) for ramp in read.ramps]
+        keys += read.keys
+        layers += read.layers
+        names.update({ramp.ramp.code: ramp.ramp.name for ramp in read.ramps})
+    return tuple(found), tuple(dict.fromkeys(keys)), tuple(dict.fromkeys(layers)), names
 
 
 def _codes(column: MaterialColumn | None, what: str, arrays: Mapping[str, np.ndarray]) -> tuple[str, ...]:
