@@ -44,6 +44,7 @@ __all__ = [
     "LEVEL_TOL_M",
     "REPEAT_M",
     "Guide",
+    "guide_line",
     "read_guide",
 ]
 
@@ -123,6 +124,34 @@ def read_guide(layer: FeatureLayer, feature: str, grid: Grid, pit_footprint: np.
     if layer_srs not in _NO_SRS and project_epsg is not None and int(layer_srs) != int(project_epsg):  # type: ignore[arg-type]
         raise DesignError("des.pit_guide_crs", obj=f"Rampa «{ramp}»", field=reject.guide_field, value=_epsg(layer_srs),  # type: ignore[arg-type]
                           profile=ramp, layer=layer_name, project=_epsg(project_epsg))
+    index, points, numbers = _line(layer, wanted, reject)
+    exit_at = _first_outside(points, grid, _padded(footprint))
+    if exit_at is not None:
+        segment, point = exit_at
+        raise reject.guide("des.pit_guide_outside", first=numbers[segment], second=numbers[segment + 1], **_place(point))
+    start = float(floor_m) if levels.start is None else float(levels.start)
+    top = float(levels.top)
+    if top <= start:
+        raise reject.levels("des.pit_guide_levels_order", top, start=start)
+    if top > float(crest_m) + LEVEL_TOL_M:
+        raise reject.levels("des.pit_guide_top_above_crest", top, crest=float(crest_m))
+    points.flags.writeable = False
+    return Guide(ramp, int(layer.fids[index]), points, numbers, start, top, code)
+
+
+def guide_line(layer: FeatureLayer, feature: str, *, ramp: str, code: str, layer_name: str) -> tuple[np.ndarray, tuple[int, ...]]:
+    """La línea de la guía de la rampa ``ramp`` (de código ``code``) **sin la corta** (spec 032, T15: la vista previa antes de calcular,
+    RF-032-23): la línea ``feature`` de la capa ``layer`` (de nombre ``layer_name``) con los rechazos 2 a 6 del módulo, en su orden y los mismos
+    que los de :func:`read_guide`; da sus puntos en planta ``(k, 2)`` (absolutos float64 de solo lectura, sin vértices repetidos) y el número
+    en la capa de cada uno. Lo que pide la corta (la huella y las cotas) es de :func:`read_guide`. Nada se modifica."""
+    wanted = str(feature).strip()
+    _index, points, numbers = _line(layer, wanted, _Rejector(ramp, code, layer_name, wanted))
+    points.flags.writeable = False
+    return points, numbers
+
+
+def _line(layer: FeatureLayer, wanted: str, reject: _Rejector) -> tuple[int, np.ndarray, tuple[int, ...]]:
+    """Los rechazos 2 a 6 del módulo: el índice de la línea en la capa, sus puntos sin repetidos y el número en la capa de cada uno."""
     if layer.kind != "line":
         raise reject.guide("des.pit_guide_not_lines")
     index = _feature_index(layer, wanted, reject)
@@ -139,19 +168,7 @@ def read_guide(layer: FeatureLayer, feature: str, grid: Grid, pit_footprint: np.
     crossing = _first_crossing(points)
     if crossing is not None:
         raise reject.guide("des.pit_guide_self_intersects", **_place(crossing))
-    numbers = tuple(int(i) + 1 for i in keep)
-    exit_at = _first_outside(points, grid, _padded(footprint))
-    if exit_at is not None:
-        segment, point = exit_at
-        raise reject.guide("des.pit_guide_outside", first=numbers[segment], second=numbers[segment + 1], **_place(point))
-    start = float(floor_m) if levels.start is None else float(levels.start)
-    top = float(levels.top)
-    if top <= start:
-        raise reject.levels("des.pit_guide_levels_order", top, start=start)
-    if top > float(crest_m) + LEVEL_TOL_M:
-        raise reject.levels("des.pit_guide_top_above_crest", top, crest=float(crest_m))
-    points.flags.writeable = False
-    return Guide(ramp, int(layer.fids[index]), points, numbers, start, top, code)
+    return index, points, tuple(int(i) + 1 for i in keep)
 
 
 def _feature_index(layer: FeatureLayer, wanted: str, reject: _Rejector) -> int:

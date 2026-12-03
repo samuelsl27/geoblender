@@ -110,8 +110,12 @@ __all__ = [
     "Notice",
     "Obsolete",
     "ObsoleteKind",
+    "GUIDE_STATION_M",
+    "GuideCells",
+    "GuideMark",
     "PitArrow",
     "PitAsk",
+    "PitGuideRamp",
     "PitLine",
     "PitPreview",
     "PitRampLine",
@@ -173,6 +177,7 @@ _CODE_DECIMALS: Mapping[str, Mapping[str, int]] = MappingProxyType({
     "des.body_sections_large": MappingProxyType({"limit": 0}),
     "des.preview_buttress_crown": MappingProxyType({"crown": 2}),
     "des.preview_pit_calculated": MappingProxyType({"cut": 0}),
+    "des.preview_pit_guide_calculated": MappingProxyType({"cut": 0, "fill": 0}),
     "des.removal_kept": MappingProxyType({"volume": 0}),
     "des.road_mean_gradient": MappingProxyType({"mean": 2, "limit": 2}),
     "des.propose_mean_gradient": MappingProxyType({"mean": 2, "limit": 2}),
@@ -1975,6 +1980,94 @@ class PitStart:
     name: str = ""
 
 
+GUIDE_STATION_M = 50.0
+"""Cada cuántos metros de eje se rotula la rasante de una rampa por guía en la vista previa (RF-032-23; plan 032 §5.5): **de dibujo**, no una
+cifra minera."""
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class GuideCells:
+    """Unas celdas de la rejilla de la vista previa de una rampa por guía (RF-032-23): la ventana de la rejilla, con el oeste y el norte de su
+    primera celda (``west``, ``north``, absolutos) y el lado de las celdas (``dx``, ``dy``, m); en ella, las celdas elegidas (``mask``,
+    booleana) y la cota a la que se dibuja cada una (``z``, m; ``NaN`` fuera)."""
+
+    west: float
+    north: float
+    dx: float
+    dy: float
+    mask: np.ndarray
+    z: np.ndarray
+
+    @property
+    def count(self) -> int:
+        """Cuántas celdas son."""
+        return int(np.count_nonzero(self.mask))
+
+    @property
+    def area_m2(self) -> float:
+        """Su área (m²)."""
+        return self.count * self.dx * self.dy
+
+    def centres(self) -> np.ndarray:
+        """El centro de cada celda elegida, ``(k, 2)`` absoluto (float64), fila a fila de norte a sur."""
+        rows, cols = np.nonzero(self.mask)
+        return np.column_stack([self.west + (cols + 0.5) * self.dx, self.north - (rows + 0.5) * self.dy])
+
+
+@dataclass(frozen=True, slots=True)
+class GuideMark:
+    """Un lugar rotulado de una rampa por guía en la vista previa (RF-032-23): su ``kind`` —``start`` (el arranque), ``end`` (la llegada),
+    ``station`` (la rasante cada :data:`GUIDE_STATION_M` m de eje), ``switchback`` (una revuelta, en su vértice), ``landing`` (un rellano,
+    en su comienzo; ``number`` 0, el final)—, su lugar (``x``, ``y`` absolutos y ``z``, la cota a la que se dibuja; ``None``: sobre la
+    superficie) y lo que dice: la abscisa (``station_m``), la cota (``level_m``; ``None``: el fondo de la corta), el número (del vértice o del
+    rellano), la longitud (``length_m``) y el radio de eje (``radius_m``), lo que tenga."""
+
+    kind: str
+    x: float
+    y: float
+    z: float | None = None
+    station_m: float | None = None
+    level_m: float | None = None
+    number: int | None = None
+    length_m: float | None = None
+    radius_m: float | None = None
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class PitGuideRamp:
+    """Lo que dibuja la vista previa de una rampa por guía (spec 032, T15; RF-032-23): su ``code``, su ``name`` y su ``mode``, la guía
+    (``guide``, ``(k, 2)`` absoluta: se dibuja discontinua) y el número en la capa de cada vértice (``numbers``), los lugares rotulados
+    (``marks``) y los trozos de la guía **fuera** del corte admitido, sobre un intocable o en una zona sin rampa (``outside``, tramos
+    ``(m, 2, 2)`` absolutos, y su longitud ``outside_m``: «Calcular» la rechazará así, RF-032-17).
+
+    **Tras calcular** (``calculated``): el eje con su rasante (``axis``, ``(n, 3)``), el borde de la banda con su cota (``band``: anillos
+    ``(m, 3)`` cerrados, con las revueltas, los apartaderos y el rellano final), cada rellano sobre el eje (``landings``: líneas ``(k, 3)``),
+    la isla de cada revuelta (``islands``: anillos ``(k, 3)``), lo **retranqueado** (``setback``: las celdas del desmonte de más, a la cota
+    de la corta con la rampa) y lo que va **en terraplén** (``fill``: las celdas de la banda por encima del apoyo más la tolerancia de D-8, a
+    la de la rasante), con la longitud del eje, su pendiente media, el retranqueo máximo de la coronación y el desmonte de más y el terraplén."""
+
+    code: str
+    name: str
+    mode: str
+    guide: np.ndarray
+    numbers: tuple[int, ...] = ()
+    marks: tuple[GuideMark, ...] = ()
+    outside: np.ndarray | None = None
+    outside_m: float = 0.0
+    calculated: bool = False
+    axis: np.ndarray | None = None
+    band: tuple[np.ndarray, ...] = ()
+    landings: tuple[np.ndarray, ...] = ()
+    islands: tuple[np.ndarray, ...] = ()
+    setback: GuideCells | None = None
+    fill: GuideCells | None = None
+    length_m: float = 0.0
+    gradient_mean_pct: float | None = None
+    setback_m: float | None = None
+    cut_m3: float | None = None
+    fill_m3: float | None = None
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class PitPreview:
     """Lo que enseña la vista previa de una corta (RF-018-32): su ``name`` y su ``code``, la ``version``, el estado de las máscaras, el ``mode``, la superficie de partida (``start_surface``), el
@@ -1983,6 +2076,8 @@ class PitPreview:
     **Antes de calcular**: los polígonos de fondo o de límite (``sources``), los de cada sector (``sectors``), una flecha por rango de roseta (``arrows``), el inicio de las rampas (``starts``), las zonas
     sin rampa (``noramp``: anillos) y los bancos fijados (``fixed``). **Tras calcular** (``calculated``): las ``polylines`` por banco o por tipo (``by``), la línea de cielo (``skyline``), el eje de
     cada rampa (``ramps``), los ``findings`` (``design.pit_model.Finding``, cada uno en su lugar), los números de banco (``bench_numbers``), el criterio que paró y el corte (``cut_m3``).
+    **Las rampas por guía** (``guides``, :class:`PitGuideRamp`; spec 032, T15): antes de calcular, su guía; tras calcular, también su eje, su banda, sus rellanos, sus revueltas, lo
+    retranqueado y el terraplén.
 
     Con las máscaras sin estar al día, o con el rechazo de «Calcular» (``refusal``), no hay dibujo, solo el aviso."""
 
@@ -2009,13 +2104,15 @@ class PitPreview:
     bench_numbers: tuple[int, ...] = ()
     stop: str | None = None
     cut_m3: float | None = None
+    guides: tuple[PitGuideRamp, ...] = ()
     notices: tuple[Notice, ...] = ()
     refusal: GeoblenderError | None = None
 
     @property
     def drawable(self) -> bool:
         """Si hay algo que dibujar: sin máscaras al día, sin resultado o rechazada, no."""
-        return bool(self.sources or self.sectors or self.arrows or self.starts or self.noramp or self.fixed or self.polylines or self.skyline or self.ramps)
+        return bool(self.sources or self.sectors or self.arrows or self.starts or self.noramp or self.fixed or self.polylines or self.skyline or self.ramps
+                    or self.guides)
 
     def lines(self, language: str = "es") -> tuple[tuple[str, bool], ...]:
         """Lo que dice la vista previa en ``language``, línea a línea con si va en alerta: **hasta** :data:`SUMMARY_PER_CODE` **avisos de cada código** y, tras ellos, «… y N avisos como éste»

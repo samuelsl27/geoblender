@@ -6,6 +6,8 @@
 - **Antes de calcular**: la preparación entera de «Calcular» (:func:`~.pit_store.prepare_pit_units`; un rechazo suyo es ``PitPreview.refusal``) y de ella los polígonos de fondo o de límite, los sectores,
   **una flecha por rango de la roseta** (:func:`rose_arrows`), el punto de inicio de las rampas, las zonas sin rampa y los bancos fijados (:func:`job_parts`). Las máscaras de la versión han de estar al
   día (no se compilan al previsualizar: escribiría).
+- **Las rampas por guía** (spec 032, T15; RF-032-23): antes y después de calcular, lo de ``design.pit_guide_preview`` (``PitPreview.guides``); su eje no va entre los de
+  las rampas de la 018. Una guía que no se lee es el rechazo de «Calcular».
 - **Tras calcular** (``PitAsk.outcome``) o de **una corta de la versión** (``PitAsk.code``: sus datos vigentes ``des_pbl_``, ``des_psk_``, ``des_prl_`` y ``des_pfn_``): las polilíneas, la línea de cielo,
   el eje de cada rampa y los hallazgos con su lugar (:func:`outcome_parts`).
 
@@ -26,7 +28,7 @@ from ..core.versions import read as versions_read
 from ..core.versions.model import Version
 from ..gis.masks import access
 from ..gis.store import StoreProject
-from . import entities, entity_store, pit_layer, pit_store
+from . import entities, entity_store, pit_guide_preview, pit_layer, pit_store
 from .entities import EntityKind
 from .params import PitParam
 from .pit_model import Finding, PitJob, PitOutcome
@@ -96,7 +98,8 @@ def outcome_parts(outcome: PitOutcome) -> dict[str, Any]:
     """Lo que dibuja la vista previa tras calcular, de lo que dejó «Calcular»: ``polylines``, ``skyline``, ``ramps``, ``findings``, ``bench_numbers``, ``stop`` y ``cut_m3``."""
     polylines = tuple(PitLine(str(item.kind.value), item.bench, item.vertices, item.closed) for item in outcome.polylines)
     skyline = tuple(PitLine("sky", None, line, False) for line in outcome.skyline)
-    ramps = tuple(PitRampLine(item.code, item.bench, item.axis, item.length_m, item.gradient_mean_pct, item.gradient_max_pct) for item in outcome.ramps)
+    ramps = tuple(PitRampLine(item.code, item.bench, item.axis, item.length_m, item.gradient_mean_pct, item.gradient_max_pct) for item in outcome.ramps
+                  if item.ramp_type != "guide")  # la de una rampa por guía la dibuja su pieza (spec 032, T15)
     figures = {figure.key: figure.value for figure in outcome.figures}
     cut = figures.get("des.pit_cut_m3")
     return {"polylines": polylines, "skyline": skyline, "ramps": ramps, "findings": tuple(outcome.findings), "bench_numbers": tuple(sorted({item.bench for item in outcome.polylines})),
@@ -146,16 +149,23 @@ def _prepared(prepared: pit_store.PreparedPit, ask: PitAsk, state: access.MaskSt
     notices: list[Notice] = []
     if ask.outcome is not None:
         found = outcome_parts(ask.outcome)
-        notices.append(Notice("des.preview_pit_calculated", {**head, "benches": len(found["bench_numbers"]), "cut": found["cut_m3"] or 0.0, "ramps": len(found["ramps"]),
+        guides = pit_guide_preview.guides_after(ask.outcome, job)
+        notices.append(Notice("des.preview_pit_calculated", {**head, "benches": len(found["bench_numbers"]), "cut": found["cut_m3"] or 0.0, "ramps": len(ask.outcome.ramps),
                                                               "findings": len(found["findings"]), "by": ask.by}))
+        notices.extend(pit_guide_preview.guide_notices(guides))
         notices.extend(prepared.notices)
         notices.extend(ask.outcome.notices)
-        return PitPreview(head["entity"], prepared.code, prepared.version.code, state, calculated=True, notices=tuple(notices), **fields, **found)
+        return PitPreview(head["entity"], prepared.code, prepared.version.code, state, calculated=True, guides=guides, notices=tuple(notices), **fields, **found)
+    try:
+        guides = pit_guide_preview.guides_before(job)
+    except GeoblenderError as refused:  # la guía que no se lee: lo que rechazaría «Calcular» (spec 032, T15)
+        return PitPreview(head["entity"], prepared.code, prepared.version.code, state, by=ask.by, refusal=refused)
     parts = job_parts(job)
     notices.append(Notice("des.preview_pit_before", {**head, "surface": prepared.start_surface, "sources": len(parts["sources"]), "arrows": len(parts["arrows"]),
                                                       "starts": len(parts["starts"]), "on_bench": ramps_from_bench(job), "noramp": len(parts["noramp"]), "fixed": len(parts["fixed"])}))
+    notices.extend(pit_guide_preview.guide_notices(guides, gradients={item.ramp.code: float(item.ramp.gradient_pct) for item in job.guides}))
     notices.extend(prepared.notices)
-    return PitPreview(head["entity"], prepared.code, prepared.version.code, state, notices=tuple(notices), **fields, **parts)
+    return PitPreview(head["entity"], prepared.code, prepared.version.code, state, guides=guides, notices=tuple(notices), **fields, **parts)
 
 
 def _stored_findings(project: StoreProject, code: str, version: Version) -> tuple[Finding, ...]:

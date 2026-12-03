@@ -2411,6 +2411,31 @@ CATALOG: tuple[Message, ...] = (
         "Preview of «{entity}» ({code}) in {version}: {benches} bench stored in the version, ramps: {ramps}, findings: {findings}.",
         "Vista previa de «{entity}» ({code}) en {version}: {benches} banco guardado en la versión, rampas: {ramps}, hallazgos: {findings}.",
     ),
+    # La vista previa de las rampas por guía (spec 032, T15; RF-032-23): antes de calcular, lo que cae fuera de los límites y tras calcular.
+    Message(
+        "des.preview_pit_guide_before",
+        "Guided ramp «{ramp}»: guide of {vertices} vertices and {length} m up to the level {top} m at {gradient} % (dashed); the axis, the band, the "
+        "landings, the switchbacks, the setback and the fill are drawn when the pit is calculated.",
+        "Rampa por guía «{ramp}»: guía de {vertices} vértices y {length} m hasta la cota {top} m al {gradient} % (discontinua); el eje, la banda, "
+        "los rellanos, las revueltas, lo retranqueado y el terraplén se dibujan al calcular la corta.",
+        "note",
+    ),
+    Message(
+        "des.preview_pit_guide_outside",
+        "Guided ramp «{ramp}»: {length} m of its guide fall outside the allowed cut, over an untouchable area or in a zone without a ramp (in red "
+        "with a cross); «Calculate» will reject it like this: move the guide.",
+        "Rampa por guía «{ramp}»: {length} m de su guía caen fuera del corte admitido, sobre un intocable o en una zona sin rampa (en rojo y con "
+        "cruz); «Calcular» la rechazará así: mueva la guía.",
+        "warning",
+    ),
+    Message(
+        "des.preview_pit_guide_calculated",
+        "Guided ramp «{ramp}»: axis of {length} m from the level {start_level} m to {end_level} m, mean gradient {gradient} %; crown setback up to "
+        "{setback} m, extra cut {cut} m³, fill {fill} m³; nothing is written.",
+        "Rampa por guía «{ramp}»: eje de {length} m de la cota {start_level} m a la {end_level} m, pendiente media del {gradient} %; retranqueo "
+        "de la coronación hasta {setback} m, desmonte de más {cut} m³, terraplén {fill} m³; no se escribe nada.",
+        "note",
+    ),
     # La vista previa de «Proponer el trazado…» (T44, D-1; RF-017-26, RF-017-28): una propuesta no es una entidad (sin código) y no tiene sección ni borde: lo que dice antes de calcular y tras calcular.
     Message(
         "des.preview_propose_trace",

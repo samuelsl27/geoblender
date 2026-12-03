@@ -16189,3 +16189,65 @@ es = "balance"
 
 ["«{name}» will be discarded: it stays in the project as a record and nothing is deleted"]
 es = "«{name}» se descartará: queda en el proyecto como registro y no se borra nada"
+
+# La vista previa de las rampas por guía (spec 032, T15; RF-032-23) ------------------------------------
+
+["Guide of a guided ramp (dashed)"]
+es = "Guía de una rampa por guía (discontinua)"
+
+["Switchback at a vertex of the guide (diamond)"]
+es = "Revuelta en un vértice de la guía (rombo)"
+
+["Guide outside the allowed cut, over an untouchable area or in a zone without a ramp (thick, with a cross)"]
+es = "Guía fuera del corte admitido, sobre un intocable o en una zona sin rampa (trazo grueso, con cruz)"
+
+["Axis of a guided ramp, with its level every {every} m"]
+es = "Eje de una rampa por guía, con su rasante cada {every} m"
+
+["Band of a guided ramp, at its level"]
+es = "Banda de una rampa por guía, a su cota"
+
+["Landings of a guided ramp (thick)"]
+es = "Rellanos de una rampa por guía (trazo grueso)"
+
+["Island of a switchback (circle)"]
+es = "Isla de una revuelta (círculo)"
+
+["Setback: extra cut outside the band (shading)"]
+es = "Retranqueado: desmonte de más fuera de la banda (sombreado)"
+
+["Guided ramp in fill (cross hatching)"]
+es = "Rampa por guía en terraplén (trama en cruz)"
+
+["Start of «{ramp}»: floor of the pit"]
+es = "Arranque de «{ramp}»: el fondo de la corta"
+
+["Start of «{ramp}»: {level} m"]
+es = "Arranque de «{ramp}»: {level} m"
+
+["Top of «{ramp}»: {level} m"]
+es = "Llegada de «{ramp}»: {level} m"
+
+["{station} m: level {level} m"]
+es = "{station} m: cota {level} m"
+
+["Switchback of «{ramp}» at vertex {vertex}"]
+es = "Revuelta de «{ramp}» en el vértice {vertex}"
+
+["Switchback at vertex {vertex}: axis radius {radius} m"]
+es = "Revuelta en el vértice {vertex}: radio de eje {radius} m"
+
+["Final landing: {level} m · {length} m"]
+es = "Rellano final: {level} m · {length} m"
+
+["Landing {number}: {level} m · {length} m"]
+es = "Rellano {number}: {level} m · {length} m"
+
+["«{ramp}»: {length} m of the guide outside the limits"]
+es = "«{ramp}»: {length} m de la guía fuera de los límites"
+
+["Guided ramp «{name}»: {length} m · {gradient} % mean"]
+es = "Rampa por guía «{name}»: {length} m · {gradient} % de media"
+
+["Setback of the crown up to {setback} m"]
+es = "Retranqueo de la coronación hasta {setback} m"
