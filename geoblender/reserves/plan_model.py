@@ -42,7 +42,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -67,6 +67,9 @@ from .params import (
 )
 from .polygons import Polygon
 
+if TYPE_CHECKING:
+    from ..design.pit_guide_front import FrontRamp
+
 __all__ = [
     "FILL_KINDS",
     "GRID_ROLES",
@@ -77,6 +80,7 @@ __all__ = [
     "AdvanceAccess",
     "AdvanceFinding",
     "AdvanceGrid",
+    "AdvanceGuide",
     "AdvanceJob",
     "AdvanceOutcome",
     "AdvanceResult",
@@ -766,6 +770,25 @@ class FixedAdvance:
 
 
 @dataclass(frozen=True, slots=True, eq=False)
+class AdvanceGuide:
+    """Una **rampa por guía** en el frente de un avance (spec 032, T20; RF-032-22 con la DIFF-022j de la spec 022): el ``front`` y el ``period`` (sus
+    códigos) y la rampa ya leída (``ramp``: :class:`~design.pit_guide_front.FrontRamp`, su definición, la capa de su guía y su perfil de pista). Se inserta
+    en los bancos de ese frente al final de ese periodo con las reglas de la 032 y entra en su excavación y en su MDT."""
+
+    front: str
+    period: str
+    ramp: FrontRamp
+
+    def __post_init__(self) -> None:
+        _text(self.front, "el frente de una rampa por guía")
+        _text(self.period, "el periodo de una rampa por guía")
+        from ..design.pit_guide_front import FrontRamp  # al crearla: el plan sin rampas por guía no carga la cadena de la 032
+
+        if not isinstance(self.ramp, FrontRamp):
+            raise TypeError(f"la rampa por guía de un avance es una FrontRamp, no {self.ramp!r}")
+
+
+@dataclass(frozen=True, slots=True, eq=False)
 class AdvanceJob:
     """Lo que necesita calcular un plan de avances, ya leído y **sin nada del proyecto** (plan 022 §5.3.1; lo que ``PitJob`` a la 018): el ``plan`` (:class:`Plan`), la
     rejilla (``grid``), la superficie de partida (``start``, m, float64, ``NaN`` sin dato), las ``phases`` (:class:`PhaseDomain`), lo leído de cada frente (``fronts``) y de cada
@@ -794,6 +817,7 @@ class AdvanceJob:
     presence_m: float = 0.0
     face_tolerance_deg: float = 0.0
     point_scale: float | None = None
+    ramps: tuple[AdvanceGuide, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.plan, Plan):
@@ -840,6 +864,11 @@ class AdvanceJob:
             object.__setattr__(self, name, _non_negative(getattr(self, name), f"«{name}»"))
         if self.point_scale is not None:
             object.__setattr__(self, "point_scale", _real(self.point_scale, "el factor de escala"))
+        object.__setattr__(self, "ramps", _tuple_of(self.ramps, AdvanceGuide, "las rampas por guía de un cálculo"))
+        _unique((item.ramp.ramp.code for item in self.ramps), "la rampa por guía de un cálculo")
+        for item in self.ramps:
+            if item.front not in {front.code for front in self.plan.fronts} or item.period not in {period.code for period in self.plan.periods}:
+                raise ValueError(f"la rampa por guía «{item.ramp.ramp.code}» es del avance «{item.front}/{item.period}», que no es de un frente y un periodo del plan")
 
     def front_input(self, code: str) -> FrontInput:
         """Lo leído del frente de código ``code``; :class:`KeyError` si no está."""

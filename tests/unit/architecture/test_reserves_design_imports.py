@@ -12,6 +12,10 @@ operaciones de las pistas dejan **por su papel** (``design.provenance``: las con
   ``design.grids`` (las fases y los avances: la escalera del frente, la distancia por el recinto, las comprobaciones del avance y la morfología y la distancia exactas que ya
   tiene ``design``). **Por nombre y cerrada**: :data:`PLAN_MODULES`, con un control positivo (``test_the_022_list_is_closed_by_name``); ``advance_surface``, ``advance_distance``
   y ``advance_check`` los crean las tareas T12, T13 y T19 y esta lista solo permite el nombre.
+- **Permitido por la spec 032 (T20; plan 032 §2.1, S-5; RF-032-22 con la DIFF-022j de la 022):** ``design.pit_guide_insert`` (la inserción, que solo habla de arrays y números) y
+  ``design.pit_guide_front`` (la rampa por guía en el frente de un avance: la cadena de la 032 sobre una superficie de la rejilla, que encierra la guía, el eje, la banda, la
+  inserción y las cifras). **Por nombre y cerrada**: :data:`GUIDE_MODULES`, con su control positivo (``test_the_032_list_is_closed_by_name``); el resto de la cadena
+  (``pit_guide``, ``pit_guide_axis``, ``pit_guide_report``, ``pit_guide_store``) sigue prohibido.
 - **Prohibido:** ``design.road_*`` (las pistas y su cálculo), cualquier otro nombre de ``design.entities`` y cualquier otro módulo de ``design`` (también ``design.benching``: la
   escalera de la 013 la usa ``design.advance_surface``, no ``reserves``); también ``import design`` entero
   (no se sabría qué usa) y el import absoluto. La verificación **no** acopla las entidades (el texto aprobado de la T18, «``reserves`` no importa ``design.entities``»,
@@ -34,7 +38,9 @@ RESERVES_DIR = EXTENSION_DIR / "reserves"
 DESIGN_DIR = EXTENSION_DIR / "design"
 PLAN_MODULES = frozenset({"advance_surface", "advance_distance", "advance_check", "morphology", "grids"})
 """Los módulos de ``design`` que la spec 022 deja importar a ``reserves`` (plan 022 P-2, S-5): **esta lista y no otra**."""
-ALLOWED_MODULES = frozenset({"access_store", "stockpile_store", "provenance"}) | PLAN_MODULES
+GUIDE_MODULES = frozenset({"pit_guide_insert", "pit_guide_front"})
+"""Los módulos de ``design`` que la spec 032 deja importar a ``reserves`` (plan 032 S-5, T20): **esta lista y no otra**."""
+ALLOWED_MODULES = frozenset({"access_store", "stockpile_store", "provenance"}) | PLAN_MODULES | GUIDE_MODULES
 """Los módulos de ``design`` que ``reserves`` puede importar enteros."""
 ALLOWED_NAMES = {"entities": frozenset({"chain_tail_surfaces"})}
 """De los demás módulos de ``design``, solo estos nombres."""
@@ -136,7 +142,7 @@ class ReservesImportsTest(unittest.TestCase):
         ``morphology`` y ``grids`` además de lo de la 012 y la 017. Control positivo: la comprobación ve cada uno de los cinco, por módulo, por nombre, dentro de una función, y los deja
         pasar; y sigue viendo lo que no está en la lista (la escalera de la 013, las pistas, los frentes de la 014, un nombre parecido) y el paquete entero."""
         self.assertEqual(PLAN_MODULES, frozenset({"advance_surface", "advance_distance", "advance_check", "morphology", "grids"}))
-        self.assertEqual(ALLOWED_MODULES, frozenset({"access_store", "stockpile_store", "provenance"}) | PLAN_MODULES)
+        self.assertEqual(ALLOWED_MODULES, frozenset({"access_store", "stockpile_store", "provenance"}) | PLAN_MODULES | GUIDE_MODULES)
         for module in ("morphology", "grids"):  # los dos que ya existen; los tres advance_* llegan con T12, T13 y T19
             with self.subTest(existe=module):
                 self.assertTrue((DESIGN_DIR / f"{module}.py").is_file())
@@ -166,6 +172,32 @@ class ReservesImportsTest(unittest.TestCase):
         self.assertEqual([line for line, _what in forbidden(bad)], [1, 2, 3, 4, 5, 6, 8])
         self.assertEqual(forbidden(bad)[0], (1, "design.benching.bench_cut"))
         self.assertEqual(forbidden(bad)[2], (3, "design.advance_calendar.schedule"))
+
+    def test_the_032_list_is_closed_by_name(self) -> None:
+        """RF-032-22 (spec 032, T20; plan 032 S-5): ``reserves`` puede importar de ``design`` también ``pit_guide_insert`` y ``pit_guide_front``, y nada más de la cadena de la
+        rampa por guía. Control positivo: la comprobación los deja pasar (por módulo, por nombre, dentro de una función) y sigue viendo el resto de la cadena; los avances de
+        verdad importan ``pit_guide_front``."""
+        self.assertEqual(GUIDE_MODULES, frozenset({"pit_guide_insert", "pit_guide_front"}))
+        for module in GUIDE_MODULES:
+            with self.subTest(existe=module):
+                self.assertTrue((DESIGN_DIR / f"{module}.py").is_file())
+        good = (
+            "from ..design.pit_guide_front import FrontRamp, front_steps\n"
+            "from ..design import pit_guide_insert\n"
+            "def f():\n"
+            "    from ..design.pit_guide_insert import Inserted\n"
+        )
+        self.assertEqual(forbidden(good), [])
+        bad = (
+            "from ..design.pit_guide import read_guide\n"  # 1: el resto de la cadena, no
+            "from ..design import pit_guide_axis\n"  # 2
+            "from ..design.pit_guide_report import figures\n"  # 3
+            "from ..design.pit_guide_store import guide_steps\n"  # 4
+            "from ..design.pit_guide_fronts import front_steps\n"  # 5: un nombre parecido
+        )
+        self.assertEqual([line for line, _what in forbidden(bad)], [1, 2, 3, 4, 5])
+        used = {module for path in RESERVES_DIR.rglob("*.py") for _line, module, _name in design_imports(path.read_text(encoding="utf-8"))}
+        self.assertIn("pit_guide_front", used)
 
     def test_design_still_imports_neither_reserves_nor_bl_nor_external_libraries(self) -> None:
         """Principios 3 y 4, ADR-0004 (RF-017-24, RF-017-25): los módulos de ``design`` que la 017 añade o toca (las pistas, la accesibilidad, las entidades, los papeles y los

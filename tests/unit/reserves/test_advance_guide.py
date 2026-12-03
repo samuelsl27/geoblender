@@ -1,0 +1,308 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""La rampa por guía en el frente de un avance (spec 032, T20; HU-032-5; RF-032-22 con la DIFF-022j de la spec 022 —RF-022-11 y RF-022-15—; plan 032 §5.1, S-5).
+
+Sobre la capa horizontal de ``tests.support.advance_case`` (un frente por azimut con el perfil de prueba 9/3,5/75°, cuatro periodos de 100.000 m³, celdas de 0,5 m, UTM): una rampa
+por guía de 10 % entre 1.066 y 1.074 m en el frente del primer avance (valores de prueba inventados, HIPÓTESIS), en «ampliar» y en «dentro». Se comprueba:
+
+- **la cara general del frente en la rejilla** (``design.pit_guide_front.front_face``) frente a la **vectorial** (la recta por los pies o por las crestas de la escalera a mano):
+  el asiento de la misma guía en las dos se aparta 0 m con el frente alineado con la rejilla y **≤ 1 mm** (medido: 0,19 mm) con el frente girado 10°, en celdas de 0,5 m;
+- **el MDT del avance lleva la rampa a su rasante** (las celdas de la banda, a la cota de la rasante) y lo que excava la rampa es la diferencia de los MDT con y sin ella;
+- **sus cifras salen por avance** (``PlanCalibration.ramps``: el frente, el periodo y las de ``PIT_GUIDE_FIGURES``);
+- lo que excava una rampa **sigue excavado** en los avances siguientes; fuera del dominio del frente nada cambia; la calibración es la del frente sin rampas;
+- en «dentro», la rampa va sobre lo que se deja (nada baja, nada sube de la partida del avance); los rechazos (la guía fuera de lo excavado, dos rampas que se tocan) y los
+  errores del programa (una rampa de un avance que el plan no tiene).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import math
+import unittest
+from collections.abc import Generator
+from typing import Any
+
+import numpy as np
+
+from tests.support import advance_case as case_data
+from tests.support.package import import_geoblender
+
+compose = import_geoblender("reserves.advance_compose")
+fronts = import_geoblender("reserves.advance_fronts")
+model = import_geoblender("reserves.plan_model")
+front_module = import_geoblender("design.pit_guide_front")
+pit_guide = import_geoblender("design.pit_guide")
+pit_guide_axis = import_geoblender("design.pit_guide_axis")
+pit_guide_report = import_geoblender("design.pit_guide_report")
+pit_ramp_def = import_geoblender("design.pit_ramp_def")
+road_profiles = import_geoblender("design.road_profiles")
+messages = import_geoblender("design.messages")
+vector = import_geoblender("gis.vector")
+
+ORIGIN = np.array([case_data.ORIGIN_X, case_data.ORIGIN_Y])
+PROFILE = case_data.PROFILE
+RUN = PROFILE.h_m / math.tan(math.radians(PROFILE.face_deg)) + PROFILE.berm_m
+"""La huella de un banco con su berma (m)."""
+LAYER = "gis_fea_guias"
+START, TOP = 1066.0, 1074.0
+WIDEN_X = 32.8
+"""La x local de la guía en «ampliar»: la del eje a media subida (la curva de nivel de 1.070 m de la cara por los pies, más el margen y el semiancho, hacia la roca)."""
+INSIDE_X = 20.3
+"""La x local de la guía en «dentro» (la de 1.070 m de la cara por las crestas, menos el margen y el semiancho, hacia el hueco)."""
+
+
+def road() -> Any:
+    """Un perfil de pista de prueba con una sección de 8 m: pd 12 %, w = 5 m, R = 30 m, Rmín = 15 m."""
+    return road_profiles.RoadProfile("pista_rampa", "PISTA RAMPA", 2.0, 3.0, 0.5, 1.5, 12.0, 5.0, 10.0, 30.0, 15.0, 53.0, 31.0, 48.0,
+                                     "Pista de transporte")
+
+
+def layer_of(*lines: Any) -> Any:
+    names = tuple(f"guía {index}" for index in range(1, len(lines) + 1))
+    return vector.FeatureLayer("line", tuple(range(1, len(lines) + 1)), tuple(((np.asarray(line, dtype=np.float64) + ORIGIN,),) for line in lines),
+                               (vector.FieldColumn("nombre", "nombre", "TEXT"),), {"nombre": names})
+
+
+def front_ramp(code: str = "r1", *, x: float = WIDEN_X, mode: str = "widen", feature: str = "guía 1", line: Any = None, layer: Any = None) -> Any:
+    values = {"type": "guide", "gradient_pct": 10.0, "road_profile": "pista_rampa", "guide": {"layer": LAYER, "feature": feature},
+              "levels": {"start": START, "top": TOP}, "deviation_m": 5.0, "margin_m": 0.5, "mode": mode, "hump_m": 0.0}
+    ramp = pit_ramp_def.check_ramp(code.upper(), code, values, max_gradient_pct=12.0, road_profile_name="PISTA RAMPA")
+    found = layer if layer is not None else layer_of(line if line is not None else ((x, 15.0), (x, 105.0)))
+    return front_module.FrontRamp(ramp, found, LAYER, road())
+
+
+def base_case() -> Any:
+    return case_data.make_case(magnitude="m3", production=100000.0, tolerance_pct=0.01)
+
+
+def with_guides(case: Any, *guides: tuple[str, str, Any]) -> Any:
+    return dataclasses.replace(case.job, ramps=tuple(model.AdvanceGuide(front, period, ramp) for front, period, ramp in guides))
+
+
+def whole(job: Any, calibration: Any, index: int) -> np.ndarray:
+    """La excavación del periodo ``index`` en la rejilla entera."""
+    found = np.array(job.start, dtype=np.float64)
+    found[calibration.window] = calibration.excavations[index]
+    return found
+
+
+def run[T](steps: Generator[Any, None, T]) -> T:
+    try:
+        while True:
+            next(steps)
+    except StopIteration as stop:
+        return stop.value  # type: ignore[no-any-return]
+
+
+class FrontFaceTest(unittest.TestCase):
+    """RF-032-04 con la DIFF-032c en el frente de un avance: la cara general de la rejilla frente a la vectorial."""
+
+    def measure(self, azimuth: float, mode: str) -> tuple[float, float]:
+        """El mayor apartamiento (m) entre el asiento de una guía en la cara de la rejilla y en la vectorial, y la mayor diferencia de cota de las dos caras en la curva de
+        nivel asentada, con el frente de azimut ``azimuth`` (el primer avance) y el modo ``mode``."""
+        case = case_data.make_case(magnitude="m3", production=100000.0, tolerance_pct=0.01, azimuth=azimuth)
+        calibration = fronts.calibrate_plan(case.job)
+        d = calibration.results[0].position_m
+        job = case.job
+        grid = job.grid
+        surface = whole(job, calibration, 0)
+        theta = math.radians(azimuth)
+        toward = np.array([math.sin(theta), math.cos(theta)])
+        along = np.array([math.cos(theta), -math.sin(theta)])
+
+        def vector_face(points: np.ndarray) -> np.ndarray:
+            p = np.asarray(points, dtype=np.float64) - ORIGIN
+            u = d - ((p[..., 0] - case_data.DOMAIN_X0) * toward[0] + (p[..., 1] - case_data.DOMAIN_Y0) * toward[1])
+            shift = PROFILE.berm_m if mode == "widen" else 0.0  # por los pies (u = n·a − B) o por las crestas (u = n·a)
+            return case_data.Z_REF - PROFILE.h_m * (u + shift) / RUN
+
+        u70 = (case_data.Z_REF - 1070.0) * RUN / PROFILE.h_m - (PROFILE.berm_m if mode == "widen" else 0.0)
+        offset = 4.5 if mode == "widen" else -4.5  # el margen y el semiancho: hacia la roca en «ampliar», hacia el hueco en «dentro»
+        centre = np.array([case_data.DOMAIN_X0, case_data.DOMAIN_Y0]) + (d - u70) * toward + offset * toward
+        centre = centre + along * float(np.dot(np.array([60.0, 60.0]) - centre, along))
+        points = np.array([centre - 42.0 * along, centre + 42.0 * along])
+        domain = np.zeros(grid.shape, dtype=bool)
+        for item in calibration.coordinates:
+            domain[item.window] = item.domain
+        footprint = domain & (surface < job.start - 1e-6)
+        guide = pit_guide.read_guide(layer_of(points), "guía 1", grid, footprint, ramp="R1", code="r1", layer_name=LAYER,
+                                     levels=pit_ramp_def.GuideLevels(START, TOP), floor_m=float(surface[footprint].min()),
+                                     crest_m=float(surface[footprint].max()))
+        face = run(front_module.front_face(surface, grid, ground=job.start, final=job.front_input("f1").final, mode=mode, height_m=PROFILE.h_m,
+                                           face_deg=PROFILE.face_deg, berm_m=PROFILE.berm_m, anchor_m=PROFILE.anchor_m, rows=slice(0, grid.nrows),
+                                           cols=slice(0, grid.ncols)))
+        options = {"gradient_pct": 10.0, "deviation_m": 6.0, "margin_m": 0.5, "half_width_m": 4.0, "mode": mode, "station_m": 5.0}
+        on_grid = pit_guide_axis.seat(guide, face, **options)
+        on_vector = pit_guide_axis.seat(guide, vector_face, **options)
+        apart = float(np.hypot(*(on_grid.axis - on_vector.axis).T).max())
+        dz = float(np.abs(face(on_vector.contour) - vector_face(on_vector.contour)).max())
+        return apart, dz
+
+    def test_aligned_with_the_grid_it_is_the_vector_face(self) -> None:
+        """RF-032-04: con el frente alineado con la rejilla (azimut 90°), la cara general de la rejilla **es** la vectorial (la escalera llevada a su cara general en cada
+        celda y la envolvente exacta con la pendiente general): el asiento no se aparta (≤ 10⁻⁹ m), en los dos modos."""
+        for mode in ("widen", "inside"):
+            with self.subTest(modo=mode):
+                apart, dz = self.measure(90.0, mode)
+                self.assertLessEqual(apart, 1e-9)
+                self.assertLessEqual(dz, 1e-9)
+
+    def test_turned_it_stays_within_a_millimetre(self) -> None:
+        """RF-032-04 (el error de la rejilla, medido y dicho): con el frente girado 10° respecto de la rejilla, el asiento en la cara de la rejilla se aparta del de la
+        vectorial ≤ 1 mm en celdas de 0,5 m (medido: 0,19 mm en «ampliar»; en celdas de 1 m, 5,9 mm), y las dos caras difieren ≤ 1 mm en la curva de nivel asentada."""
+        for mode in ("widen", "inside"):
+            with self.subTest(modo=mode):
+                apart, dz = self.measure(80.0, mode)
+                self.assertLessEqual(apart, 1e-3)
+                self.assertLessEqual(dz, 1e-3)
+
+
+class _Calibrated(unittest.TestCase):
+    """El caso calibrado sin rampas y con una rampa por guía en el frente del primer avance, una vez por clase."""
+
+    mode = "widen"
+    x = WIDEN_X
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.case = base_case()
+        cls.plain = fronts.calibrate_plan(cls.case.job)
+        cls.job = with_guides(cls.case, ("f1", "a1", front_ramp(mode=cls.mode, x=cls.x)))
+        cls.calibration = fronts.calibrate_plan(cls.job)
+        cls.mdt = compose.compose(cls.job, cls.calibration)
+        cls.plain_mdt = compose.compose(cls.case.job, cls.plain)
+
+    def domain(self) -> np.ndarray:
+        found = np.zeros(self.job.grid.shape, dtype=bool)
+        for item in self.calibration.coordinates:
+            found[item.window] = item.domain
+        return found
+
+
+class AdvanceGuideTest(_Calibrated):
+    """RF-032-22 (DIFF-022j: RF-022-11 y RF-022-15) en «ampliar»."""
+
+    def test_a_the_mdt_of_the_advance_carries_the_ramp_at_its_level(self) -> None:
+        """RF-032-22, RF-022-15: en el MDT del primer avance, cada celda de la banda está a la cota de la rasante (≤ 10⁻⁹ m)."""
+        (item,) = self.calibration.ramps
+        cells = item.ramp.cells
+        inside = np.asarray(cells.inside, dtype=bool)
+        mdt = self.mdt.period("a1").mdt[cells.rows, cells.cols]
+        self.assertGreater(int(inside.sum()), 1000)
+        np.testing.assert_allclose(mdt[inside], np.asarray(cells.level, dtype=np.float64)[inside], rtol=0.0, atol=1e-9)
+
+    def test_b_its_figures_come_out_by_advance(self) -> None:
+        """RF-032-22, RF-032-19 y 20 por avance: la rampa sale con su frente y su periodo y con las cifras de ``PIT_GUIDE_FIGURES``, en su orden; sube de 1.066 a
+        1.074 m al 10 %, va entera en desmonte (sin terraplén ni hallazgos) y el eje se aparta de la guía lo que pide la cara (2,63 m a mano: la guía está a mitad de
+        la subida)."""
+        (item,) = self.calibration.ramps
+        self.assertEqual((item.front, item.period, item.code), ("f1", "a1", "r1"))
+        self.assertEqual(tuple(item.values), pit_guide_report.FIGURE_KEYS)
+        values = item.values
+        self.assertAlmostEqual(values["des.pit_guide_z_start_m"], START, delta=1e-9)
+        self.assertAlmostEqual(values["des.pit_guide_z_end_m"], TOP, delta=1e-9)
+        self.assertAlmostEqual(values["des.pit_guide_gradient_max_pct"], 10.0, delta=1e-9)
+        self.assertAlmostEqual(values["des.pit_guide_ramp_m"], 80.0, delta=1e-6)
+        x_axis = lambda z: case_data.DOMAIN_X0 + self.plain.results[0].position_m - ((case_data.Z_REF - z) * RUN / PROFILE.h_m - PROFILE.berm_m) + 4.5  # noqa: E731
+        self.assertAlmostEqual(values["des.pit_guide_deviation_m"], max(abs(x_axis(START) - WIDEN_X), abs(x_axis(TOP) - WIDEN_X)), delta=1e-6)
+        self.assertGreater(values["des.pit_guide_cut_m3"], 0.0)
+        self.assertEqual((values["des.pit_guide_fill_m3"], values["des.pit_guide_left_m3"]), (0.0, 0.0))
+        self.assertEqual(item.ramp.findings, ())
+        self.assertEqual(item.ramp.path.ramp_type, "guide")
+
+    def test_c_the_extra_cut_is_what_the_mdt_loses(self) -> None:
+        """RF-032-20 por avance: lo que la rampa excava de más es lo que baja el MDT del avance frente al del mismo plan sin ella (≤ 10⁻⁹ relativo)."""
+        (item,) = self.calibration.ramps
+        lost = self.plain_mdt.period("a1").net_m3 - self.mdt.period("a1").net_m3
+        self.assertAlmostEqual(lost, item.values["des.pit_guide_cut_m3"], delta=1e-9 * lost)
+
+    def test_d_what_a_ramp_digs_stays_dug(self) -> None:
+        """RF-022-11 con la DIFF-022j: lo que excava la rampa del primer avance sigue excavado en los siguientes (cada excavación es el mínimo de la suya sin rampas y la del
+        avance anterior), y ninguna sube de la anterior."""
+        job = self.job
+        before = whole(job, self.calibration, 0)
+        for index in range(1, len(job.plan.periods)):
+            with self.subTest(periodo=index):
+                now = whole(job, self.calibration, index)
+                plain = whole(job, self.plain, index)
+                np.testing.assert_array_equal(now, np.minimum(plain, before))
+                self.assertTrue(bool(np.all(now <= before)))
+                before = now
+        dug = whole(job, self.calibration, 0) < whole(job, self.plain, 0)
+        self.assertTrue(bool(np.all(whole(job, self.calibration, 1)[dug] < whole(job, self.plain, 0)[dug])))
+
+    def test_e_nothing_changes_outside_the_domain_of_the_front(self) -> None:
+        """RF-022-11 (cada frente actúa en su dominio): fuera del dominio del frente, el MDT del avance es la partida bit a bit, aunque los bancos que retroceden lleguen a su
+        borde."""
+        outside = ~self.domain()
+        mdt = self.mdt.period("a1").mdt
+        np.testing.assert_array_equal(mdt[outside], self.job.start[outside])
+        changed = whole(self.job, self.calibration, 0) != whole(self.job, self.plain, 0)
+        self.assertTrue(bool(changed.any()))
+
+    def test_f_the_calibration_is_the_one_of_the_front_without_ramps(self) -> None:
+        """RF-022-12: las posiciones, lo alcanzado y el objetivo son los del frente sin rampas (el desmonte de más es una cifra de la rampa); sin rampas, ``ramps`` vacío."""
+        self.assertEqual([(item.position_m, item.reached) for item in self.calibration.results], [(item.position_m, item.reached) for item in self.plain.results])
+        self.assertEqual(self.plain.ramps, ())
+
+
+class InsideGuideTest(_Calibrated):
+    """RF-032-22 en «dentro»: la rampa del frente sobre lo que se deja."""
+
+    mode = "inside"
+    x = INSIDE_X
+
+    def test_the_ramp_is_left_on_the_advance(self) -> None:
+        """RF-032-11 en el frente: nada baja del MDT sin la rampa, nada sube de la partida del avance, la banda va a su rasante y lo que se deja es lo que sube el MDT."""
+        (item,) = self.calibration.ramps
+        values = item.values
+        self.assertEqual(values["des.pit_guide_cut_m3"], 0.0)
+        self.assertGreater(values["des.pit_guide_left_m3"], 0.0)
+        self.assertEqual(values["des.pit_guide_fill_m3"], 0.0)
+        with_ramp = self.mdt.period("a1").mdt
+        plain = self.plain_mdt.period("a1").mdt
+        self.assertTrue(bool(np.all(with_ramp >= plain)))
+        self.assertTrue(bool(np.all(with_ramp <= self.job.start)))
+        cells = item.ramp.cells
+        inside = np.asarray(cells.inside, dtype=bool)
+        np.testing.assert_allclose(with_ramp[cells.rows, cells.cols][inside], np.asarray(cells.level, dtype=np.float64)[inside], rtol=0.0, atol=1e-9)
+        gained = self.mdt.period("a1").net_m3 - self.plain_mdt.period("a1").net_m3
+        self.assertAlmostEqual(gained, values["des.pit_guide_left_m3"], delta=1e-9 * gained)
+
+
+class RejectionTest(unittest.TestCase):
+    """Los rechazos (UI-09: nada se calcula) y los errores del programa."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.case = base_case()
+
+    def test_a_guide_outside_what_the_advance_digs_is_refused(self) -> None:
+        """RF-032-03 en el frente: una guía que sale de lo excavado en el avance (al este de su cresta) se rechaza con su lugar."""
+        job = with_guides(self.case, ("f1", "a1", front_ramp(line=((32.8, 50.0), (80.0, 50.0)))))
+        with self.assertRaises(messages.DesignError) as caught:
+            fronts.calibrate_plan(job)
+        self.assertEqual(caught.exception.code, "des.pit_guide_outside")
+
+    def test_ramps_that_touch_are_refused(self) -> None:
+        """H-4 de la 032 en el frente: dos rampas del mismo avance cuyas bandas se tocan se rechazan, con las dos."""
+        line = ((WIDEN_X, 15.0), (WIDEN_X, 105.0))
+        shared = layer_of(line, ((WIDEN_X + 2.0, 15.0), (WIDEN_X + 2.0, 105.0)))
+        job = with_guides(self.case, ("f1", "a1", front_ramp("r1", layer=shared)), ("f1", "a1", front_ramp("r2", layer=shared, feature="guía 2")))
+        with self.assertRaises(messages.DesignError) as caught:
+            fronts.calibrate_plan(job)
+        self.assertEqual(caught.exception.code, "des.pit_guide_ramps_cross")
+
+    def test_a_ramp_of_an_advance_the_plan_lacks_is_a_programming_error(self) -> None:
+        """Una rampa de un frente o un periodo que el plan no tiene, o dos con el mismo código, son errores del programa (la preparación rechaza antes)."""
+        with self.assertRaises(ValueError):
+            with_guides(self.case, ("f9", "a1", front_ramp()))
+        with self.assertRaises(ValueError):
+            with_guides(self.case, ("f1", "a9", front_ramp()))
+        with self.assertRaises(ValueError):
+            with_guides(self.case, ("f1", "a1", front_ramp()), ("f1", "a2", front_ramp()))
+        with self.assertRaises(TypeError):
+            model.AdvanceGuide("f1", "a1", object())
+
+
+if __name__ == "__main__":
+    unittest.main()

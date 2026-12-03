@@ -503,7 +503,8 @@ class PhasesAndAdvancesStateTest(unittest.TestCase):
         ver = one_line(docs.read(VERIFICATION_022))
         tasks = docs.read(TASKS_022)
         self.assertIn("**Estado:** **Cerrada por Samuel el 28/11/2026** («Cerrar ya»", spec)
-        self.assertIn("**Versión:** 0.5", spec)
+        self.assertIn("**Versión:** 0.6", spec)  # la 0.6, la DIFF-022j de la spec 032 (su T20): la spec sigue cerrada
+        self.assertIn("| 0.6 | 2026-12-03 | **DIFF-022j** (de la spec 032, RF-032-22)", spec)
         self.assertIn("### 10.1 Abierto al cierre", spec)
         self.assertIn("| 0.5 | 2026-11-28 | **Cerrada por Samuel, 28/11/2026, con lo abierto anotado**", spec)
         for number in range(1, 7):

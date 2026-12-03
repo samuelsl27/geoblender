@@ -21,13 +21,22 @@ objetivo, diferencia, evaluaciones y si está fijado), la ventana, las excavacio
 
 Puro: nada se guarda ni se escribe (el proyecto, las superficies y las operaciones son de T29 a T33); cerrar el generador a mitad no deja nada; las entradas del trabajo no se
 modifican; mismas entradas, mismo resultado bit a bit. Python puro con numpy (nivel 10).
+
+**Las rampas por guía de los avances** (spec 032, T20; RF-032-22 con la DIFF-022j de la spec 022): con ``job.ramps``, tras ensamblar la excavación combinada, cada periodo, en
+su orden, parte de ``mín(E[k], E'[k−1])`` (lo que excavó una rampa de un avance anterior **sigue excavado**; ``E'[−1]`` es la partida) y en ella se insertan las rampas de cada
+frente en ese periodo (``design.pit_guide_front.front_steps``, con las reglas de la 032: la cara general del frente, el asiento, la banda, la inserción en los bancos del frente
+con su perfil, las comprobaciones —la banda fuera del dominio del frente es un rechazo— y las cifras), con ``E'[k−1]`` como superficie de partida del avance (el tope de
+«dentro»). La excavación del periodo pasa a ser la que lleva sus rampas (``E'[k]``) y la ventana crece, si hace falta, hasta cubrir lo que excavan; cada rampa, con sus cifras,
+va en :attr:`PlanCalibration.ramps` (:class:`AdvanceRamp`) **por avance**. La calibración (las posiciones, lo alcanzado y la diferencia con el objetivo) es la del frente sin
+rampas: el desmonte de más de una rampa es una cifra suya y no se recalibra. Sin rampas por guía, nada cambia (bit a bit).
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Generator, Iterator, Mapping
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -37,7 +46,10 @@ from .advance_calibrate import FrontCalibration, KernelEvaluator, _evaluate, _pr
 from .plan_model import AdvanceFinding, AdvanceJob, AdvanceResult, PeriodDates
 from .volumes import STEP_BUDGET_S, step_budget
 
-__all__ = ["FrontCoordinate", "PlanCalibration", "calibrate_plan", "calibrate_plan_steps"]
+if TYPE_CHECKING:
+    from ..design.pit_guide_front import FrontGuided
+
+__all__ = ["AdvanceRamp", "FrontCoordinate", "PlanCalibration", "calibrate_plan", "calibrate_plan_steps"]
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -54,11 +66,32 @@ class FrontCoordinate:
 
 
 @dataclass(frozen=True, slots=True, eq=False)
+class AdvanceRamp:
+    """Una rampa por guía insertada en el frente de un avance (spec 032, T20; RF-032-22): el ``front`` y el ``period`` (sus códigos) y la rampa (``ramp``:
+    :class:`~design.pit_guide_front.FrontGuided`, su eje, su banda, su inserción, sus hallazgos y sus cifras)."""
+
+    front: str
+    period: str
+    ramp: FrontGuided
+
+    @property
+    def code(self) -> str:
+        """El código de la rampa."""
+        return self.ramp.code
+
+    @property
+    def values(self) -> Mapping[str, float | int | None]:
+        """Las cifras de la rampa en este avance (por la clave de ``design.pit_guide_report.FIGURE_KEYS``)."""
+        return self.ramp.values
+
+
+@dataclass(frozen=True, slots=True, eq=False)
 class PlanCalibration:
     """La calibración de un plan: ``plan`` (su código), las fechas de cada periodo (``dates``), la calibración de cada frente (``fronts``, en el orden del plan), los avances por periodo
     y dentro por frente (``results``), la ``window`` (filas y columnas de la rejilla del trabajo que cubren los frentes con algo que calibrar; ``None`` si ninguno), la excavación
     combinada de cada periodo (``excavations``: arrays de la ventana, de solo lectura, ``excavations[k]`` es la del periodo ``k``; la partida fuera de todo dominio), los avisos
-    (``findings``) y, por frente con algo que calibrar y en el orden del plan, su coordenada (``coordinates``, T17: la ventana, el dominio y ``s`` que miden ``u = d − s``)."""
+    (``findings``) y, por frente con algo que calibrar y en el orden del plan, su coordenada (``coordinates``, T17: la ventana, el dominio y ``s`` que miden ``u = d − s``). Con rampas
+    por guía (spec 032, T20), la excavación de cada periodo es la que las lleva y ``ramps`` da cada una por avance (:class:`AdvanceRamp`), en el orden de los periodos y los frentes."""
 
     plan: str
     dates: tuple[PeriodDates, ...]
@@ -68,6 +101,7 @@ class PlanCalibration:
     excavations: tuple[np.ndarray, ...]
     findings: tuple[AdvanceFinding, ...]
     coordinates: tuple[FrontCoordinate, ...] = ()
+    ramps: tuple[AdvanceRamp, ...] = ()
 
     def result(self, front: str, period: str) -> AdvanceResult:
         """El avance del frente ``front`` en el periodo ``period`` (sus códigos); :class:`KeyError` si no está."""
@@ -126,12 +160,13 @@ def _work(job: AdvanceJob, budget_s: float) -> Generator[str, None, PlanCalibrat
 
         calibrations.append((yield from _calibrate(job, front.code, mine, evaluator, keep, budget_s)))
     window, excavations = _combine(job, evaluators, snapshots)
+    window, excavations, ramps = yield from _guide_ramps(job, evaluators, window, excavations, budget_s)
     results = tuple(next(item for item in calibration.results if item.period == period.code)
                     for period in plan.periods for calibration in calibrations)
     findings = tuple(item for calibration in calibrations for item in calibration.findings)
     coordinates = tuple(FrontCoordinate(front.code, evaluators[front.code].window, evaluators[front.code].domain, evaluators[front.code].coordinate)
                         for front in ordered if not evaluators[front.code].empty)
-    return PlanCalibration(plan.code, dates, tuple(calibrations), results, window, excavations, findings, coordinates)
+    return PlanCalibration(plan.code, dates, tuple(calibrations), results, window, excavations, findings, coordinates, ramps)
 
 
 def _prepare(job: AdvanceJob, code: str) -> Generator[str, None, KernelEvaluator]:
@@ -183,3 +218,73 @@ def _combine(job: AdvanceJob, evaluators: dict[str, KernelEvaluator], snapshots:
         combined.flags.writeable = False
         found.append(combined)
     return (rows, cols), tuple(found)
+
+
+# --- Las rampas por guía de los avances (spec 032, T20) ---------------------------------------------------------------------
+
+
+def _front_domain(job: AdvanceJob, evaluator: KernelEvaluator) -> np.ndarray:
+    """El dominio del frente de ``evaluator`` en la rejilla entera (vacío si no tiene nada que calibrar)."""
+    found = np.zeros(job.grid.shape, dtype=bool)
+    if not evaluator.empty:
+        found[evaluator.window] = evaluator.domain
+    return found
+
+
+def _guide_ramps(job: AdvanceJob, evaluators: dict[str, KernelEvaluator], window: tuple[slice, slice] | None, excavations: tuple[np.ndarray, ...],
+            budget_s: float) -> Generator[str, None, tuple[tuple[slice, slice] | None, tuple[np.ndarray, ...], tuple[AdvanceRamp, ...]]]:
+    """Las rampas por guía de los avances en la excavación combinada (véase el módulo): la ventana, las excavaciones con ellas y cada rampa por avance. Sin rampas, lo mismo."""
+    if not job.ramps:
+        return window, excavations, ()
+    from ..design.pit_guide_front import GuidedFront, front_steps  # solo con rampas por guía: el plan sin ellas no carga la cadena de la 032
+    start = job.start
+    previous = start
+    surfaces: list[np.ndarray] = []
+    found: list[AdvanceRamp] = []
+    for index, period in enumerate(job.plan.periods):
+        current = np.array(start, dtype=np.float64)
+        if window is not None:
+            current[window] = excavations[index]
+        with np.errstate(invalid="ignore"):
+            current = np.where(previous < current, previous, current)  # lo excavado en un avance anterior (también por una rampa) sigue excavado
+        for front in job.plan.fronts:
+            mine = [item.ramp for item in job.ramps if item.front == front.code and item.period == period.code]
+            if not mine:
+                continue
+            given = job.front_input(front.code)
+            profile = given.profile
+            steps = front_steps(current, job.grid, mine, ground=start, before=previous, final=given.final, domain=_front_domain(job, evaluators[front.code]),
+                                height_m=profile.height_m, face_deg=profile.face_deg, berm_m=profile.berm_m, anchor_m=profile.anchor_m, budget_s=budget_s)
+            guided: GuidedFront | None = None
+            try:
+                while True:
+                    yield next(steps).message
+            except StopIteration as stop:
+                guided = stop.value
+            finally:
+                steps.close()
+            assert isinstance(guided, GuidedFront)  # front_steps siempre termina con su resultado
+            current = np.array(guided.surface, dtype=np.float64)
+            found.extend(AdvanceRamp(front.code, period.code, ramp) for ramp in guided.ramps)
+        surfaces.append(current)
+        previous = current
+    with np.errstate(invalid="ignore"):
+        changed = np.zeros(job.grid.shape, dtype=bool)
+        for surface in surfaces:
+            changed |= ~((surface == start) | (np.isnan(surface) & np.isnan(start)))
+    rows_of = np.flatnonzero(changed.any(axis=1))
+    cols_of = np.flatnonzero(changed.any(axis=0))
+    if rows_of.size:
+        r0, r1, c0, c1 = int(rows_of[0]), int(rows_of[-1]) + 1, int(cols_of[0]), int(cols_of[-1]) + 1
+        if window is not None:
+            r0, r1 = min(r0, window[0].start), max(r1, window[0].stop)
+            c0, c1 = min(c0, window[1].start), max(c1, window[1].stop)
+        window = (slice(r0, r1), slice(c0, c1))
+    if window is None:  # inalcanzable: una rampa tiene un frente con dominio, y eso da ventana
+        return window, excavations, tuple(found)
+    placed: list[np.ndarray] = []
+    for surface in surfaces:
+        part = np.array(surface[window], dtype=np.float64)
+        part.flags.writeable = False
+        placed.append(part)
+    return window, tuple(placed), tuple(found)

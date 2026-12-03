@@ -31,6 +31,10 @@ RESERVES_DIR = EXTENSION_DIR / "reserves"
 DESIGN_DIR = EXTENSION_DIR / "design"
 LIST_OF_THE_022 = frozenset({"access_store", "stockpile_store", "provenance", "advance_surface", "advance_distance", "advance_check", "morphology", "grids"})
 """Los módulos de ``design`` que ``reserves`` puede importar: **los de la 022 y ninguno más**. Está escrita aquí, aparte de la prueba de la 022, para que ampliar aquella lista rompa esta."""
+LIST_OF_THE_032 = frozenset({"pit_guide_insert", "pit_guide_front"})
+"""Lo que la spec 032 (T20; plan 032 S-5) añade a esa lista: la rampa por guía en el frente de un avance. Escrita también aquí, aparte: ampliar más la lista rompe esta prueba."""
+ALLOWED_HERE = LIST_OF_THE_022 | LIST_OF_THE_032
+"""Los módulos de ``design`` que ``reserves`` puede importar: los de la 022 y los de la 032, y ninguno de la 031."""
 NAMES_OF_THE_022 = {"entities": frozenset({"chain_tail_surfaces"})}
 """De los demás módulos de ``design``, solo estos nombres."""
 FORBIDDEN_FOR_THE_BALANCE = ("dump_model", "dump_domain", "dump_surface", "dump_hole", "dump_store", "dump_stage_store", "dump_layer", "dump_card", "hydrology")
@@ -50,15 +54,15 @@ def balance_problems(source: str) -> list[tuple[int, str]]:
 
 
 def reserves_imports_of_design(path_source: str) -> list[tuple[int, str]]:
-    """Lo que ``reserves`` no puede importar de ``design`` con la lista de la 022 de aquí (no la de la prueba de la 022)."""
+    """Lo que ``reserves`` no puede importar de ``design`` con la lista de la 022 (y la de la 032) de aquí (no la de la prueba de la 022)."""
     found: list[tuple[int, str]] = []
     for line, module, name in design_imports(path_source):
         if not module:
             found.append((line, "el paquete design entero"))
         elif name:
-            if module not in LIST_OF_THE_022 and name not in NAMES_OF_THE_022.get(module, frozenset()):
+            if module not in ALLOWED_HERE and name not in NAMES_OF_THE_022.get(module, frozenset()):
                 found.append((line, f"design.{module}.{name}"))
-        elif module not in LIST_OF_THE_022:
+        elif module not in ALLOWED_HERE:
             found.append((line, f"design.{module}"))
     return found
 
@@ -80,11 +84,13 @@ def dump_domain_problems(source: str) -> list[tuple[int, str]]:
 
 class ListOfTheReservesIsNotExtendedTest(unittest.TestCase):
     def test_the_list_is_the_one_of_the_022(self) -> None:
-        """RF-031-09 (P-2, ADR-0035): la lista de ``reserves → design`` de la prueba de la 022 es **exactamente** la de la 022, sin un módulo de la 031: ni ``dump_*`` ni ``hydrology``."""
-        self.assertEqual(ALLOWED_MODULES, LIST_OF_THE_022)
+        """RF-031-09 (P-2, ADR-0035): la lista de ``reserves → design`` de la prueba de la 022 es **exactamente** la de la 022 con lo que añade la 032 (S-5: ``pit_guide_insert`` y
+        ``pit_guide_front``, RF-032-22), sin un módulo de la 031: ni ``dump_*`` ni ``hydrology``."""
+        self.assertEqual(ALLOWED_MODULES, ALLOWED_HERE)
         self.assertEqual(ALLOWED_NAMES, NAMES_OF_THE_022)
         self.assertEqual(len(LIST_OF_THE_022), 8)
-        self.assertFalse(LIST_OF_THE_022 & set(FORBIDDEN_FOR_THE_BALANCE))
+        self.assertEqual(len(ALLOWED_HERE), 10)
+        self.assertFalse(ALLOWED_HERE & set(FORBIDDEN_FOR_THE_BALANCE))
 
     def test_no_module_of_reserves_imports_anything_of_the_031_from_design(self) -> None:
         """RF-031-09, RF-031-13 (P-2): ningún módulo de ``geoblender/reserves/`` importa de ``design`` algo fuera de la lista de la 022 (con la de aquí, escrita aparte), y ninguno importa un módulo
