@@ -56,6 +56,7 @@ from .pit_guide_axis import (
     Seat,
     band_cells,
     band_of,
+    behind_switchbacks,
     check_switchbacks,
     fit_curves,
     general_face,
@@ -350,7 +351,8 @@ def _one(job: PitJob, polylines: Sequence[Polyline], item: GuideRamp, pit: _Pit,
     axis = guide_axis(guide, curved, road, gradient_pct=ramp.gradient_pct, landings=values.landings, final_landing=values.final_landing,
                       kv_m=values.kv_m, turns=turns)
     if turns:
-        check_switchbacks(axis, grid_face(current, grid), berm_levels_m=pit.levels, tolerance_m=grid.dx / 2.0, limit=_limit(pit.allowed, grid))
+        check_switchbacks(axis, grid_face(current, grid), berm_levels_m=pit.levels, tolerance_m=grid.dx / 2.0, limit=_limit(pit.allowed, grid),
+                          behind=behind_switchbacks(guide, seated, vertices))  # DIFF-032e: la isla de una revuelta detrás de la cara, en la roca
     band = band_of(axis, half_width_m=half, rocks=seated.rocks, turnouts=values.turnouts, final_landing=values.final_landing)
     cells = band_cells(band, grid)
     mask = _mask(cells, grid.shape)

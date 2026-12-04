@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """El eje de una rampa por guía (spec 032; HU-032-1; plan 032 §5.3.1 y §5.4): por ahora, **el asiento en la cara** (T04; RF-032-04 con la
-DIFF-032a; A2), en la **cara general** y con el margen de cada modo (T30; la DIFF-032c y la DIFF-032b de la spec 0.4), **el suavizado** del eje asentado (T35; la DIFF-032d de la spec 0.5), **las curvas horizontales** (T05; RF-032-05; A3), **la rasante** con sus rellanos y acuerdos y la comprobación del eje 3D
+DIFF-032a; A2), en la **cara general** y con el margen de cada modo (T30; la DIFF-032c y la DIFF-032b de la spec 0.4), **el suavizado** del eje asentado (T35; la DIFF-032d de la spec 0.5), **la revuelta excavada detrás de la cara** (T36; la DIFF-032e de la spec 0.7), **las curvas horizontales** (T05; RF-032-05; A3), **la rasante** con sus rellanos y acuerdos y la comprobación del eje 3D
 de la 017 (T06; RF-032-06 a 08; A4), **la revuelta en rellano** (T07; RF-032-13 y 15; A4), en bombilla donde el arco único no cabe (T29), y
 **la banda** (T08; RF-032-14; A5).
 
@@ -31,6 +31,20 @@ con un tope de :data:`MAX_ITERATIONS` vueltas; el oráculo de la T01 usa la mism
 
 **La roca** es el lado de la guía hacia el que sube la cara (la media, en las estaciones, de la cara a un lado menos la cara al otro, a la
 distancia de búsqueda): la rampa no tiene un parámetro de lado.
+
+**La revuelta excavada detrás de la cara** (RF-032-04 y 13 con la DIFF-032e, spec 0.7; T36). En «ampliar», si el **vértice de revuelta**
+de la guía queda **fuera de la banda asentada**, del lado de la roca (su desvío asentado, ``t + W/2 + margen``, es menor que ``−W/2``; uno
+del lado de la roca pero dentro de la banda no cuenta), el eje va **por la guía** (desvío 0) en el **tramo continuo de estaciones** alrededor de ese vértice con la guía de ese lado (:func:`_behind_stretches`;
+``Seat.behind``); en el resto de la rampa el asiento no cambia, vaya la guía hacia la roca o hacia el hueco (CE-032-01 a 05, H1, H2 y CE-032-07,
+bit a bit). En los extremos de ese tramo el desvío asentado pasa por 0, así que el eje es continuo (un quiebro, que redondean el suavizado de la
+T35 y las curvas de la 017); la banda se excava detrás de la cara con la envolvente escalonada de siempre (``pit_guide_insert``): más desmonte,
+sin terraplén por ello. Una estación de una revuelta así puede quedar más lejos de su curva de nivel que el alcance de la búsqueda (la guía muy
+detrás de la cara): si la cara está por encima de su rasante en todo el barrido (en la roca), la curva de nivel se busca más allá, hacia el
+hueco, por pasos de :data:`BEHIND_STEP_M` hasta :data:`BEHIND_REACH_M` (:func:`_behind`); si la estación no cae en el tramo de una revuelta
+detrás de la cara, se rechaza como siempre (``des.pit_guide_no_contour``). El borde ``edge`` de esas estaciones es el de la banda del lado del
+hueco, ``eje − W/2·normal``. El desvío máximo sigue contando hacia el hueco. En «dentro» nada cambia. La isla de esas revueltas
+(:func:`behind_switchbacks`) es la roca entre los dos tramos: :func:`check_switchbacks` no le pide caer sobre la berma de debajo; los demás
+rechazos de RF-032-15 (Rmín, la tangente, el límite) siguen.
 
 **Rechazos** (``DesignError``, UI-09; nada se registra): la estación donde la cara no llega a la cota de la rasante a menos de la distancia de
 búsqueda (el desvío máximo más el desplazamiento del eje más :data:`REACH_EXTRA_M`; ``des.pit_guide_no_contour``), el asiento que se aparta de
@@ -154,6 +168,8 @@ if TYPE_CHECKING:
 __all__ = [
     "ARC_STEP_DEG",
     "BAND_SIDES",
+    "BEHIND_REACH_M",
+    "BEHIND_STEP_M",
     "CONVERGED_M",
     "FACE_CELL_M",
     "ISLAND_RAYS",
@@ -176,6 +192,7 @@ __all__ = [
     "VerticalCurve",
     "band_cells",
     "band_of",
+    "behind_switchbacks",
     "check_switchback_vertices",
     "check_switchbacks",
     "fit_curves",
@@ -220,7 +237,9 @@ class Seat:
     roca), la abscisa del eje ``s`` (m) y su cota ``z`` (m); ``iterations``, las vueltas hasta converger; ``rock``, el lado de la roca
     (``"right"`` o ``"left"`` del sentido de la guía; el del primer tramo); ``mode``, el modo; ``rocks``, el lado de la roca de cada tramo
     entre revueltas (T07: una guía que se invierte en una revuelta la tiene a un lado en un tramo y al otro en el siguiente); ``smoothed``, las
-    estaciones que movió el suavizado (T35; ``axis``, ``edge``, ``offset``, ``s`` y ``z`` son entonces los del eje suavizado)."""
+    estaciones que movió el suavizado (T35; ``axis``, ``edge``, ``offset``, ``s`` y ``z`` son entonces los del eje suavizado); ``behind``, las
+    estaciones donde el asiento puso el eje **en la guía**, detrás de la cara (T36, DIFF-032e: en «ampliar», la guía del lado de la roca del
+    eje asentado; su desvío es 0 y su ``edge``, el borde de la banda del lado del hueco, ``axis − W/2·normal``)."""
 
     sigma: np.ndarray
     guide: np.ndarray
@@ -236,6 +255,7 @@ class Seat:
     mode: str
     rocks: tuple[str, ...] = ()
     smoothed: tuple[int, ...] = ()
+    behind: tuple[int, ...] = ()
 
     @property
     def deviation_m(self) -> float:
@@ -561,18 +581,21 @@ def _rock_side(face: Callable[[np.ndarray], np.ndarray], points: np.ndarray, rig
 
 
 def _crossings(face: Callable[[np.ndarray], np.ndarray], points: np.ndarray, normals: np.ndarray, z: np.ndarray, shift: float,
-               reach: float, pace: _Pace) -> Generator[None, None, np.ndarray]:
+               reach: float, pace: _Pace) -> Generator[None, None, tuple[np.ndarray, np.ndarray]]:
     """Por estación, el ``t`` de la normal (hacia la roca) de la curva de nivel ``z``: el último punto con la cara ≤ ``z`` antes de pasar de
     ``z``, el que deja el eje (``t + shift``) más cerca de la guía; ``NaN`` si no hay ninguno a ``± reach``. Barrido de :data:`SCAN_M` y
-    bisección, a la vez en todas las estaciones de cada bloque de :data:`SEAT_BLOCK`, cediendo el hilo con ``pace``."""
+    bisección, a la vez en todas las estaciones de cada bloque de :data:`SEAT_BLOCK`, cediendo el hilo con ``pace``. Da también, por
+    estación, si la cara está **por encima** de ``z`` (y con dato) en todo el barrido: la estación está en la roca (T36)."""
     t = np.arange(-reach, reach + SCAN_M / 2, SCAN_M)
     found_t = np.empty(len(z))
+    rock = np.empty(len(z), dtype=bool)
     for begin in _blocks(len(z)):
         end = begin + SEAT_BLOCK
         p, n, level_z = points[begin:end], normals[begin:end], z[begin:end]
         level = face(p[:, None, :] + t[None, :, None] * n[:, None, :])
         below = level <= level_z[:, None]
         above = level > level_z[:, None]
+        rock[begin:end] = np.all(above, axis=1)
         starts = below[:, :-1] & above[:, 1:]
         cost = np.where(starts, np.abs(t[None, :-1] + shift), np.inf)
         pick = np.argmin(cost, axis=1)
@@ -585,7 +608,77 @@ def _crossings(face: Callable[[np.ndarray], np.ndarray], points: np.ndarray, nor
         found_t[begin:end] = np.where(found, lo, np.nan)
         if pace.due():
             yield
+    return found_t, rock
+
+
+BEHIND_STEP_M = 1.0
+"""El paso (m) con que se busca, hacia el hueco y más allá del alcance del asiento, la curva de nivel de una estación que está en la roca
+(T36): solo hace falta saber que está ahí (el eje va entonces por la guía); su punto exacto, por bisección."""
+BEHIND_REACH_M = 1000.0
+"""Hasta dónde (m, más allá del alcance del asiento) se busca hacia el hueco la curva de nivel de una estación en la roca (T36); sin
+encontrarla, ``des.pit_guide_no_contour`` como siempre."""
+_BEHIND_CHUNK = 64
+"""Los puntos de :data:`BEHIND_STEP_M` que se miden de una vez por estación en esa búsqueda (casi siempre basta el primer tramo)."""
+
+
+def _behind(face: Callable[[np.ndarray], np.ndarray], points: np.ndarray, normals: np.ndarray, z: np.ndarray, reach: float,
+            pace: _Pace) -> Generator[None, None, np.ndarray]:
+    """Por estación (en la roca: la cara por encima de ``z`` en todo ``± reach``), el ``t`` de la curva de nivel ``z`` hacia el hueco (``t <
+    −reach``): el primer punto con la cara ≤ ``z`` yendo de ``−reach`` hacia el hueco por pasos de :data:`BEHIND_STEP_M`, con la cara por
+    encima de ``z`` (y con dato) en todos los de antes, afinado por bisección (el último punto con la cara ≤ ``z`` antes de pasar de ella,
+    como en :func:`_crossings`); ``NaN`` si no lo hay hasta :data:`BEHIND_REACH_M` más allá o si antes falta el dato. Por bloques de
+    :data:`SEAT_BLOCK` estaciones y tramos de :data:`_BEHIND_CHUNK` puntos, cediendo el hilo con ``pace``."""
+    found_t = np.full(len(z), np.nan)
+    limit = -reach - BEHIND_REACH_M
+    for begin in _blocks(len(z)):
+        end = begin + SEAT_BLOCK
+        p, n, level_z = points[begin:end], normals[begin:end], z[begin:end]
+        open_ = np.ones(len(level_z), dtype=bool)
+        near = -reach
+        while np.any(open_) and near > limit:
+            t = near - BEHIND_STEP_M * np.arange(1, _BEHIND_CHUNK + 1)
+            t = t[t >= limit] if np.any(t >= limit) else np.array([limit])
+            mine = np.flatnonzero(open_)
+            level = face(p[mine][:, None, :] + t[None, :, None] * n[mine][:, None, :])
+            below = level <= level_z[mine][:, None]
+            above = level > level_z[mine][:, None]
+            first_below = np.where(below.any(axis=1), below.argmax(axis=1), len(t))
+            first_other = np.where((~above).any(axis=1), (~above).argmax(axis=1), len(t))
+            hit = (first_below < len(t)) & (first_below == first_other)
+            open_[mine[first_other < len(t)]] = False
+            if np.any(hit):
+                k = first_below[hit]
+                lo = t[k].copy()
+                hi = np.where(k > 0, t[np.maximum(k - 1, 0)], near)
+                q, m, lz = p[mine[hit]], n[mine[hit]], level_z[mine[hit]]
+                for _ in range(_BISECTIONS):
+                    mid = 0.5 * (lo + hi)
+                    low = face(q + mid[:, None] * m) <= lz
+                    lo, hi = np.where(low, mid, lo), np.where(low, hi, mid)
+                found_t[begin + mine[hit]] = lo
+            near = float(t[-1])
+            if pace.due():
+                yield
     return found_t
+
+
+def _behind_stretches(offset: np.ndarray, vertices: Sequence[int], half: float) -> np.ndarray:
+    """Las estaciones que van por la guía (DIFF-032e, T36; spec 0.7): de cada estación de vértice de revuelta ``vertices`` cuyo desvío
+    asentado ``offset`` (por estación; negativo, la guía del lado de la roca del eje asentado) deja la guía **fuera de la banda asentada**
+    (``offset < −half``, con ``half`` = W/2), el tramo continuo de estaciones alrededor de ella con la guía del lado de la roca
+    (``offset < 0``)."""
+    rock_side = offset < 0.0
+    found = np.zeros(len(offset), dtype=bool)
+    for k in vertices:
+        if not offset[k] < -half or found[k]:
+            continue
+        lo, hi = k, k
+        while lo > 0 and rock_side[lo - 1]:
+            lo -= 1
+        while hi < len(rock_side) - 1 and rock_side[hi + 1]:
+            hi += 1
+        found[lo:hi + 1] = True
+    return found
 
 
 def _frozen(array: np.ndarray) -> np.ndarray:
@@ -617,7 +710,9 @@ def seat_steps(guide: Guide, face: Face, *, gradient_pct: float, deviation_m: fl
     ``switchbacks``, los números en la capa de los vértices de revuelta (T07; :func:`check_switchback_vertices` los comprueba antes de
     nada): cada uno es una estación, cada tramo entre revueltas tiene **su** lado de la roca y la normal del vértice es la bisectriz de las
     normales hacia la roca de sus dos tramos. **Por pasos** (T34; RNF-032-04): cede el hilo (``yield``) cuando pasan ``budget_s`` segundos, por
-    vuelta y por bloques de :data:`SEAT_BLOCK` estaciones, y devuelve el :class:`Seat` (el mismo, bit a bit, que sin ceder). Rechaza con ``des.pit_guide_switchback_vertex``, ``des.pit_guide_no_contour``,
+    vuelta y por bloques de :data:`SEAT_BLOCK` estaciones, y devuelve el :class:`Seat` (el mismo, bit a bit, que sin ceder). En «ampliar», el
+    tramo continuo de una revuelta detrás de la cara va por la guía (T36, DIFF-032e; ``Seat.behind``; el método, en el módulo). Rechaza con
+    ``des.pit_guide_switchback_vertex``, ``des.pit_guide_no_contour``,
     ``des.pit_guide_deviation`` o ``des.pit_guide_seat_diverges``; un valor fuera de su dominio es un error del programa (``ValueError``)."""
     breaks = check_switchback_vertices(guide, switchbacks)
     if mode not in PIT_GUIDE_MODES:
@@ -662,11 +757,20 @@ def seat_steps(guide: Guide, face: Face, *, gradient_pct: float, deviation_m: fl
         normals[np.abs(sigma - cum[j]) <= _VERTEX_TOL_M] = bisector / size if size > _VERTEX_TOL_M else sides[k + 1] * leg_right[j]
     side = sides[0]
     field = pitramp_key(guide.code, PitRampParam.DEVIATION)
+    excavated = mode == "widen" and bool(breaks)
+    vertex_stations = [int(np.flatnonzero(np.abs(sigma - cum[j]) <= _VERTEX_TOL_M)[0]) for j in breaks]
     s = sigma.copy()
     moved = math.inf
     for iteration in range(1, MAX_ITERATIONS + 1):
         z = rasante(s)
-        ts = yield from _crossings(local_face, points, normals, z, shift, reach, pace)
+        ts, rock = yield from _crossings(local_face, points, normals, z, shift, reach, pace)
+        behind = np.zeros(len(ts), dtype=bool)
+        if excavated:  # DIFF-032e (T36): las revueltas excavadas detrás de la cara y su tramo continuo con la guía del lado de la roca
+            deep = np.flatnonzero(np.isnan(ts) & rock)
+            if deep.size:
+                ts[deep] = yield from _behind(local_face, points[deep], normals[deep], z[deep], reach, pace)
+            behind = _behind_stretches(ts + shift, vertex_stations, half)
+            ts[deep[~behind[deep]]] = np.nan  # fuera de esos tramos, como siempre: sin curva de nivel a su alcance
         missing = np.flatnonzero(np.isnan(ts))
         if missing.size:
             k = int(missing[0])
@@ -674,6 +778,7 @@ def seat_steps(guide: Guide, face: Face, *, gradient_pct: float, deviation_m: fl
                               station=k, sigma=round(float(sigma[k]), 3), z=round(float(z[k]), 3), reach=round(reach, 3),
                               **_place(points[k] + origin))
         offset = ts + shift
+        offset[behind] = 0.0
         axis = points + offset[:, None] * normals
         s_new = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(axis, axis=0).T))])
         moved = float(np.max(np.abs(s_new - s)))
@@ -684,10 +789,12 @@ def seat_steps(guide: Guide, face: Face, *, gradient_pct: float, deviation_m: fl
                                   station=k, sigma=round(float(sigma[k]), 3), z=round(float(z[k]), 3),
                                   needed=round(float(abs(offset[k])), 3), **_place(points[k] + origin))
             contour = points + ts[:, None] * normals
+            edge = contour + margin_shift * normals
+            edge[behind] = axis[behind] - half * normals[behind]
             return Seat(_frozen(sigma), _frozen(points + origin), _frozen(normals), _frozen(contour + origin),
-                        _frozen(contour + margin_shift * normals + origin), _frozen(axis + origin), _frozen(offset), _frozen(s_new),
+                        _frozen(edge + origin), _frozen(axis + origin), _frozen(offset), _frozen(s_new),
                         _frozen(rasante(s_new)), iteration, "right" if side > 0 else "left", mode,
-                        tuple("right" if item > 0 else "left" for item in sides))
+                        tuple("right" if item > 0 else "left" for item in sides), behind=tuple(int(k) for k in np.flatnonzero(behind)))
         s = s_new
     raise DesignError("des.pit_guide_seat_diverges", obj=f"Rampa «{guide.ramp}»", field=pitramp_key(guide.code, PitRampParam.GUIDE),
                       value=guide.fid, profile=guide.ramp, iterations=MAX_ITERATIONS, moved=round(moved, 3), tolerance=CONVERGED_M,
@@ -1651,8 +1758,18 @@ def _first_failure(test: Callable[[np.ndarray], np.ndarray], centre: np.ndarray,
     return float(reach[ray]), centre + reach[ray] * directions[ray]
 
 
+def behind_switchbacks(guide: Guide, seated: Seat, switchbacks: Sequence[int]) -> tuple[int, ...]:
+    """Los vértices de revuelta (``switchbacks``, sus números en la capa) **excavados detrás de la cara** (RF-032-13 con la DIFF-032e; T36):
+    aquellos cuya estación del asiento ``seated`` va por la guía (``Seat.behind``). Su isla es la roca entre los dos tramos y
+    :func:`check_switchbacks` no le pide caer sobre la berma de debajo. ``ValueError`` si un número no es un vértice interior de la guía (un
+    error del programa: :func:`check_switchback_vertices` rechaza antes)."""
+    stations = _switchback_stations(guide, seated, switchbacks)
+    behind = set(seated.behind)
+    return tuple(int(number) for number, k in zip(switchbacks, stations, strict=True) if k in behind)
+
+
 def check_switchbacks(axis: GuideAxis, face: Face, *, berm_levels_m: Sequence[float], tolerance_m: float,
-                      limit: Callable[[np.ndarray], np.ndarray] | None = None) -> None:
+                      limit: Callable[[np.ndarray], np.ndarray] | None = None, behind: Sequence[int] = ()) -> None:
     """Las comprobaciones de las revueltas del eje ``axis`` (A4; RF-032-13 y 15) sobre la cara de la corta sin rampa ``face``: **la isla**
     (el círculo de radio ``Ri`` alrededor del centro del arco) **cae sobre la berma de debajo** —la más alta de ``berm_levels_m`` (las cotas
     de las bermas de la corta, con el fondo) que no pasa de la cota de entrada de la revuelta—: la cara llega a esa cota en todo el círculo,
@@ -1661,28 +1778,33 @@ def check_switchbacks(axis: GuideAxis, face: Face, *, berm_levels_m: Sequence[fl
     En una bombilla (T29), la banda que se mira es la de su arco principal (los ``ψ`` de su giro); las contracurvas son banda de tramo.
     ``tolerance_m`` es lo que una medida puede quedarse corta (m; media celda en una cara de la rejilla, plan A4). Rechazos (UI-09; nada se
     registra ni se cambia): ``des.pit_guide_switchback_island`` (con el radio necesario, ``Ri``, el disponible, la berma y el centro) y
-    ``des.pit_guide_switchback_outside`` (con el radio exterior de la banda, el que queda dentro y el punto por donde sale). ``ValueError``
-    si ninguna berma queda por debajo de una revuelta (un error del programa: la lista empieza en el fondo)."""
+    ``des.pit_guide_switchback_outside`` (con el radio exterior de la banda, el que queda dentro y el punto por donde sale). Las revueltas de
+    ``behind`` (sus vértices; :func:`behind_switchbacks`) van **excavadas detrás de la cara** (DIFF-032e, T36): su isla es la roca entre los
+    dos tramos y no se le pide caer sobre la berma; el límite, sí. ``ValueError`` si ninguna berma queda por debajo de una revuelta cuya isla
+    se mira (un error del programa: la lista empieza en el fondo)."""
     tolerance = _positive(tolerance_m, "la tolerancia", zero=True)
     berms = sorted(float(level) for level in berm_levels_m)
+    excavated = {int(number) for number in behind}
     common: dict[str, object] = {"obj": f"Rampa «{axis.name}»", "field": pitramp_key(axis.code, PitRampParam.SWITCHBACKS),
                                  "profile": axis.name}
     for turn in axis.turns:
-        below = [level for level in berms if level <= turn.level_in_m + _BERM_TOL_M]
-        if not below:
-            raise ValueError(f"ninguna berma de {berms} está por debajo de la revuelta del vértice {turn.vertex} ({turn.level_in_m} m)")
-        berm = below[-1]
         origin = np.asarray(turn.center, dtype=np.float64)
+        if turn.vertex not in excavated:
+            below = [level for level in berms if level <= turn.level_in_m + _BERM_TOL_M]
+            if not below:
+                raise ValueError(f"ninguna berma de {berms} está por debajo de la revuelta del vértice {turn.vertex} ({turn.level_in_m} m)")
+            berm = below[-1]
 
-        def on_berm(points: np.ndarray, origin: np.ndarray = origin, berm: float = berm) -> np.ndarray:
-            level = np.asarray(face(points + origin), dtype=np.float64)
-            return np.isfinite(level) & (level >= berm - _BERM_TOL_M)
+            def on_berm(points: np.ndarray, origin: np.ndarray = origin, berm: float = berm) -> np.ndarray:
+                level = np.asarray(face(points + origin), dtype=np.float64)
+                return np.isfinite(level) & (level >= berm - _BERM_TOL_M)
 
-        angles = np.arange(ISLAND_RAYS) * (2.0 * math.pi / ISLAND_RAYS)
-        reach, _point = _first_failure(on_berm, np.zeros(2), angles, 0.0, turn.inner_m)
-        if reach + tolerance < turn.inner_m - _FIT_TOL_M:
-            raise DesignError("des.pit_guide_switchback_island", value=turn.inner_m, vertex=turn.vertex, needed=round(turn.inner_m, 3),
-                              available=round(reach, 3), berm=round(berm, 3), tolerance=round(tolerance, 3), **_place(origin), **common)
+            angles = np.arange(ISLAND_RAYS) * (2.0 * math.pi / ISLAND_RAYS)
+            reach, _point = _first_failure(on_berm, np.zeros(2), angles, 0.0, turn.inner_m)
+            if reach + tolerance < turn.inner_m - _FIT_TOL_M:
+                raise DesignError("des.pit_guide_switchback_island", value=turn.inner_m, vertex=turn.vertex, needed=round(turn.inner_m, 3),
+                                  available=round(reach, 3), berm=round(berm, 3), tolerance=round(tolerance, 3), **_place(origin),
+                                  **common)
         if limit is None:
             continue
 

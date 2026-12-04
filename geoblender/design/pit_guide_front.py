@@ -80,6 +80,7 @@ from .pit_guide_axis import (
     Seat,
     band_cells,
     band_of,
+    behind_switchbacks,
     check_switchbacks,
     fit_curves,
     grid_face,
@@ -305,7 +306,8 @@ def _one(surface: np.ndarray, grid: Grid, item: FrontRamp, *, plain: np.ndarray,
     highest = math.ceil((crest_m - anchor_m) / height_m + _LEVEL_TOL)
     levels = tuple(anchor_m + k * height_m for k in range(lowest, highest + 1))
     if turns:
-        check_switchbacks(axis, grid_face(surface, grid), berm_levels_m=levels, tolerance_m=grid.dx / 2.0, limit=_limit(domain, grid))
+        check_switchbacks(axis, grid_face(surface, grid), berm_levels_m=levels, tolerance_m=grid.dx / 2.0, limit=_limit(domain, grid),
+                          behind=behind_switchbacks(guide, seated, vertices))  # DIFF-032e: la isla de una revuelta detrás de la cara, en la roca
     band = band_of(axis, half_width_m=half, rocks=seated.rocks, turnouts=values.turnouts, final_landing=values.final_landing)
     cells = band_cells(band, grid)
     mask = np.zeros(grid.shape, dtype=bool)

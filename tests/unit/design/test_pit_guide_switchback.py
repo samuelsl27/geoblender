@@ -367,9 +367,10 @@ class BulbTest(unittest.TestCase):
 
 
 class SeatedBulbTest(unittest.TestCase):
-    """RF-032-04 y 13 (T29), de la guía a la rasante: una guía que sube por una cara plana a 60° y vuelve por la misma cara. Asentados, los
-    dos tramos van casi paralelos a las curvas de nivel (a 3,3° con g = 10 %) y la revuelta es de 173,4°: el arco único pediría
-    ``16·tan 86,7°`` ≈ 277 m de tangente (antes de la T29, rechazada) y la bombilla, ``W/(2·sen 3,3°)`` ≈ 69,3 m."""
+    """RF-032-04 y 13 (T29), de la guía a la rasante: una guía que sube por una cara plana a 60° y vuelve por la misma cara. Desde la spec
+    0.7, su vértice queda a 5,27 m del eje asentado del lado de la roca, fuera de la banda (W/2 = 4 m): la revuelta va excavada detrás de la
+    cara y el eje, por la guía, con sus dos tramos a 3,2° de las curvas de nivel; la revuelta es de 173,56° (antes, asentada, 173,38°): el
+    arco único pediría ``16·tan 86,8°`` ≈ 284 m de tangente (antes de la T29, rechazada) y la bombilla, ``W/(2·sen 3,2°)`` ≈ 71,2 m."""
 
     FACE = hand.PlaneFace(origin=(0.0, -10.0), rock=(0.0, 1.0))
     POINTS = ((0.0, 0.0), (160.0, 9.0), (0.0, 18.0))
@@ -385,7 +386,8 @@ class SeatedBulbTest(unittest.TestCase):
         curved = axis_mod.fit_curves(guide, seated, profile(), margin_m=hand.MARGIN_M, layer=LAYER, switchbacks=(2,))
         (turn,) = axis_mod.switchback_turns(guide, curved, profile(), ce03(gradient=10.0), half_width_m=hand.WIDTH_M / 2)
         self.assertTrue(turn.bulb)
-        self.assertAlmostEqual(turn.deflection_deg, 173.38, delta=0.01)
+        # Spec 0.7: el vértice de la guía, fuera de la banda asentada, lleva el eje por la guía (antes, asentado, 173,38°).
+        self.assertAlmostEqual(turn.deflection_deg, 173.56, delta=0.01)
         self.assertGreater(16.0 * math.tan(abs(turn.deflection_rad) / 2), 270.0)
         self.assertGreaterEqual(turn.radius_m, profile().min_radius_m)
         first, second = curved.runs
