@@ -521,8 +521,9 @@ class RejectionTest(unittest.TestCase):
         cls.case = base_case()
 
     def test_a_guide_outside_what_the_advance_digs_is_refused(self) -> None:
-        """RF-032-03 en el frente: una guía que sale de lo excavado en el avance (al este de su cresta) se rechaza con su lugar."""
-        job = with_guides(self.case, ("f1", "a1", front_ramp(line=((32.8, 50.0), (80.0, 50.0)))))
+        """RF-032-03 en el frente: en «dentro», una guía que sale de lo excavado en el avance (al este de su cresta) se rechaza con su lugar. En
+        «ampliar» (spec 0.8, DIFF-032f; T37) puede salir de lo excavado dentro de la corta final: ``tests/unit/design/test_pit_guide_widen_out.py``."""
+        job = with_guides(self.case, ("f1", "a1", front_ramp(mode="inside", line=((32.8, 50.0), (80.0, 50.0)))))
         with self.assertRaises(messages.DesignError) as caught:
             fronts.calibrate_plan(job)
         self.assertEqual(caught.exception.code, "des.pit_guide_outside")

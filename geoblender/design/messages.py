@@ -3998,10 +3998,10 @@ CATALOG: tuple[Message, ...] = (
     ),
     Message(
         "des.pit_guide_outside",
-        "Ramp «{profile}»: «{field}» = «{value}»: the guide of the layer «{layer}» leaves the pit at x = {x} m, y = {y} m, between "
-        "its vertices {first} and {second}; draw it inside the pit, over its face; nothing is calculated with this ramp.",
-        "Rampa «{profile}»: «{field}» = «{value}»: la guía de la capa «{layer}» sale de la corta en x = {x} m, y = {y} m, entre sus "
-        "vértices {first} y {second}; dibújela dentro de la corta, sobre su cara; no se calcula nada con esta rampa.",
+        "Ramp «{profile}»: «{field}» = «{value}»: the guide of the layer «{layer}» leaves {region} at x = {x} m, y = {y} m, between "
+        "its vertices {first} and {second}; draw it inside; nothing is calculated with this ramp.",
+        "Rampa «{profile}»: «{field}» = «{value}»: la guía de la capa «{layer}» sale {region} en x = {x} m, y = {y} m, entre sus "
+        "vértices {first} y {second}; dibújela por dentro; no se calcula nada con esta rampa.",
     ),
     Message(
         "des.pit_guide_top_above_crest",
@@ -4171,12 +4171,14 @@ CATALOG: tuple[Message, ...] = (
     ),
     Message(
         "des.pit_guide_band_outside",
-        "Ramp «{profile}»: the band of the guide in «{field}» leaves the admitted cut (the legal limit or the perimeter of action) along "
-        "{value} m of the axis, from {station} m of its start ({area} m² and {volume} m³ of band outside; x = {x} m, y = {y} m); move "
-        "the guide or shorten it; nothing is calculated with this ramp.",
-        "Rampa «{profile}»: la banda de la guía de «{field}» sale del corte admitido (el límite legal o el perímetro de actuación) a lo "
-        "largo de {value} m del eje, desde {station} m de su comienzo ({area} m² y {volume} m³ de banda fuera; x = {x} m, y = {y} m); "
-        "mueva la guía o acórtela; no se calcula nada con esta rampa.",
+        "Ramp «{profile}»: the band of the guide in «{field}» leaves the admitted cut (the legal limit or the perimeter of action; in an "
+        "advance, the domain of its front without going below the final pit of its phase) along {value} m of the axis, from {station} m of "
+        "its start ({area} m² and {volume} m³ of band outside; x = {x} m, y = {y} m); move the guide or shorten it; nothing is calculated "
+        "with this ramp.",
+        "Rampa «{profile}»: la banda de la guía de «{field}» sale del corte admitido (el límite legal o el perímetro de actuación; en un "
+        "avance, el dominio de su frente sin bajar de la corta final de su fase) a lo largo de {value} m del eje, desde {station} m de su "
+        "comienzo ({area} m² y {volume} m³ de banda fuera; x = {x} m, y = {y} m); mueva la guía o acórtela; no se calcula nada con esta "
+        "rampa.",
     ),
     Message(
         "des.pit_guide_band_untouchable",

@@ -10,6 +10,9 @@ excavación del avance, ``design.advance_surface``: la escalera rígida de su pe
    cara llega al terreno, como la polilínea de cresta de arriba de la corta; spec 032, T22). Como en la corta (H-1 de la 032), la
    guía, la cara y el asiento son los del frente **sin ninguna rampa por guía** (spec 032, T33: ni las de este avance ni las de los anteriores, cuyo desmonte
    sigue excavado y quebraría la cara donde se asienta; quien llama lo da en ``plain``); la inserción, en la superficie con las anteriores.
+   **En «ampliar»** (spec 032, T37; DIFF-032f) la guía puede salir de lo excavado: se comprueba contra el **corte admitido del avance**, el
+   dominio del frente dentro de la huella de la **corta final** de su fase (donde la final queda por debajo del terreno; :func:`_guide_cut`);
+   el fondo y la cresta siguen siendo los de lo excavado.
 2. **La cara general del frente** (:func:`front_face`; RF-032-04 con la DIFF-032c): en la rejilla, la **envolvente euclídea exacta** de la
    superficie con la pendiente general del perfil ``t = h/(h/tan α + B)`` —ascendente en «ampliar» (``mín_q [g(q) + t·|p − q|]``, la que pasa
    por los **pies**) y descendente en «dentro» (``máx_q [g(q) − t·|p − q|]``, por las **crestas**)—, con cada celda de la escalera (entre la
@@ -29,8 +32,10 @@ excavación del avance, ``design.advance_surface``: la escalera rígida de su pe
 5. **La inserción** (``pit_guide_insert.insert_steps``) en la superficie con las rampas anteriores, con el perfil de banco del frente, el
    caballón y el lado del hueco; en «dentro», nada sube de la superficie de partida del avance (``before``). Como la excavación del frente
    (RF-022-11), la rampa **solo cambia su dominio**: fuera de él la superficie sale como entró (la cara de los bancos que retroceden se corta
-   en su borde, como las paredes del arranque del frente).
-6. **Las comprobaciones** (``pit_guide_report.check``: la banda fuera del dominio del frente es el rechazo ``des.pit_guide_band_outside``; la
+   en su borde, como las paredes del arranque del frente). En «ampliar», **nada baja de la corta final** (DIFF-032f): la envolvente que bajaría
+   de ella en su huella se queda en ella (:func:`_over_final`) y la banda que quedaría por debajo sale del corte admitido (abajo).
+6. **Las comprobaciones** (``pit_guide_report.check``: la banda fuera del dominio del frente —o, en «ampliar», por debajo de la corta final en
+   su huella— es el rechazo ``des.pit_guide_band_outside``; la
    berma estrecha y el terraplén, hallazgos con la tolerancia de D-8) y **las cifras** (las de ``pit_guide_report.figures``, por la clave
    de ``PIT_GUIDE_FIGURES``, y los volúmenes por banco), con la superficie de partida del avance como terreno: el retranqueo de coronación y lo
    que se deja se miden frente a lo excavado **en ese avance**.
@@ -263,6 +268,59 @@ def _footprint(plain: np.ndarray, ground: np.ndarray, domain: np.ndarray, anchor
     return footprint, float(excavated.min()), float(ground[footprint].max())
 
 
+def _final_footprint(final: np.ndarray, ground: np.ndarray, domain: np.ndarray) -> np.ndarray:
+    """La huella de la corta final de la fase en el dominio del frente: donde la final ``final`` queda por debajo del terreno original ``ground``."""
+    with np.errstate(invalid="ignore"):
+        return domain & np.isfinite(final) & (final < ground - FACE_TOL_M)
+
+
+def _guide_cut(plain: np.ndarray, ground: np.ndarray, domain: np.ndarray, final: np.ndarray, anchor_m: float, mode: str
+               ) -> tuple[np.ndarray, float, float, str]:
+    """Contra qué se comprueba la guía (RF-032-03; spec 032, T37, DIFF-032f), el fondo y la cresta (los de lo excavado, :func:`_footprint`) y de
+    qué sale (``pit_guide.REGIONS``): en «dentro», la huella de lo excavado; en «ampliar», el corte admitido del avance (el dominio del frente
+    dentro de la huella de la corta final)."""
+    footprint, floor_m, crest_m = _footprint(plain, ground, domain, anchor_m)
+    if mode != "widen":
+        return footprint, floor_m, crest_m, "pit"
+    return _final_footprint(final, ground, domain), floor_m, crest_m, "front"
+
+
+def _below_final(cells: BandCells, final: np.ndarray, footprint: np.ndarray) -> np.ndarray:
+    """Las celdas de la banda ``cells`` (máscara de la rejilla entera) cuya rasante queda por debajo de la corta final ``final`` en su huella
+    ``footprint``: fuera del corte admitido del avance (DIFF-032f)."""
+    found = np.zeros(final.shape, dtype=bool)
+    level = np.asarray(cells.level, dtype=np.float64)
+    with np.errstate(invalid="ignore"):
+        found[cells.rows, cells.cols] = (np.asarray(cells.inside, dtype=bool) & footprint[cells.rows, cells.cols]
+                                         & (level < final[cells.rows, cells.cols] - FACE_TOL_M))
+    return found
+
+
+def _over_final(inserted: Inserted, final: np.ndarray, footprint: np.ndarray, surface: np.ndarray, grid: Grid) -> Inserted:
+    """La inserción en «ampliar» **sin bajar de la corta final** (DIFF-032f): fuera de la banda, lo que la envolvente deja por debajo de la final
+    ``final`` en su huella ``footprint`` se queda en ella (el desmonte de más y el caballón, de nuevo). Sin nada por debajo, la misma inserción."""
+    rows, cols = inserted.rows, inserted.cols
+    if rows.stop - rows.start <= 0 or cols.stop - cols.start <= 0:
+        return inserted
+    found = np.array(inserted.surface, dtype=np.float64)
+    part = found[rows, cols]
+    floor = final[rows, cols]
+    with np.errstate(invalid="ignore"):
+        low = footprint[rows, cols] & ~np.asarray(inserted.band, dtype=bool) & np.isfinite(part) & (part < floor)
+    if not low.any():
+        return inserted
+    part[low] = floor[low]
+    with np.errstate(invalid="ignore"):
+        cut = inserted.cut & (part < surface[rows, cols])
+    if not (low & inserted.hump).any():
+        return replace(inserted, surface=found, cut=cut)
+    with np.errstate(invalid="ignore"):
+        hump = inserted.hump & (part < inserted.hump_top)
+    hump_top = np.where(hump, inserted.hump_top, np.nan)
+    hump_m3 = float(np.sum(hump_top[hump] - part[hump])) * grid.dx * grid.dy
+    return replace(inserted, surface=found, cut=cut, hump=hump, hump_top=hump_top, hump_m3=hump_m3)
+
+
 def _face_window(points: np.ndarray, grid: Grid, reach_m: float) -> tuple[slice, slice]:
     lo = points.min(axis=0) - reach_m
     hi = points.max(axis=0) + reach_m
@@ -278,9 +336,9 @@ def _one(surface: np.ndarray, grid: Grid, item: FrontRamp, *, plain: np.ndarray,
     values = guide_values(ramp)
     road = item.road
     half = road_profiles.derived(road).half_width_m
-    footprint, floor_m, crest_m = _footprint(plain, ground, domain, anchor_m)
-    guide = read_guide(item.layer, values.guide.feature, grid, footprint, ramp=ramp.name, code=ramp.code, layer_name=item.layer_name,
-                       levels=values.levels, floor_m=floor_m, crest_m=crest_m)
+    admitted, floor_m, crest_m, region = _guide_cut(plain, ground, domain, final, anchor_m, values.mode)  # DIFF-032f: en «ampliar», el corte admitido
+    guide = read_guide(item.layer, values.guide.feature, grid, admitted, ramp=ramp.name, code=ramp.code, layer_name=item.layer_name,
+                       levels=values.levels, floor_m=floor_m, crest_m=crest_m, region=region)
     tan_face = math.tan(math.radians(face_deg))
     slope = height_m / (height_m / tan_face + berm_m)
     reach = values.deviation_m + values.margin_m + 2.0 * half + REACH_EXTRA_M + (guide.top_m - floor_m + height_m) / slope
@@ -318,9 +376,14 @@ def _one(surface: np.ndarray, grid: Grid, item: FrontRamp, *, plain: np.ndarray,
         surface, grid, cells.level, rows=cells.rows, cols=cells.cols, mode=values.mode, height_m=height_m, tan_face=tan_face, berm_m=berm_m,
         anchor_m=anchor_m, rings=cells.rings, terrain=before, hollow=cells.hollow, hump_m=values.hump_m, name=ramp.name, budget_s=budget_s))
     inserted = _within(inserted, domain, surface, before, grid)
+    allowed = domain
+    if values.mode == "widen":  # DIFF-032f: nada baja de la corta final; la banda que bajaría, fuera del corte admitido
+        below = _final_footprint(final, ground, domain)
+        inserted = _over_final(inserted, final, below, surface, grid)
+        allowed = domain & ~_below_final(cells, final, below)
     berms = tuple((int(round((level - anchor_m) / height_m)), level) for level in levels if floor_m + _LEVEL_TOL < level <= crest_m + _LEVEL_TOL)
     found = check(band, cells, inserted, grid, start=surface, terrain=before, tolerance_m=FILL_TOLERANCE_M, berm_m=berm_m, berms=berms,
-                  cut_allowed=domain)
+                  cut_allowed=allowed)
     fills = fill_stretches(cells, grid, surface if inserted.mode == "widen" else before, tolerance_m=FILL_TOLERANCE_M, length_m=band.length_m)
     figures: dict[str, float | int | None] = axis_figures(axis, band, deviation_m=seated.deviation_m)
     figures["des.pit_guide_setback_m"] = crown_setback_m(inserted, grid, start=surface, terrain=before)
@@ -508,9 +571,9 @@ def carried_guide_steps(item: FrontRamp, line: np.ndarray, grid: Grid, *, source
     earth = _grid_array(ground, grid, "el terreno original", np.float64)
     bottom = _grid_array(final, grid, "la superficie final", np.float64)
     mine = _grid_array(domain, grid, "el dominio del frente", np.bool_)
-    footprint, floor_m, crest_m = _footprint(plain, earth, mine, anchor_m)
-    guide = read_guide(item.layer, values.guide.feature, grid, footprint, ramp=ramp.name, code=ramp.code, layer_name=item.layer_name,
-                       levels=values.levels, floor_m=floor_m, crest_m=crest_m)
+    admitted, floor_m, crest_m, region = _guide_cut(plain, earth, mine, bottom, anchor_m, values.mode)
+    guide = read_guide(item.layer, values.guide.feature, grid, admitted, ramp=ramp.name, code=ramp.code, layer_name=item.layer_name,
+                       levels=values.levels, floor_m=floor_m, crest_m=crest_m, region=region)
     tan_face = math.tan(math.radians(float(face_deg)))
     slope = float(height_m) / (float(height_m) / tan_face + float(berm_m))
     reach = values.deviation_m + values.margin_m + 2.0 * half + REACH_EXTRA_M + (guide.top_m - floor_m + float(height_m)) / slope + max(float(span_m), 0.0)

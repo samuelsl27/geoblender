@@ -15,7 +15,10 @@ la guía, ``des.pitramp.{q}.guide``, o la de las cotas, ``des.pitramp.{q}.levels
    comprobación que el eje de una pista de la 017);
 7. la línea que sale de la huella de la corta sin rampa (``des.pit_guide_outside``, con el punto por donde sale y su tramo), con una celda de
    margen (:data:`FOOTPRINT_PAD_CELLS`): la huella es de la rejilla y la guía que llega a la cresta más alta pisa celdas del borde que la regla
-   del centro deja fuera; lo exacto, la banda contra el límite, es de RF-032-17 (A9);
+   del centro deja fuera; lo exacto, la banda contra el límite, es de RF-032-17 (A9). **En «ampliar»** (spec 032, T37; DIFF-032f, spec 0.8) la
+   guía puede salir de la corta sin rampa: quien llama da entonces el **corte admitido** (``region``, :data:`REGIONS`: ``cut``, el límite sin
+   los intocables de la corta de la 018; ``front``, el dominio del frente de un avance dentro de la huella de la corta final de su fase) y el
+   mensaje dice de cuál sale;
 8. las cotas: la tope no por encima de la de arranque, o del fondo si arranca de él (``des.pit_guide_levels_order``), o por encima de la cresta
    más alta (``des.pit_guide_top_above_crest``, con una tolerancia de :data:`LEVEL_TOL_M`).
 
@@ -42,6 +45,7 @@ from .road_store import _first_crossing
 __all__ = [
     "FOOTPRINT_PAD_CELLS",
     "LEVEL_TOL_M",
+    "REGIONS",
     "REPEAT_M",
     "Guide",
     "guide_line",
@@ -55,6 +59,15 @@ FOOTPRINT_PAD_CELLS = 1
 del borde)."""
 LEVEL_TOL_M = 1e-3
 """La tolerancia (m) de la cota tope frente a la cresta más alta: la tope en la cresta vale."""
+REGIONS: dict[str, tuple[str, str]] = {
+    "pit": ("de la corta", "the pit"),
+    "cut": ("del corte admitido de la corta (el límite legal y el perímetro de actuación, sin los intocables)",
+            "the admitted cut of the pit (the legal limit and the perimeter of action, without the untouchable areas)"),
+    "front": ("del corte admitido del avance (el dominio de su frente dentro de la corta final de su fase)",
+              "the admitted cut of the advance (the domain of its front inside the final pit of its phase)"),
+}
+"""De qué sale la guía en el rechazo ``des.pit_guide_outside`` (su ``{region}``, en español con la preposición y en inglés): de la huella de la corta sin rampa
+(``pit``; en «dentro», y en «ampliar» quien no da otro) o, en «ampliar», del corte admitido de la corta (``cut``) o del avance (``front``)."""
 _NO_SRS = (None, 0, -1)
 """Un SRS sin declarar (GeoPackage: 0 o −1 son «sin definir»): no se compara."""
 
@@ -107,12 +120,15 @@ def _epsg(srs: int) -> str:
 
 def read_guide(layer: FeatureLayer, feature: str, grid: Grid, pit_footprint: np.ndarray, *, ramp: str, code: str, layer_name: str,
                levels: GuideLevels, floor_m: float, crest_m: float, layer_srs: int | None = None,
-               project_epsg: int | None = None) -> Guide:
+               project_epsg: int | None = None, region: str = "pit") -> Guide:
     """La guía de la rampa ``ramp`` (de código ``code``): la línea ``feature`` (su ``fid`` o su nombre) de la capa ``layer`` (de nombre
-    ``layer_name`` y SRS ``layer_srs``), comprobada contra la huella de la corta sin rampa ``pit_footprint`` (máscara booleana de ``grid``), el
-    CRS del proyecto ``project_epsg``, las cotas ``levels``, el fondo ``floor_m`` y la cresta más alta ``crest_m`` (m) de la corta (A1,
-    RF-032-03; los rechazos, en el orden del módulo). Nada se modifica. :class:`ValueError` si la huella no es de la forma de la rejilla o una
-    cota no es finita (un error del programa)."""
+    ``layer_name`` y SRS ``layer_srs``), comprobada contra la huella de la corta sin rampa ``pit_footprint`` (máscara booleana de ``grid``; en
+    «ampliar», el corte admitido, DIFF-032f, y ``region`` dice cuál: :data:`REGIONS`), el CRS del proyecto ``project_epsg``, las cotas
+    ``levels``, el fondo ``floor_m`` y la cresta más alta ``crest_m`` (m) de la corta sin rampa (A1, RF-032-03; los rechazos, en el orden del
+    módulo). Nada se modifica. :class:`ValueError` si la huella no es de la forma de la rejilla, una cota no es finita o ``region`` no es de
+    :data:`REGIONS` (un error del programa)."""
+    if region not in REGIONS:
+        raise ValueError(f"la guía sale de uno de {', '.join(REGIONS)}, no de {region!r}")
     footprint = np.asarray(pit_footprint)
     if footprint.shape != (grid.nrows, grid.ncols) or footprint.dtype != np.bool_:
         raise ValueError(f"la huella de la corta es una máscara booleana {(grid.nrows, grid.ncols)}, no {footprint.dtype} {footprint.shape}")
@@ -128,7 +144,9 @@ def read_guide(layer: FeatureLayer, feature: str, grid: Grid, pit_footprint: np.
     exit_at = _first_outside(points, grid, _padded(footprint))
     if exit_at is not None:
         segment, point = exit_at
-        raise reject.guide("des.pit_guide_outside", first=numbers[segment], second=numbers[segment + 1], **_place(point))
+        spanish, english = REGIONS[region]
+        raise reject.guide("des.pit_guide_outside", first=numbers[segment], second=numbers[segment + 1], region=spanish, region_en=english,
+                           **_place(point))
     start = float(floor_m) if levels.start is None else float(levels.start)
     top = float(levels.top)
     if top <= start:

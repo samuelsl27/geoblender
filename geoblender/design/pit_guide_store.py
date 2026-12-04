@@ -7,7 +7,8 @@ guía…»: la línea de cielo, los hallazgos y las cifras de la corta ven la su
 corta (``PitJob.guides``, :class:`~design.pit_model.GuideRamp`: su definición y la capa de su guía, una **entrada** de la operación), **en el
 orden en que se pidieron** (H-4), es la cadena del motor (A1 a A10, la del hito H1):
 
-1. la guía (``pit_guide.read_guide``) contra la huella de la corta sin rampas por guía (su recinto), su fondo y su cresta más alta;
+1. la guía (``pit_guide.read_guide``) contra la huella de la corta sin rampas por guía (su recinto; en «ampliar», contra el **corte admitido**,
+   ``cut_allowed & ~untouchable``: la guía puede salir de la corta sin rampa, DIFF-032f, spec 032 T37), su fondo y su cresta más alta;
 2. la **cara general** de la corta sin rampas por guía (H-1; DIFF-032c, :func:`general_face_of`): la de **sus polilíneas** vectoriales de la
    018 (exacta: sobre la rejilla, el asiento se apartaría hasta media diagonal de celda), los pies y la coronación en «ampliar» y el pie del
    fondo y las crestas en «dentro»; con varias polilíneas a una cota (varios fondos), la más próxima a la guía;
@@ -330,8 +331,9 @@ def _one(job: PitJob, polylines: Sequence[Polyline], item: GuideRamp, pit: _Pit,
     values = guide_values(ramp)
     road = {profile.code: profile for profile in job.road_profiles}[ramp.road_profile]
     half = road_profiles.derived(road).half_width_m
-    guide = read_guide(item.layer, values.guide.feature, grid, pit.footprint, ramp=ramp.name, code=ramp.code, layer_name=item.layer_name,
-                       levels=values.levels, floor_m=pit.floor_m, crest_m=pit.crest_m)
+    widen = values.mode == "widen"  # DIFF-032f: en «ampliar», la guía dentro del corte admitido; en «dentro», de la corta sin rampa
+    guide = read_guide(item.layer, values.guide.feature, grid, pit.allowed if widen else pit.footprint, ramp=ramp.name, code=ramp.code,
+                       layer_name=item.layer_name, levels=values.levels, floor_m=pit.floor_m, crest_m=pit.crest_m, region="cut" if widen else "pit")
     face = general_face_of(polylines, values.mode, guide.points)
     vertices = () if values.switchbacks is None else values.switchbacks.vertices
     provisional = None
