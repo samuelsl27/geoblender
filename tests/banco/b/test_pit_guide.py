@@ -7,9 +7,10 @@ Solo la ejecuta el arnés de los bancos con el banco real (``tools/check.py --ba
 **Las cifras esperadas, los parámetros y la forma del banco no están aquí** (el código es público): se leen del fichero privado de la documentación (:mod:`tests.support.bank_figures`, recurso
 ``docs``). Sin la documentación, la comparación se omite con su motivo y **no cuenta como verde**. La salida no escribe ninguna ruta, ningún nombre de fichero ni ninguna coordenada del banco.
 
-**CE-032-06** pide que, con la guía de la referencia (la planta del eje de su rampa), la banda, la pendiente y las cotas del fichero privado, sin rellano intermedio, la rampa por guía dé la
-longitud, la pendiente media y la máxima, el desmonte de más, el terraplén (ningún hallazgo con la tolerancia de D-8; el volumen se dice) y las revueltas de la referencia dentro de las tolerancias
-de D-11. Lo que se ejecuta:
+**CE-032-06** (spec 0.5) pide que, con una **guía dibujada por la cara** del frente del avance sin rampa, como la dibujaría un usuario (del fondo a la berma de la referencia, con su
+revuelta; sus vértices, en el fichero privado), la banda, la pendiente y las cotas del fichero privado, sin rellano intermedio, la rampa por guía dé la longitud, la pendiente media y la máxima, el
+desmonte de más, el terraplén (ningún hallazgo con la tolerancia de D-8; el volumen se dice) y las revueltas de la referencia dentro de las tolerancias de D-11. La planta de la referencia **no** es
+la guía (no va por la cara). Lo que se ejecuta:
 
 1. **Las cifras de la referencia** (``test_a_…``): el eje del banco (el de la capa de ejes con el avance y el tipo de la forma) trae las cifras del fichero privado, su longitud en planta es la suya,
    arranca y acaba en las cotas de los parámetros y tiene las revueltas que dice (un tramo que gira al menos :data:`HAIRPIN_DEG` en el menor recorrido: :func:`hairpins`).
@@ -20,17 +21,16 @@ de D-11. Lo que se ejecuta:
    de ella), el terreno es el de partida, la final es la del pit y el dominio, la huella del pit; con cada talud de :data:`faces_of` (el perfil de un solo talud: el de las calizas y el del
    resto, que acotan el real).
 4. **La rampa por guía en la corta ascendente** (``test_d_…``; la de la fase B, ``pit_guide_store.guide_steps``): la corta de la 018 **desde el fondo del avance sin rampa** (la mayor meseta a la
-   cota de fondo de su huella, ``design.pit_bench.ascend``), sin rampas de la 018, sectores ni roseta (el banco no trae su croquis), con cada talud. **No desde el fondo del pit final**: la guía
-   de la referencia va por ese fondo casi entera (la salida dice cuánto) y las paredes del pit final quedan lejos de ella; la rampa de la referencia es la del frente del avance.
+   cota de fondo de su huella, ``design.pit_bench.ascend``), sin rampas de la 018, sectores ni roseta (el banco no trae su croquis), con cada talud y la misma guía. **No desde el fondo del pit
+   final**: la planta de la referencia va por ese fondo casi entera (la salida dice cuánto) y las paredes del pit final quedan lejos; la rampa de la referencia es la del frente del avance.
 5. **El talud por material** (``test_e_…``): el de la referencia es de 72° en las calizas y de 60° en el resto, por material (spec 025, sin hacer): con un solo talud, las cifras de 3 y 4
    **acotan** las reales y **no cuentan como verde**; esta prueba se omite con ese motivo.
 
-**La guía** (:func:`guide_of`; RF-032-01 y 03): la planta del eje de la referencia, con la revuelta en **un vértice**: el punto medio del tramo que gira (:func:`hairpins`); los puntos de la
-planta que caen fuera de la huella de la corta sin rampa (o a menos de ``guia_dentro_m`` de su borde) se llevan al centro de la celda más próxima de esa huella a esa distancia (una guía se
-dibuja dentro de la corta: RF-032-03) y la planta se simplifica a ``guia_simplificar_m`` sin salir de la huella. La salida dice cuánto se movió. El desvío máximo, el margen, la distancia de la
-guía al borde y la simplificación, el paso de estaciones y los radios del perfil de pista son **HIPÓTESIS de esta comparación** (el fichero privado: la referencia no los trae); la pendiente de
-la revuelta es la que la referencia lleva en su tramo de giro (medida). Las superficies se llevan a una rejilla **cuadrada** de :data:`CELL_M` (las envolventes la piden, ADR-0014) con el
-remuestreo de Geoblender, en la ventana de la huella del avance y la guía con :data:`PAD_M` de margen.
+**La guía** (:class:`DrawnGuide`; RF-032-01 y 03): la de ``guia_por_la_cara`` del fichero privado, sus vértices en planta tal cual (absolutos, float64) y el número de su vértice de revuelta;
+nada la construye ni la mueve aquí. La salida dice sus vértices, su longitud, cuánto gira en la revuelta y cuántos vértices caen fuera de la huella de cada corta sin rampa. El desvío máximo, el
+margen, el paso de estaciones y los radios del perfil de pista son **HIPÓTESIS de esta comparación** (el fichero privado: la referencia no los trae); la pendiente de la revuelta es la que la
+referencia lleva en su tramo de giro (medida). Las superficies se llevan a una rejilla **cuadrada** de :data:`CELL_M` (las envolventes la piden, ADR-0014) con el remuestreo de Geoblender, en la
+ventana de la huella del avance y del eje de la referencia con :data:`PAD_M` de margen.
 
 **Lo que se declara y no se ajusta**: las tolerancias de D-11 (longitud ±5 %, desmonte ±10 %, pendiente media entre las dos cifras, máxima ≤ la de diseño, ningún hallazgo de terraplén con la
 tolerancia de D-8, las revueltas de la referencia) y los parámetros del fichero privado. **Nunca se ajusta un parámetro para que pase**: una cifra fuera de su tolerancia, o una rampa que
@@ -138,7 +138,7 @@ class Expected:
 @dataclass(frozen=True, slots=True)
 class Params:
     """Los parámetros de la comparación (``parametros``): los de la referencia (banda, pendiente, cotas, revuelta, rellano final, caballón, perfil de banco y taludes, modo) y las HIPÓTESIS de
-    esta comparación (desvío, margen, la guía dentro de la corta y su simplificación, paso de estaciones y radios del perfil de pista)."""
+    esta comparación (desvío, margen, paso de estaciones y radios del perfil de pista)."""
 
     width_m: float
     gradient_pct: float
@@ -158,8 +158,6 @@ class Params:
     mode: str
     deviation_m: float
     margin_m: float
-    inset_m: float
-    simplify_m: float
     station_m: float
     curve_radius_m: float
     min_radius_m: float
@@ -178,8 +176,7 @@ class Params:
         return cls(number(table, "ancho_m"), number(table, "pendiente_pct"), number(table, "cota_arranque_m"), number(table, "cota_tope_m"), number(table, "radio_interior_revuelta_m"),
                    number(table, "sobreancho_m"), number(table, "radio_eje_m"), number(table, "rellano_final_largo_m"), number(table, "rellano_final_ancho_m"), number(table, "caballon_m"),
                    number(table, "altura_banco_m"), number(table, "berma_m"), number(table, "talud_calizas_deg"), number(table, "talud_resto_deg"), number(table, "cota_fondo_m"), mode,
-                   number(table, "desvio_m"), float(margin), number(table, "guia_dentro_m"), number(table, "guia_simplificar_m"), number(table, "estacion_m"),
-                   number(table, "radio_curva_m"), number(table, "radio_minimo_m"))
+                   number(table, "desvio_m"), float(margin), number(table, "estacion_m"), number(table, "radio_curva_m"), number(table, "radio_minimo_m"))
 
 
 def faces_of(params: Params) -> tuple[float, ...]:
@@ -231,11 +228,46 @@ class Layout:
         return int(re.search(r"\d+", self.advance).group(0))  # type: ignore[union-attr]  # comprobado al leer
 
 
-def private_figures() -> tuple[Expected, Params, Layout]:
-    """Las cifras, los parámetros y la forma del fichero privado; :class:`unittest.SkipTest` sin la documentación."""
+@dataclass(frozen=True, slots=True, eq=False)
+class DrawnGuide:
+    """La guía dibujada por la cara (``guia_por_la_cara``; RF-032-01): sus vértices en planta (absolutos ``(k, 2)``, float64, de solo lectura) y el número de su vértice de revuelta (desde 1;
+    ``None`` sin revuelta)."""
+
+    points: np.ndarray
+    switchback: int | None
+
+    @classmethod
+    def from_mapping(cls, table: Mapping[str, Any]) -> DrawnGuide:
+        """La guía de ``table`` (``vertices``: al menos dos pares ``[x, y]`` finitos y distintos de su anterior; ``revuelta``: el número de un vértice interior, o ``null``).
+        :class:`BankShapeError` si no tiene esa forma."""
+        rows = table.get("vertices")
+        if not isinstance(rows, list) or len(rows) < 2:
+            raise BankShapeError("el fichero de las cifras: «vertices» de la guía no es una lista de al menos dos vértices")
+        points = []
+        for row in rows:
+            if (not isinstance(row, list) or len(row) != 2
+                    or not all(isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) for value in row)):
+                raise BankShapeError("el fichero de las cifras: un vértice de la guía no es un par [x, y] de números")
+            points.append([float(row[0]), float(row[1])])
+        found = np.array(points, dtype=np.float64)
+        if np.any(np.hypot(*np.diff(found, axis=0).T) <= 0.0):
+            raise BankShapeError("el fichero de las cifras: la guía repite un vértice seguido")
+        turn = table.get("revuelta")
+        if turn is not None and (isinstance(turn, bool) or not isinstance(turn, int) or not 1 < turn < len(found)):
+            raise BankShapeError("el fichero de las cifras: «revuelta» no es el número de un vértice interior de la guía")
+        found.flags.writeable = False
+        return cls(found, turn)
+
+    @property
+    def length_m(self) -> float:
+        return float(stations(self.points)[-1])
+
+
+def private_figures() -> tuple[Expected, Params, Layout, DrawnGuide]:
+    """Las cifras, los parámetros, la forma y la guía del fichero privado; :class:`unittest.SkipTest` sin la documentación."""
     found = bank_figures.figures(BANK_NAME, NAME)
     return (Expected.from_mapping(bank_figures.section(found, "esperado")), Params.from_mapping(bank_figures.section(found, "parametros")),
-            Layout.from_mapping(bank_figures.section(found, "forma")))
+            Layout.from_mapping(bank_figures.section(found, "forma")), DrawnGuide.from_mapping(bank_figures.section(found, "guia_por_la_cara")))
 
 
 # --- La tolerancia de D-11 ------------------------------------------------------------------------------------------------
@@ -322,136 +354,15 @@ def hairpins(points: np.ndarray, min_turn_deg: float = HAIRPIN_DEG) -> list[tupl
     return sorted(chosen)
 
 
-def apex_of(points: np.ndarray, window: tuple[int, int]) -> int:
-    """El vértice de la planta ``points`` en la mitad del recorrido del tramo de revuelta ``window``."""
-    s = stations(points)
-    i, j = window
-    return int(i + np.argmin(np.abs(s[i:j + 1] - (s[i] + s[j]) / 2.0)))
-
-
-def eroded(mask: np.ndarray, cells: int) -> np.ndarray:
-    """``mask`` sin las celdas a menos de ``cells`` celdas (cuatro vecinas por vuelta) de una que no lo es; fuera de la rejilla, no."""
-    found = np.asarray(mask, dtype=bool).copy()
-    for _ in range(max(int(cells), 0)):
-        step = found.copy()
-        step[0, :] = step[-1, :] = False
-        step[:, 0] = step[:, -1] = False
-        step[1:, :] &= found[:-1, :]
-        step[:-1, :] &= found[1:, :]
-        step[:, 1:] &= found[:, :-1]
-        step[:, :-1] &= found[:, 1:]
-        found = step
-    return found
-
-
-@dataclass(frozen=True, slots=True)
-class GuideBuilt:
-    """La guía de la comparación: sus vértices (absolutas ``(k, 2)``), el número de su vértice de revuelta (desde 1; ``None`` sin revuelta), lo que se movió la planta de la referencia para
-    dejarla dentro (la longitud de planta movida y el mayor movimiento, m) y la longitud de la guía (m)."""
-
-    points: np.ndarray
-    switchback: int | None
-    moved_m: float
-    moved_max_m: float
-
-    @property
-    def length_m(self) -> float:
-        return float(stations(self.points)[-1])
-
-
-class _Inside:
-    """Si un punto o un segmento cae en las celdas de ``mask`` (de ``grid``), y el centro de la celda de ``within`` más próxima a un punto."""
-
-    def __init__(self, mask: np.ndarray, within: np.ndarray, grid: Any) -> None:
-        self.mask, self.grid = np.asarray(mask, dtype=bool), grid
-        rows, cols = np.nonzero(within)
-        if not rows.size:
-            raise BankShapeError("la huella de la corta sin rampa no tiene celdas a la distancia de su borde de la guía")
-        self.centres = np.column_stack([grid.west + (cols + 0.5) * grid.dx, grid.north - (rows + 0.5) * grid.dy])
-        self.within = np.asarray(within, dtype=bool)
-
-    def cell(self, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        p = np.asarray(p, dtype=np.float64).reshape(-1, 2)
-        return np.floor((self.grid.north - p[:, 1]) / self.grid.dy).astype(np.int64), np.floor((p[:, 0] - self.grid.west) / self.grid.dx).astype(np.int64)
-
-    def _on(self, mask: np.ndarray, p: np.ndarray) -> np.ndarray:
-        rows, cols = self.cell(p)
-        good = (rows >= 0) & (cols >= 0) & (rows < mask.shape[0]) & (cols < mask.shape[1])
-        out = np.zeros(len(rows), dtype=bool)
-        out[good] = mask[rows[good], cols[good]]
-        return out
-
-    def point(self, p: np.ndarray) -> bool:
-        return bool(self._on(self.within, p)[0])
-
-    def segment(self, a: np.ndarray, b: np.ndarray) -> bool:
-        count = max(2, int(math.hypot(*(b - a)) / (self.grid.dx / 4.0)) + 2)
-        t = np.linspace(0.0, 1.0, count)[:, None]
-        return bool(self._on(self.mask, a + t * (b - a)).all())
-
-    def nearest(self, p: np.ndarray) -> np.ndarray:
-        return self.centres[int(np.argmin(np.hypot(*(self.centres - p).T)))]
-
-
-def _bridge(inside: _Inside, a: np.ndarray, b: np.ndarray, depth: int = 0) -> list[np.ndarray]:
-    """``[a, …, b]``: el segmento, partido por el centro de la celda de dentro más próxima a su mitad mientras salga de la huella."""
-    if inside.segment(a, b) or depth > 40:
-        return [a, b]
-    middle = inside.nearest((a + b) / 2.0)
-    if math.hypot(*(middle - a)) < 1e-9 or math.hypot(*(middle - b)) < 1e-9:
-        return [a, b]
-    return _bridge(inside, a, middle, depth + 1)[:-1] + _bridge(inside, middle, b, depth + 1)
-
-
-def _simplified(inside: _Inside, points: np.ndarray, tolerance_m: float) -> np.ndarray:
-    """``points`` simplificada a ``tolerance_m`` hacia delante (cada vértice, el más lejano cuya cuerda pasa a menos de ``tolerance_m`` de los de en medio y no sale de la huella)."""
-    out = [points[0]]
-    i = 0
-    while i < len(points) - 1:
-        j = i + 1
-        for k in range(i + 2, len(points)):
-            a, b = points[i], points[k]
-            ab = b - a
-            length = math.hypot(*ab)
-            between = points[i + 1:k]
-            gap = np.abs(ab[0] * (between[:, 1] - a[1]) - ab[1] * (between[:, 0] - a[0])) / length if length > 0.0 else np.hypot(*(between - a).T)
-            if float(gap.max()) > tolerance_m or not inside.segment(a, b):
-                break
-            j = k
-        out.append(points[j])
-        i = j
-    return np.asarray(out, dtype=np.float64)
-
-
-def guide_of(points: np.ndarray, footprint: np.ndarray, grid: Any, *, inset_m: float, simplify_m: float, min_turn_deg: float = HAIRPIN_DEG) -> GuideBuilt:
-    """La guía de la comparación (véase el módulo) de la planta ``points`` de la referencia (``(k, ≥ 2)``) en la huella ``footprint`` de la corta sin rampa (máscara de ``grid``): la revuelta (la
-    primera de :func:`hairpins`), en su vértice de en medio; los puntos fuera de la huella o a menos de ``inset_m`` de su borde, al centro de la celda más próxima a esa distancia; y la planta
-    simplificada a ``simplify_m`` sin salir de la huella, con la revuelta como vértice. :class:`BankShapeError` si la huella no deja sitio."""
-    xy = np.asarray(points, dtype=np.float64)[:, :2]
-    inside = _Inside(footprint, eroded(footprint, int(math.ceil(inset_m / grid.dx))), grid)
-    turns = hairpins(xy, min_turn_deg)
-    apex = apex_of(xy, turns[0]) if turns else None
-    moved = np.zeros(len(xy))
-    placed = []
-    for k, p in enumerate(xy):
-        q = p if inside.point(p) else inside.nearest(p)
-        moved[k] = math.hypot(*(q - p))
-        placed.append(q)
-    s = stations(xy)
-    moved_m = float(np.sum(np.diff(s) * ((moved[:-1] > 0.0) | (moved[1:] > 0.0))))
-    dense = [placed[0]]
-    apex_at = None
-    for k in range(1, len(placed)):
-        if math.hypot(*(placed[k] - dense[-1])) > 1e-9:
-            dense.extend(_bridge(inside, dense[-1], placed[k])[1:])
-        if k == apex:
-            apex_at = len(dense) - 1
-    route = np.asarray(dense, dtype=np.float64)
-    if apex_at is None:
-        return GuideBuilt(_simplified(inside, route, simplify_m), None, moved_m, float(moved.max()))
-    first = _simplified(inside, route[:apex_at + 1], simplify_m)
-    second = _simplified(inside, route[apex_at:], simplify_m)
-    return GuideBuilt(np.vstack([first, second[1:]]), len(first), moved_m, float(moved.max()))
+def outside_vertices(points: np.ndarray, mask: np.ndarray, grid: Any) -> list[int]:
+    """Los números (desde 1) de los vértices de ``points`` (absolutos ``(k, 2)``) que no caen en una celda de ``mask`` (máscara de ``grid``; fuera de la rejilla, tampoco)."""
+    p = np.asarray(points, dtype=np.float64).reshape(-1, 2)
+    rows = np.floor((grid.north - p[:, 1]) / grid.dy).astype(np.int64)
+    cols = np.floor((p[:, 0] - grid.west) / grid.dx).astype(np.int64)
+    good = (rows >= 0) & (cols >= 0) & (rows < mask.shape[0]) & (cols < mask.shape[1])
+    inside = np.zeros(len(p), dtype=bool)
+    inside[good] = np.asarray(mask, dtype=bool)[rows[good], cols[good]]
+    return [int(k) + 1 for k in np.flatnonzero(~inside)]
 
 
 def turn_at(points: np.ndarray, vertex: int) -> float:
@@ -591,7 +502,7 @@ def road_of(params: Params) -> Any:
                                      params.curve_radius_m, params.min_radius_m, CUT_ANGLE_DEG, FILL_ANGLE_DEG, REACH_M, ROAD_CLASS)
 
 
-def ramp_of(params: Params, guide: GuideBuilt, switchback_pct: float) -> Any:
+def ramp_of(params: Params, guide: DrawnGuide, switchback_pct: float) -> Any:
     """La definición de la rampa por guía de la comparación (los valores de ``des.pitramp.*``), comprobada como la del producto."""
     values: dict[str, Any] = {
         "type": "guide", "gradient_pct": params.gradient_pct, "road_profile": ROAD_CODE, "guide": {"layer": LAYER, "feature": FEATURE},
@@ -602,7 +513,7 @@ def ramp_of(params: Params, guide: GuideBuilt, switchback_pct: float) -> Any:
     return pit_ramp_def.check_ramp(RAMP_NAME, RAMP_CODE, values, max_gradient_pct=params.gradient_pct, road_profile_name=ROAD_NAME)
 
 
-def layer_of(guide: GuideBuilt) -> Any:
+def layer_of(guide: DrawnGuide) -> Any:
     """La capa de líneas con la guía de la comparación."""
     return vector.FeatureLayer("line", (1,), (((np.asarray(guide.points, dtype=np.float64),),),), (vector.FieldColumn("nombre", "nombre", "TEXT"),), {"nombre": (FEATURE,)})
 
@@ -633,7 +544,7 @@ def rejection(error: Exception) -> str:
     return _PLACE.sub("x = …, y = …", str(error))
 
 
-def front_figures(surfaces: Surfaces, params: Params, face_deg: float, guide: GuideBuilt, switchback_pct: float) -> Figures:
+def front_figures(surfaces: Surfaces, params: Params, face_deg: float, guide: DrawnGuide, switchback_pct: float) -> Figures:
     """La rampa por guía en el frente del avance (la T20): el frente sin rampa, el terreno de partida, el pit como final y su huella como dominio, con el talud ``face_deg``."""
     road = road_of(params)
     item = pit_guide_front.FrontRamp(ramp_of(params, guide, switchback_pct), layer_of(guide), LAYER, road)
@@ -693,7 +604,7 @@ def ascended(surfaces: Surfaces, params: Params, face_deg: float, ring: np.ndarr
     return Ascended(job, benches.polylines, surface, footprint)
 
 
-def pit_figures(surfaces: Surfaces, params: Params, face_deg: float, ring: np.ndarray, pit: Ascended, guide: GuideBuilt, switchback_pct: float) -> Figures:
+def pit_figures(surfaces: Surfaces, params: Params, face_deg: float, ring: np.ndarray, pit: Ascended, guide: DrawnGuide, switchback_pct: float) -> Figures:
     """La rampa por guía en la corta ascendente ``pit`` (la de la fase B, ``guide_steps``), con el talud ``face_deg``."""
     item = pit_model.GuideRamp(ramp_of(params, guide, switchback_pct), layer_of(guide), LAYER)
     job = pit_job(surfaces, params, face_deg, ring, (item,))
@@ -706,11 +617,12 @@ def pit_figures(surfaces: Surfaces, params: Params, face_deg: float, ring: np.nd
 
 
 class PitGuideBankTest(unittest.TestCase):
-    """CE-032-06: la rampa por guía con la guía de la referencia del banco B (véase el módulo)."""
+    """CE-032-06: la rampa por guía con la guía dibujada por la cara del frente del banco B (véase el módulo)."""
 
     expected: Expected
     params: Params
     layout: Layout
+    guide: DrawnGuide
     reference: Reference
     surfaces: Surfaces
     turns: list[tuple[int, int]]
@@ -719,7 +631,7 @@ class PitGuideBankTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         folder = bank.bank_folder(ENV, BANK_NAME)
-        cls.expected, cls.params, cls.layout = private_figures()
+        cls.expected, cls.params, cls.layout, cls.guide = private_figures()
         layout = cls.layout
         everything = _kept(bank.files(folder), folder, layout)
         try:
@@ -749,10 +661,12 @@ class PitGuideBankTest(unittest.TestCase):
                     f"mínimo es {radius} (la referencia: radio de eje {bank.number(self.params.axis_radius_m, 1)} m)")
         return outside(found, self.expected)
 
-    def guide_line(self, what: str, guide: GuideBuilt) -> None:
+    def guide_line(self, what: str, footprint: np.ndarray) -> None:
+        guide = self.guide
         turn = "sin revuelta" if guide.switchback is None else f"revuelta en el vértice {guide.switchback} (gira {bank.number(turn_at(guide.points, guide.switchback), 1)}°)"
-        bank.report(f"{NAME}: {what}: la guía tiene {len(guide.points)} vértices y {bank.number(guide.length_m, 2)} m, {turn}; para dejarla dentro de la corta sin rampa, a "
-                    f"{bank.number(self.params.inset_m, 1)} m de su borde, se movieron {bank.number(guide.moved_m, 1)} m de la planta de la referencia, hasta {bank.number(guide.moved_max_m, 2)} m")
+        out = outside_vertices(guide.points, footprint, self.surfaces.grid)
+        where = "todos dentro de la huella de la corta sin rampa" if not out else f"fuera de la huella de la corta sin rampa, los vértices {', '.join(map(str, out))}"
+        bank.report(f"{NAME}: {what}: la guía dibujada por la cara tiene {len(guide.points)} vértices y {bank.number(guide.length_m, 2)} m en planta, {turn}; {where}")
 
     def test_a_the_reference_figures_are_those_of_the_spec(self) -> None:
         """CE-032-06: el eje de la referencia trae las cifras del fichero privado, su longitud en planta, sus cotas de arranque y tope y sus revueltas."""
@@ -787,11 +701,10 @@ class PitGuideBankTest(unittest.TestCase):
         self.assertLessEqual(abs(gap) * 100.0, self.expected.cut_tol_pct)
 
     def test_c_geoblender_on_the_front_of_the_advance(self) -> None:
-        """CE-032-06 en el frente del avance (la T20): con la guía de la referencia y cada talud único, cada cifra dentro de su tolerancia (D-11); un rechazo de Geoblender falla y se dice."""
-        s, params = self.surfaces, self.params
-        footprint = front_footprint(s)
-        guide = guide_of(self.reference.axis, footprint, s.grid, inset_m=params.inset_m, simplify_m=params.simplify_m)
-        self.guide_line("frente del avance", guide)
+        """CE-032-06 en el frente del avance (la T20): con la guía dibujada por la cara y cada talud único, cada cifra dentro de su tolerancia (D-11); un rechazo de Geoblender falla y se
+        dice."""
+        s, params, guide = self.surfaces, self.params, self.guide
+        self.guide_line("frente del avance", front_footprint(s))
         for face in faces_of(params):
             what = f"frente del avance con {bank.number(face, 0)}°"
             with self.subTest(talud=face):
@@ -806,9 +719,9 @@ class PitGuideBankTest(unittest.TestCase):
                 self.assertEqual(self.report_figures(what, found), [], f"{what}: cifras fuera de su tolerancia (D-11)")
 
     def test_d_geoblender_on_the_ascending_pit(self) -> None:
-        """CE-032-06 en la corta ascendente de la 018 desde el fondo del avance sin rampa (la fase B): con la guía de la referencia y cada talud único, cada cifra dentro de su tolerancia (D-11);
-        un rechazo de Geoblender falla y se dice. Dice antes cuánto de la guía va por el fondo del pit final (por qué no se parte de él)."""
-        s, params = self.surfaces, self.params
+        """CE-032-06 en la corta ascendente de la 018 desde el fondo del avance sin rampa (la fase B): con la guía dibujada por la cara y cada talud único, cada cifra dentro de su tolerancia
+        (D-11); un rechazo de Geoblender falla y se dice. Dice antes cuánto de la planta de la referencia va por el fondo del pit final (por qué no se parte de él)."""
+        s, params, guide = self.surfaces, self.params, self.guide
         axis = self.reference.axis
         rows = np.floor((s.grid.north - axis[:, 1]) / s.grid.dy).astype(np.int64)
         cols = np.floor((axis[:, 0] - s.grid.west) / s.grid.dx).astype(np.int64)
@@ -816,14 +729,13 @@ class PitGuideBankTest(unittest.TestCase):
         steps = np.diff(stations(axis))
         floor_m = float(np.sum(steps * (on_floor[:-1] & on_floor[1:])))
         ring, area = floor_ring(s, front_footprint(s), params.floor_m)
-        bank.report(f"{NAME}: la guía de la referencia va {bank.number(floor_m, 1)} m de {bank.number(float(steps.sum()), 1)} m por el fondo del pit final: la corta ascendente parte del fondo del "
+        bank.report(f"{NAME}: la planta de la referencia va {bank.number(floor_m, 1)} m de {bank.number(float(steps.sum()), 1)} m por el fondo del pit final: la corta ascendente parte del fondo del "
                     f"avance sin rampa ({bank.number(area, 0)} m² a {bank.number(params.floor_m, 1)} m)")
         for face in faces_of(params):
             what = f"corta ascendente con {bank.number(face, 0)}°"
             with self.subTest(talud=face):
                 pit = ascended(s, params, face, ring)
-                guide = guide_of(axis, pit.footprint, s.grid, inset_m=params.inset_m, simplify_m=params.simplify_m)
-                self.guide_line(what, guide)
+                self.guide_line(what, pit.footprint)
                 refused = None
                 try:
                     found = pit_figures(s, params, face, ring, pit, guide, self.switchback_pct)

@@ -2,7 +2,7 @@
 """La comparación del banco B de la rampa por guía con datos sintéticos e inventados (spec 032, T24; CE-032-06; RF-032-01, RF-032-03; D-11).
 
 ``tests/banco/b/test_pit_guide.py`` solo lo ejecuta el arnés de los bancos con el banco real. Aquí se comprueba, en el «verde», que se omite sin la variable, la tolerancia de D-11
-(``checks``, ``outside``) y la guía (``hairpins``, ``guide_of``) con una horquilla inventada en una huella rectangular inventada."""
+(``checks``, ``outside``) y la guía (``hairpins``, ``DrawnGuide``, ``outside_vertices``) con una horquilla y una guía inventadas."""
 
 from __future__ import annotations
 
@@ -63,31 +63,36 @@ class ToleranceTest(unittest.TestCase):
 
 class GuideTest(unittest.TestCase):
     def test_the_hairpin_is_the_half_turn(self) -> None:
-        """La revuelta es el tramo que gira 180° (sus extremos, los del arco) y su vértice, el de en medio del arco; la pendiente en él se mide."""
+        """La revuelta de la referencia es el tramo que gira 180° (sus extremos, los del arco); la pendiente en él se mide."""
         axis = hairpin()
         ((i, j),) = bank.hairpins(axis)
         s = bank.stations(axis)
         self.assertTrue(math.radians(bank.HAIRPIN_DEG) * 10.0 - 1.0 <= s[j] - s[i] <= math.pi * 10.0 + 1.0)
-        apex = bank.apex_of(axis, (i, j))
-        self.assertAlmostEqual(float(axis[apex, 0]), 90.0, delta=0.1)
         self.assertAlmostEqual(bank.hairpin_gradient_pct(axis, (i, j)), 10.0, delta=1e-6)
         self.assertEqual(bank.hairpins(axis[: i + 1]), [])
 
-    def test_the_guide_is_brought_inside_the_footprint_with_the_hairpin_in_a_vertex(self) -> None:
-        """RF-032-03: los puntos fuera de la huella (o a menos de la distancia pedida de su borde) se llevan dentro; la guía no sale de la huella y la revuelta es un vértice."""
-        grid = grid_mod.Grid(0.0, 200.0, 0.5, 0.5, 400, 400)
+    def test_the_drawn_guide_is_read_as_it_is(self) -> None:
+        """RF-032-01: la guía dibujada por la cara se lee del fichero privado tal cual (sus vértices y el de su revuelta), sin moverla; los vértices fuera de una huella se dicen."""
+        guide = bank.DrawnGuide.from_mapping({"vertices": [[10, 10], [70.5, 12], [12, 30], [75, 40]], "revuelta": 2})
+        np.testing.assert_array_equal(guide.points, [[10.0, 10.0], [70.5, 12.0], [12.0, 30.0], [75.0, 40.0]])
+        self.assertEqual(guide.switchback, 2)
+        self.assertFalse(guide.points.flags.writeable)
+        self.assertAlmostEqual(guide.length_m, float(bank.stations(guide.points)[-1]))
+        self.assertGreater(bank.turn_at(guide.points, 2), 150.0)
+        self.assertIsNone(bank.DrawnGuide.from_mapping({"vertices": [[0, 0], [5, 0]], "revuelta": None}).switchback)
+        grid = grid_mod.Grid(0.0, 50.0, 0.5, 0.5, 200, 100)
         footprint = np.zeros(grid.shape, dtype=bool)
-        footprint[180:230, 100:350] = True  # de x = 50 a 175 m y de y = 85 a 110 m: el segundo tramo (y = 80 m) queda fuera
-        guide = bank.guide_of(hairpin(), footprint, grid, inset_m=1.0, simplify_m=0.5)
-        self.assertIsNotNone(guide.switchback)
-        assert guide.switchback is not None
-        np.testing.assert_allclose(guide.points[guide.switchback - 1], [90.0, 90.0], atol=1.0)  # el vértice de en medio del tramo que gira 170°
-        self.assertGreater(bank.turn_at(guide.points, guide.switchback), 0.0)
-        self.assertGreater(guide.moved_max_m, 0.0)
-        inside = bank._Inside(footprint, footprint, grid)
-        for a, b in zip(guide.points[:-1], guide.points[1:]):
-            self.assertTrue(inside.segment(a, b))
-        self.assertLess(len(guide.points), 40)
+        footprint[:, :120] = True  # de x = 0 a 60 m
+        self.assertEqual(bank.outside_vertices(guide.points, footprint, grid), [2, 4])
+        self.assertEqual(bank.outside_vertices(guide.points + np.array([0.0, 100.0]), footprint, grid), [1, 2, 3, 4])  # fuera de la rejilla
+
+    def test_a_guide_of_another_shape_is_refused(self) -> None:
+        """Una guía sin dos vértices, con un vértice que no es un par de números o repetido, o con la revuelta en un extremo o fuera, no se lee."""
+        for table in ({"vertices": [[0, 0]], "revuelta": None}, {"vertices": [[0, 0], [1]], "revuelta": None}, {"vertices": [[0, 0], [1, True]], "revuelta": None},
+                      {"vertices": [[0, 0], [0, 0], [1, 1]], "revuelta": None}, {"vertices": [[0, 0], [5, 0], [0, 1]], "revuelta": 1},
+                      {"vertices": [[0, 0], [5, 0], [0, 1]], "revuelta": 3}, {"vertices": [[0, 0], [5, 0], [0, 1]], "revuelta": True}, {"revuelta": None}):
+            with self.subTest(table=table), self.assertRaises(bank.BankShapeError):
+                bank.DrawnGuide.from_mapping(table)
 
 
 if __name__ == "__main__":
