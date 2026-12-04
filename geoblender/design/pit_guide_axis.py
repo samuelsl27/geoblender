@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """El eje de una rampa por guía (spec 032; HU-032-1; plan 032 §5.3.1 y §5.4): por ahora, **el asiento en la cara** (T04; RF-032-04 con la
-DIFF-032a; A2), en la **cara general** y con el margen de cada modo (T30; la DIFF-032c y la DIFF-032b de la spec 0.4), **las curvas horizontales** (T05; RF-032-05; A3), **la rasante** con sus rellanos y acuerdos y la comprobación del eje 3D
+DIFF-032a; A2), en la **cara general** y con el margen de cada modo (T30; la DIFF-032c y la DIFF-032b de la spec 0.4), **el suavizado** del eje asentado (T35; la DIFF-032d de la spec 0.5), **las curvas horizontales** (T05; RF-032-05; A3), **la rasante** con sus rellanos y acuerdos y la comprobación del eje 3D
 de la 017 (T06; RF-032-06 a 08; A4), **la revuelta en rellano** (T07; RF-032-13 y 15; A4), en bombilla donde el arco único no cabe (T29), y
 **la banda** (T08; RF-032-14; A5).
 
@@ -43,7 +43,26 @@ de la 017: así el eje no se aparta del asentado más de la mitad del margen que
 nivel) y cada vértice se sustituye por un arco con las reglas de la 017, **llamándolas** (``road_axis.axis_of`` con R, Rmín y ``w`` del
 perfil de pista; RF-017-13 y 14): el radio baja al que cabe si las tangentes no caben (aviso ``des.road_radius_reduced``) y, si el que cabe
 es menor que Rmín, rechazo con el mensaje de la 017 (``des.road_radius_below_min``, con la capa de la guía, la rampa, el perfil, el vértice
-del eje asentado —su estación más uno—, los tramos, el radio que cabría y el lugar): **no baja de Rmín**. ``road_axis.plan_of_line`` da, en
+del eje asentado —su estación más uno—, los tramos, el radio que cabría y el lugar): **no baja de Rmín**.
+
+**El suavizado** (:func:`smooth`, :func:`smooth_steps`; RF-032-05 con la DIFF-032d, spec 0.5; T35). La curva de nivel de la cara general de una
+corta real tiene esquinas y tramos cortos (de 2 a 6 m: la cara sale de la rejilla y de las polilíneas de la 018) y el eje asentado las copia en
+sus estaciones; la simplificación a ``margin_m/2`` no las borra y la 017 rechazaba el eje por el radio. Por eso, **antes** de las curvas, en
+cada tramo entre revueltas cuyas curvas no caben (``road_axis.axis_of`` con ``reject_below_minimum=False``: ``Axis.below_minimum`` no vacío),
+el eje se suaviza; donde caben, no se toca (el mismo :class:`Seat`, bit a bit). El método (decisión de la tarea, revisable): sobre los vértices
+que deja la simplificación, **el de menor radio** que cabe se trata primero; la primera vez, se le añaden como vértices las estaciones de sus
+dos tramos a menos de R de él (sin moverlas), para que el quiebro se reparta cerca de donde está; luego se lleva **lo menos posible** (bisección
+de ``λ`` de 0 a 1) por la normal de su estación hacia la cuerda de sus dos vecinos, hasta que ni él ni ellos queden por debajo de Rmín; si ni
+llevándolo entero caben, se quita (el eje va por la cuerda). Se repite hasta que todo cabe (tras ``4·n`` intentos, solo se quitan: termina).
+Las estaciones entre dos vértices que se movieron o entre los que se quitó uno, a más de ``margin_m/4`` del eje nuevo, pasan a él por su normal.
+Cada vuelta (hasta :data:`SMOOTH_ROUNDS`) se comprueba con la simplificación de :func:`fit_curves`; si el tramo no llega a caber, queda como
+estaba y :func:`fit_curves` lo rechaza como siempre. Los extremos de cada tramo (el comienzo, el final y los **vértices de revuelta**) no se
+mueven. El eje suavizado no es el óptimo (el problema no es convexo), sino el más próximo que da esta regla. El **desvío** de cada estación
+movida es su distancia a la guía con el signo de la normal; si alguno pasa del desvío máximo, ``des.pit_guide_smooth_deviation`` con la
+estación donde más, su lugar y el desvío que haría falta (al milímetro, por arriba). La **rasante** se pone sobre la abscisa del eje suavizado
+(``levels`` o ``z₀ + g·s`` hasta la tope, la del asiento); el borde se mueve con el eje. Lo que el suavizado lleva hacia el hueco deja la banda
+por encima de la cara —el hallazgo de terraplén de RF-032-16 lo da con su volumen— y lo que lleva hacia la roca lo excava la inserción —el
+desmonte de RF-032-20—: no hace falta nada aparte. Por pasos (RNF-032-04): cede el hilo entre llamadas a la 017. ``road_axis.plan_of_line`` da, en
 cada estación del eje con curvas, la abscisa del eje asentado que le corresponde y su cota. Un **vértice de revuelta** no se redondea aquí
 (A4, T07): el eje se parte en la estación más cercana al vértice de la guía y cada tramo se forma aparte. En una cara escalonada (no la
 general) el eje asentado salta cada berma en un tramo de ``w`` m: la simplificación a ``margin_m/2`` no borra ese salto, y si en él no cabe
@@ -129,6 +148,7 @@ from .road_section import sample_terrain
 from .zones import cells_inside, to_cell_units
 
 if TYPE_CHECKING:
+    from .road_axis import Curve
     from .road_profiles import RoadProfile
 
 __all__ = [
@@ -142,6 +162,7 @@ __all__ = [
     "REACH_EXTRA_M",
     "SCAN_M",
     "SEAT_BLOCK",
+    "SMOOTH_ROUNDS",
     "BandCells",
     "CurvedAxis",
     "Face",
@@ -164,6 +185,8 @@ __all__ = [
     "level_line",
     "seat",
     "seat_steps",
+    "smooth",
+    "smooth_steps",
     "switchback_turns",
 ]
 
@@ -196,7 +219,8 @@ class Seat:
     lado del hueco en «ampliar», del de la roca en «dentro»), el eje ``axis``, su desvío con signo respecto de la guía ``offset`` (m, + hacia la
     roca), la abscisa del eje ``s`` (m) y su cota ``z`` (m); ``iterations``, las vueltas hasta converger; ``rock``, el lado de la roca
     (``"right"`` o ``"left"`` del sentido de la guía; el del primer tramo); ``mode``, el modo; ``rocks``, el lado de la roca de cada tramo
-    entre revueltas (T07: una guía que se invierte en una revuelta la tiene a un lado en un tramo y al otro en el siguiente)."""
+    entre revueltas (T07: una guía que se invierte en una revuelta la tiene a un lado en un tramo y al otro en el siguiente); ``smoothed``, las
+    estaciones que movió el suavizado (T35; ``axis``, ``edge``, ``offset``, ``s`` y ``z`` son entonces los del eje suavizado)."""
 
     sigma: np.ndarray
     guide: np.ndarray
@@ -211,6 +235,7 @@ class Seat:
     rock: str
     mode: str
     rocks: tuple[str, ...] = ()
+    smoothed: tuple[int, ...] = ()
 
     @property
     def deviation_m(self) -> float:
@@ -769,6 +794,197 @@ def fit_curves(guide: Guide, seated: Seat, profile: RoadProfile, *, margin_m: fl
     if offenders:
         raise RadiusBelowMinimum(offenders, profile.min_radius_m).error(layer=layer, entity=guide.ramp, profile=profile) from None
     return CurvedAxis(tuple(runs), tuple(lines), bounds[:-1], breaks, tolerance, tuple(notices))
+
+
+# --- El suavizado del eje asentado (DIFF-032d; T35) ------------------------------------------------------------------------
+
+
+SMOOTH_ROUNDS = 8
+"""Las vueltas del suavizado de un tramo (T35): en cada una, los vértices que quedan de la simplificación y la comprobación con
+``fit_curves``; sin caber tras ellas, el tramo queda como estaba y ``fit_curves`` lo rechaza con el mensaje de la 017."""
+_MOVE_BISECTIONS = 24
+"""Las bisecciones de cuánto se mueve un vértice hacia la cuerda de sus vecinos (``2⁻²⁴`` de lo que hay hasta ella)."""
+_CROSS_TOL = 1e-12
+"""Por debajo de esto (relativo), la normal de una estación es paralela a la cuerda y no la corta."""
+_ON_CHORD_TOL = 1e-9
+"""Lo que el corte de la normal puede salir de los extremos de la cuerda (relativo a ella)."""
+
+
+def smooth(guide: Guide, seated: Seat, profile: RoadProfile, *, gradient_pct: float, deviation_m: float, margin_m: float,
+           levels: Callable[[np.ndarray], np.ndarray] | None = None, switchbacks: Sequence[int] = ()) -> Seat:
+    """El suavizado de :func:`smooth_steps` de una vez (sin ceder el hilo): el mismo, bit a bit."""
+    work = smooth_steps(guide, seated, profile, gradient_pct=gradient_pct, deviation_m=deviation_m, margin_m=margin_m, levels=levels,
+                        switchbacks=switchbacks, budget_s=math.inf)
+    while True:
+        try:
+            next(work)
+        except StopIteration as done:
+            return done.value
+
+
+def smooth_steps(guide: Guide, seated: Seat, profile: RoadProfile, *, gradient_pct: float, deviation_m: float, margin_m: float,
+                 levels: Callable[[np.ndarray], np.ndarray] | None = None, switchbacks: Sequence[int] = (), budget_s: float
+                 ) -> Generator[None, None, Seat]:
+    """El eje asentado ``seated`` de ``guide`` **suavizado** donde las curvas de Rmín del perfil de pista ``profile`` no caben (RF-032-05 con la
+    DIFF-032d; el método, en el módulo), por tramos entre los vértices de revuelta ``switchbacks`` (sus números en la capa), que no se mueven.
+    ``margin_m``, el margen de la rampa (la simplificación de :func:`fit_curves` es ``margin_m/2``); ``deviation_m``, el desvío máximo del eje
+    respecto de la guía (m); ``gradient_pct`` y ``levels``, la rasante del asiento (la de :func:`seat_steps`), que se pone sobre la abscisa del
+    eje suavizado. Si las curvas ya caben en todos los tramos, devuelve **el mismo** ``seated``; si no, un :class:`Seat` nuevo con el eje, el
+    borde, el desvío, la abscisa y la cota del eje suavizado y las estaciones movidas en ``smoothed`` (las demás, bit a bit). **Por pasos**
+    (RNF-032-04): cede el hilo (``yield``) cuando pasan ``budget_s`` segundos. ``DesignError`` ``des.pit_guide_smooth_deviation`` si el eje
+    suavizado se aparta de la guía más que ``deviation_m`` (con la estación donde más y el desvío que haría falta, redondeado al milímetro por
+    arriba); nada se modifica. ``ValueError`` si un valor está fuera de su dominio (un error del programa)."""
+    tolerance = _positive(margin_m, "el margen", zero=True) / 2.0
+    allowed = _positive(deviation_m, "el desvío máximo", zero=True)
+    gradient = _positive(gradient_pct, "la pendiente") / 100.0
+    count = len(seated.sigma)
+    breaks = _switchback_stations(guide, seated, switchbacks)
+    bounds = (0, *breaks, count - 1)
+    absolute = np.asarray(seated.axis, dtype=np.float64)
+    shape = (profile.curve_radius_m, profile.min_radius_m, profile.station_step_m)
+    pace = _Pace(budget_s)
+    broken: list[tuple[int, int]] = []
+    for a, b in zip(bounds[:-1], bounds[1:]):
+        if axis_of(absolute[a:b + 1], *shape, simplify_m=tolerance, reject_below_minimum=False).below_minimum:
+            broken.append((a, b))
+        if pace.due():
+            yield
+    if not broken:
+        return seated
+    origin = np.array(guide.points[0], dtype=np.float64)
+    local = absolute - origin
+    guide_local = np.asarray(seated.guide, dtype=np.float64) - origin
+    normals = np.asarray(seated.normal, dtype=np.float64)
+    sigma = np.asarray(seated.sigma, dtype=np.float64)
+    work = local.copy()
+    for a, b in broken:
+        work[a:b + 1] = yield from _smooth_run(local[a:b + 1], guide_local[a:b + 1], normals[a:b + 1], sigma[a:b + 1], origin, shape,
+                                               tolerance, pace)
+    changed = np.flatnonzero(np.any(work != local, axis=1))
+    if changed.size == 0:
+        return seated
+    axis = absolute.copy()
+    axis[changed] = work[changed] + origin
+    edge = np.array(seated.edge, dtype=np.float64)
+    edge[changed] = axis[changed] - (absolute[changed] - edge[changed])
+    offset = np.array(seated.offset, dtype=np.float64)
+    rel = work[changed] - guide_local[changed]
+    offset[changed] = np.copysign(np.hypot(rel[:, 0], rel[:, 1]), np.einsum("ij,ij->i", rel, normals[changed]))
+    k = int(np.argmax(np.abs(offset)))
+    if abs(offset[k]) > allowed + _DEVIATION_TOL_M:
+        raise DesignError("des.pit_guide_smooth_deviation", obj=f"Rampa «{guide.ramp}»", field=pitramp_key(guide.code, PitRampParam.DEVIATION),
+                          value=allowed, profile=guide.ramp, road=profile.name, minimum=profile.min_radius_m, station=k,
+                          sigma=round(float(seated.sigma[k]), 3), needed=math.ceil(abs(float(offset[k])) * 1000.0 - 1e-6) / 1000.0,
+                          **_place(np.asarray(seated.guide[k], dtype=np.float64)))
+    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(work, axis=0).T))])
+    z = np.asarray(levels(s), dtype=np.float64) if levels is not None else np.minimum(float(guide.start_m) + gradient * s, float(guide.top_m))
+    return replace(seated, axis=_frozen(axis), edge=_frozen(edge), offset=_frozen(offset), s=_frozen(s), z=_frozen(z),
+                   smoothed=tuple(int(item) for item in changed))
+
+
+def _onto(a: np.ndarray, b: np.ndarray, at: np.ndarray, normal: np.ndarray, point: np.ndarray) -> np.ndarray:
+    """El punto de la cuerda ``ab`` en la normal de su estación (``at + t·normal``); si la normal no la corta entre sus extremos, la proyección
+    de ``point`` sobre la cuerda."""
+    chord = b - a
+    size2 = float(chord @ chord)
+    if size2 == 0.0:
+        return a.copy()
+    cross = normal[0] * chord[1] - normal[1] * chord[0]
+    if abs(cross) > _CROSS_TOL * math.sqrt(size2):
+        rel = a - at
+        u = (rel[0] * normal[1] - rel[1] * normal[0]) / cross
+        if -_ON_CHORD_TOL <= u <= 1.0 + _ON_CHORD_TOL:
+            return at + ((rel[0] * chord[1] - rel[1] * chord[0]) / cross) * normal
+    u = min(max(float((point - a) @ chord) / size2, 0.0), 1.0)
+    return a + u * chord
+
+
+def _segment_gap(point: np.ndarray, a: np.ndarray, b: np.ndarray) -> float:
+    chord = b - a
+    size2 = float(chord @ chord)
+    u = 0.0 if size2 == 0.0 else min(max(float((point - a) @ chord) / size2, 0.0), 1.0)
+    return float(np.hypot(*(point - a - u * chord)))
+
+
+def _narrow(points: np.ndarray, shape: tuple[float, float, float]) -> list[Curve]:
+    """Las curvas por debajo de Rmín de la poligonal ``points`` (sin simplificar), con las reglas de la 017."""
+    return list(axis_of(points, *shape, reject_below_minimum=False).below_minimum)
+
+
+def _least_move(points: np.ndarray, p: int, target: np.ndarray, shape: tuple[float, float, float], pace: _Pace
+                ) -> Generator[None, None, float | None]:
+    """Lo menos (``λ`` de 0 a 1) que hay que llevar el vértice ``p`` de ``points`` hacia ``target`` para que ni él ni sus dos vecinos queden por
+    debajo de Rmín; ``None`` si ni llevándolo entero caben (bisección de :data:`_MOVE_BISECTIONS` pasos)."""
+    start = points[p].copy()
+    trial = points.copy()
+
+    def fits(share: float) -> bool:
+        trial[p] = start + share * (target - start)
+        return not any(p - 1 <= curve.vertex - 1 <= p + 1 for curve in _narrow(trial, shape))
+
+    if not fits(1.0):
+        return None
+    low, high = 0.0, 1.0
+    for _ in range(_MOVE_BISECTIONS):
+        middle = 0.5 * (low + high)
+        if fits(middle):
+            high = middle
+        else:
+            low = middle
+        if pace.due():
+            yield
+    return high
+
+
+def _smooth_run(original: np.ndarray, guide: np.ndarray, normals: np.ndarray, sigma: np.ndarray, origin: np.ndarray,
+                shape: tuple[float, float, float], tolerance: float, pace: _Pace) -> Generator[None, None, np.ndarray]:
+    """Un tramo del eje asentado (``original``, local, con su guía y sus normales por estación), suavizado (el método, en el módulo): sus
+    extremos no se mueven; si no llega a caber en :data:`SMOOTH_ROUNDS` vueltas, el tramo como estaba."""
+    work = original.copy()
+    for _round in range(SMOOTH_ROUNDS):
+        run = axis_of(work + origin, *shape, simplify_m=tolerance, reject_below_minimum=False)
+        if pace.due():
+            yield
+        if not run.below_minimum:
+            return work
+        vertices = [int(item) for item in run.kept]
+        moved: set[int] = set()
+        removed: list[int] = []
+        dense: set[int] = set()
+        tries, limit = 0, 4 * len(work)
+        while True:
+            narrow = _narrow(work[vertices], shape)
+            if pace.due():
+                yield
+            if not narrow:
+                break
+            p = min(narrow, key=lambda curve: curve.radius_m).vertex - 1
+            v = vertices[p]
+            if v not in dense:
+                dense.add(v)
+                near = [i for i in range(vertices[p - 1] + 1, vertices[p + 1]) if i != v and abs(sigma[i] - sigma[v]) <= shape[0]
+                        and i not in removed]
+                if near:
+                    vertices = sorted({*vertices, *near})
+                    continue
+            target = _onto(work[vertices[p - 1]], work[vertices[p + 1]], guide[v], normals[v], work[v])
+            tries += 1
+            share = (yield from _least_move(work[vertices], p, target, shape, pace)) if tries <= limit else None
+            if share is None or share >= 1.0 - _ON_CHORD_TOL:
+                removed.append(vertices.pop(p))
+            else:
+                work[v] = work[v] + share * (target - work[v])
+                moved.add(v)
+        for lo, hi in zip(vertices[:-1], vertices[1:]):
+            if lo not in moved and hi not in moved and not any(lo < item < hi for item in removed):
+                continue
+            for i in range(lo + 1, hi):
+                gap = _segment_gap(work[i], work[lo], work[hi])
+                if gap > tolerance / 2.0 or (tolerance == 0.0 and gap > 0.0):
+                    work[i] = _onto(work[lo], work[hi], guide[i], normals[i], work[i])
+    if axis_of(work + origin, *shape, simplify_m=tolerance, reject_below_minimum=False).below_minimum:
+        return original.copy()
+    return work
 
 
 # --- La revuelta en rellano (A4; T07) --------------------------------------------------------------------------------------

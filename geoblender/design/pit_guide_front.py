@@ -22,7 +22,8 @@ excavación del avance, ``design.advance_surface``: la escalera rígida de su pe
    berma, y la envolvente da la cara general entre centros de celda; :func:`~design.pit_guide_axis.grid_face` la interpola (bilineal, la
    regla de la 017). **El error frente a la cara vectorial** lo mide ``tests/unit/reserves/test_advance_guide.py`` y lo dice la ficha de
    ``des``. La envolvente se limita a la caja de la guía ampliada por lo que busca el asiento y por la subida de la rampa a la pendiente ``t``.
-3. **El asiento, las curvas, las revueltas, el eje, la banda y sus celdas** (``pit_guide_axis``), con las mismas reglas que en la corta.
+3. **El asiento (suavizado donde las curvas de Rmín no caben, DIFF-032d), las curvas, las revueltas, el eje, la banda y sus celdas**
+   (``pit_guide_axis``), con las mismas reglas que en la corta.
 4. **Las rampas que se tocan** (H-4 de la 032): las celdas de la banda, con sus ocho vecinas, que pisan las de una rampa anterior del mismo
    avance: rechazo ``des.pit_guide_ramps_cross``.
 5. **La inserción** (``pit_guide_insert.insert_steps``) en la superficie con las rampas anteriores, con el perfil de banco del frente, el
@@ -85,6 +86,7 @@ from .pit_guide_axis import (
     guide_axis,
     level_line,
     seat,
+    smooth,
     switchback_turns,
 )
 from .pit_guide_insert import Inserted, insert_steps
@@ -292,6 +294,8 @@ def _one(surface: np.ndarray, grid: Grid, item: FrontRamp, *, plain: np.ndarray,
         provisional = lambda s: line.at(s, curves=False)  # noqa: E731 - la rasante provisional del asiento, con sus rellanos
     seated = seat(guide, face, gradient_pct=ramp.gradient_pct, deviation_m=values.deviation_m, margin_m=values.margin_m, half_width_m=half,
                   mode=values.mode, station_m=road.station_step_m, levels=provisional, switchbacks=vertices)
+    seated = smooth(guide, seated, road, gradient_pct=ramp.gradient_pct, deviation_m=values.deviation_m, margin_m=values.margin_m,
+                    levels=provisional, switchbacks=vertices)  # DIFF-032d (T35): donde las curvas de Rmín no caben
     yield Progress(PHASE, 0, 1, f"Asentada la rampa por guía «{ramp.name}»")
     curved = fit_curves(guide, seated, road, margin_m=values.margin_m, layer=item.layer_name, switchbacks=vertices)
     turns = () if values.switchbacks is None else switchback_turns(guide, curved, road, values.switchbacks, half_width_m=half)

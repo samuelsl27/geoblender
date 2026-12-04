@@ -4038,6 +4038,18 @@ CATALOG: tuple[Message, ...] = (
         "{iterations} vueltas (la última aún lo movió {moved} m, más de {tolerance} m); simplifique la guía donde cruza las bermas o "
         "dibújela más cerca de la cara; no se calcula nada con esta rampa.",
     ),
+    # El eje asentado, suavizado donde las curvas de Rmín no caben (spec 032, T35; RF-032-05 con la DIFF-032d; UI-09). ----------------------
+    Message(
+        "des.pit_guide_smooth_deviation",
+        "Ramp «{profile}»: «{field}» = {value} m: the axis sits on the face, but the curves of the minimum radius ({minimum} m, profile "
+        "«{road}») only fit if it is smoothed over the corners and short stretches of the contour, and then at station {station} of the "
+        "guide ({sigma} m from its start, x = {x} m, y = {y} m) it would move {needed} m away from the guide; move the guide, raise the "
+        "deviation to {needed} m or more, or use another profile; nothing is calculated with this ramp.",
+        "Rampa «{profile}»: «{field}» = {value} m: el eje se asienta en la cara, pero las curvas del radio mínimo ({minimum} m, perfil "
+        "«{road}») solo caben si se suaviza por las esquinas y los tramos cortos de la curva de nivel, y entonces en la estación {station} "
+        "de la guía (a {sigma} m de su comienzo, x = {x} m, y = {y} m) se apartaría {needed} m de la guía; mueva la guía, aumente el "
+        "desvío a {needed} m o más, o use otro perfil; no se calcula nada con esta rampa.",
+    ),
     # La rasante de la rampa por guía (spec 032, T06; RF-032-06 a 08; plan 032 A4; UI-09): rellanos, longitud, acuerdos y pendiente. ------
     Message(
         "des.pit_guide_landing_place",

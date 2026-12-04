@@ -11,7 +11,8 @@ orden en que se pidieron** (H-4), es la cadena del motor (A1 a A10, la del hito 
 2. la **cara general** de la corta sin rampas por guía (H-1; DIFF-032c, :func:`general_face_of`): la de **sus polilíneas** vectoriales de la
    018 (exacta: sobre la rejilla, el asiento se apartaría hasta media diagonal de celda), los pies y la coronación en «ampliar» y el pie del
    fondo y las crestas en «dentro»; con varias polilíneas a una cota (varios fondos), la más próxima a la guía;
-3. el asiento (``seat``, con la rasante provisional de los rellanos y las revueltas), las curvas de la 017 (``fit_curves``), las revueltas
+3. el asiento (``seat``, con la rasante provisional de los rellanos y las revueltas), suavizado donde las curvas de Rmín no caben (``smooth``,
+   DIFF-032d, T35), las curvas de la 017 (``fit_curves``), las revueltas
    (``switchback_turns``, con su isla y su banda comprobadas en la superficie con las rampas anteriores, ``check_switchbacks``, con media
    celda de tolerancia y el corte admitido de la 012), el eje con su rasante (``guide_axis``), la banda (``band_of``) y sus celdas
    (``band_cells``);
@@ -62,6 +63,7 @@ from .pit_guide_axis import (
     guide_axis,
     level_line,
     seat_steps,
+    smooth_steps,
     switchback_turns,
 )
 from .pit_guide_insert import Inserted, insert_steps
@@ -339,6 +341,9 @@ def _one(job: PitJob, polylines: Sequence[Polyline], item: GuideRamp, pit: _Pit,
     seated: Seat = yield from _paced(seat_steps(
         guide, face, gradient_pct=ramp.gradient_pct, deviation_m=values.deviation_m, margin_m=values.margin_m, half_width_m=half, mode=values.mode,
         station_m=road.station_step_m, levels=provisional, switchbacks=vertices, budget_s=budget_s), Progress(PHASE, 0, 1, SEAT_STEP.format(name=ramp.name)))
+    seated = yield from _paced(smooth_steps(
+        guide, seated, road, gradient_pct=ramp.gradient_pct, deviation_m=values.deviation_m, margin_m=values.margin_m, levels=provisional,
+        switchbacks=vertices, budget_s=budget_s), Progress(PHASE, 0, 1, SEAT_STEP.format(name=ramp.name)))  # DIFF-032d: donde Rmín no cabe
     yield Progress(PHASE, 0, 1, f"Asentada la rampa por guía «{ramp.name}»")
     curved = fit_curves(guide, seated, road, margin_m=values.margin_m, layer=item.layer_name, switchbacks=vertices)
     turns = () if values.switchbacks is None else switchback_turns(guide, curved, road, values.switchbacks, half_width_m=half)
