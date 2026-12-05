@@ -174,14 +174,17 @@ class PitGuideDialogTest(unittest.TestCase):
 
     def test_c_it_fits_the_window_at_the_three_scales(self) -> None:
         """UI-01: cerrado y con cada grupo abierto (uno cada vez), con la fila del ámbito y el botón «Dibujar la guía en la vista…» (T17, en el sitio que dejó
-        esta tarea), el diálogo cabe en 1920 × 1001 a 1,0, 1,25 y 1,5556."""
+        esta tarea; desde la T38, un botón de ``template_popup_confirm``, que el modelo no cuenta solo: se le suma un botón con la fila 1,2 veces más alta) y el pie
+        de la orden («Guardar» y «Cancelar», el de la ventana: en ``CHROME_PX``), el diálogo cabe en 1920 × 1001 a 1,0, 1,25 y 1,5556."""
         for cls in (self.cls, self.des_pit.GEOBLENDER_OT_des_save_pit_ramp):
             for state, values in self.states():
                 with self.subTest(orden=cls.bl_idname, estado=state):
                     extra = {"ramp_type": "guide"} if cls is not self.cls else {}
                     shown = self.drawn(cls, **values, **extra)
-                    self.assertEqual([item.target for item in shown.items if item.kind == "operator"], ["geoblender.des_draw_pit_guide"])
-                    tall = dh.height(shown) + SCOPE_PX
+                    self.assertEqual([item.target for item in shown.items if item.kind == "operator"], [])
+                    confirms = [item.target for item in shown.items if item.kind == "template_popup_confirm"]
+                    self.assertEqual(confirms, ["geoblender.des_draw_pit_guide", cls.bl_idname])
+                    tall = dh.height(shown) + SCOPE_PX + round(1.2 * dh.BUTTON_PX)
                     self.assertEqual(dh.misfits(tall, self.des_pit.DIALOG_WIDTH), [], f"{tall} px")
 
     # --- (d) Ningún texto cortado -------------------------------------------------------------------------------------------------------
@@ -315,16 +318,94 @@ class PitGuideDialogTest(unittest.TestCase):
         project.session.user_host = "persona@equipo"
         dialog = SimpleNamespace(decided_by="", source="", reason="")
         with mock.patch.object(self.des_pit, "ParameterStore", return_value=store), mock.patch.object(core_provenance, "check_parameter_change") as check,                 mock.patch.object(core_provenance, "parameter_changed") as changed, mock.patch.object(self.des_pit.undo_watch, "record"),                 mock.patch.object(self.des_pit.ui_provenance, "refresh", return_value=False):
-            text = self.des_pit._add_ramp_to_advance(project, version, found, "rampa_b", dialog)
+            text = self.des_pit._add_ramp_to_advance(project, version, found, "rampa_b", "Rampa B", dialog)
             check.assert_called_once_with(project, found.key, "rampa_a, rampa_b", "uid-v01")
             store.change.assert_called_once()
             self.assertEqual((store.change.call_args.args[1], store.change.call_args.kwargs["value"], store.change.call_args.kwargs["version"]),
                              (found.key, "rampa_a, rampa_b", "uid-v01"))
             changed.assert_called_once_with(project, found.key, "uid-v01")
             self.assertIn("Cantera · F1 · A1", text)
-            again = self.des_pit._add_ramp_to_advance(project, version, found, "rampa_a", dialog)
+            self.assertIn("«Rampa B»", text)  # T38: por su nombre, no por su código
+            self.assertNotIn("rampa_b", text)
+            self.assertIn("«Rampa B»", store.change.call_args.kwargs["reason"])
+            again = self.des_pit._add_ramp_to_advance(project, version, found, "rampa_a", "Rampa A", dialog)
             self.assertEqual(store.change.call_count, 1)
             self.assertIn("ya tiene", again)
+            self.assertIn("«Rampa A»", again)
+
+    # --- (i) Ningún rechazo enseña una clave interna (T38) ----------------------------------------------------------------------------------
+
+    def test_i_no_refusal_shows_an_internal_key(self) -> None:
+        """UI-08, UI-09 (spec 032, T38; fallo 2 del H3: «des.pitramp.rampa_sur.deviation_m» = 30 m): recorre **todos** los mensajes ``des.pit_guide_*`` y
+        ``des.preview_pit_guide_*`` del catálogo, con el campo de cada uno de los dieciocho valores de una rampa, en español y en inglés, por los tres caminos por
+        los que la interfaz enseña un error del diseño (``des.design_error_text``, ``core_provenance.error_text`` y el de la vista previa): ninguno lleva
+        ``des.pitramp.``; el campo sale con su nombre en el diálogo («Desvío máximo (m)»)."""
+        messages = _module("design.messages")
+        params = _module("design.params")
+        des_ops = _module("bl.ops.des")
+        core_provenance = _module("bl.ops.core_provenance")
+        draw_design = _module("bl.draw.design")
+        placeholders = self.i18n.placeholders
+        codes = [message for message in messages.CATALOG if message.code.startswith(("des.pit_guide_", "des.preview_pit_guide_"))]
+        self.assertGreaterEqual(len(codes), 40)
+        shown = 0
+        for language in ("es", "en"):
+            self.i18n.set_language(language)
+            for message in codes:
+                names = set(placeholders(message.msgid)) - {"field", "value"}
+                for param in params.PitRampParam:
+                    key = params.pitramp_key("rampa_sur", param)
+                    values = {name: 1.5 for name in names}
+                    with self.subTest(idioma=language, codigo=message.code, campo=param.value):
+                        if message.severity != "error":
+                            texts = [messages.render(message.code, language=language, **{name: 1.5 for name in placeholders(message.msgid)})]
+                        else:
+                            exc = messages.DesignError(message.code, obj="Rampa «Rampa sur»", field=key, value=30.0, **values)
+                            texts = [des_ops.design_error_text(exc), core_provenance.error_text(exc), draw_design._error_text(exc)]
+                            if "field" in placeholders(message.msgid) and param is params.PitRampParam.DEVIATION:
+                                label = {"es": "«Desvío máximo (m)»", "en": "«Maximum deviation (m)»"}[language]
+                                self.assertTrue(all(label in text for text in texts), (label, texts))
+                        for text in texts:
+                            self.assertNotIn("des.pitramp.", text)
+                            shown += 1
+        self.assertGreater(shown, 2000)
+        self.i18n.set_language("es")
+        exc = messages.DesignError("des.pit_guide_deviation", obj="Rampa «Rampa sur»", field=params.pitramp_key("rampa_sur", params.PitRampParam.DEVIATION),
+                                   value=30.0, profile="Rampa sur", station=7, sigma=1.0, x=1.0, y=1.0, z=1.0, needed=31.25)
+        self.assertIn("Rampa «Rampa sur»: «Desvío máximo (m)» = 30 m", des_ops.design_error_text(exc))
+        self.assertEqual(set(self.des_panels.PITRAMP_FIELD_MSGIDS), {param.value for param in params.PitRampParam})
+        attributes = {  # cada nombre, el de su campo en el diálogo (o el de su grupo de campos)"ramp_type": "type", "sense": "sense", "start": "start", "gradient": "gradient_pct", "road_profile": "road_profile", "transition": "transition_m",
+                      "turn_radius": "turn_radius_m", "min_platform": "min_platform_m", "levels": "levels", "deviation": "deviation_m", "margin": "margin_m",
+                      "guide_mode": "mode", "hump": "hump_m", "kv": "kv_m", "turnouts": "turnouts"}
+        for attribute, value in attributes.items():
+            self.assertEqual(self.i18n.translate("es", self.des_panels.PITRAMP_FIELD_MSGIDS[value]), self.des_pit.ramp_field_label(attribute), attribute)
+        for param in (params.PitRampParam.GUIDE, params.PitRampParam.LANDINGS, params.PitRampParam.SWITCHBACKS):
+            self.assertEqual(self.i18n.translate("es", self.des_panels.PITRAMP_FIELD_MSGIDS[param.value]), self.pit_panels.guide_param_label(param), param)
+
+    # --- (j) El aviso de añadir la rampa a una corta la nombra por su nombre (T38) --------------------------------------------------------
+
+    def test_j_adding_the_ramp_to_a_pit_names_it(self) -> None:
+        """RF-032-02 (spec 032, T38; fallo 3 del H3): el aviso de añadir la rampa a una corta, el de que ya la tenía y el motivo que queda en su historial la nombran
+        por su **nombre** («Rampa sur»), no por su código («rampa_sur»)."""
+        core_params, entity_store = _module("core.params"), _module("design.entity_store")
+        core_provenance = _module("bl.ops.core_provenance")
+        pit = self.des_pit._GuidePit("pit_001", "Corta norte", "des.pit.pit_001.ramps")
+        version = SimpleNamespace(uid="uid-v01", code="V01")
+        project = mock.MagicMock()
+        project.session.user_host = "persona@equipo"
+        dialog = SimpleNamespace(decided_by="", source="", reason="")
+        store = mock.MagicMock()
+        store.get.return_value = None
+        with mock.patch.object(core_params, "ParameterStore", return_value=store), mock.patch.object(entity_store, "set_entity_params") as written, \
+                mock.patch.object(core_provenance, "check_parameter_change"), mock.patch.object(core_provenance, "parameter_changed"), \
+                mock.patch.object(self.des_pit.undo_watch, "record"), mock.patch.object(self.des_pit.ui_provenance, "refresh", return_value=False):
+            text = self.des_pit._add_ramp_to_pit(project, version, pit, "rampa_sur", "Rampa sur", dialog)
+            store.get.return_value = SimpleNamespace(value="rampa_sur")
+            again = self.des_pit._add_ramp_to_pit(project, version, pit, "rampa_sur", "Rampa sur", dialog)
+        self.assertEqual(text, "La rampa por guía «Rampa sur» se ha añadido a la corta «Corta norte»: la corta queda obsoleta hasta «Recalcular lo obsoleto»")
+        self.assertEqual(again, "La corta «Corta norte» ya tiene la rampa «Rampa sur»")
+        (row,) = written.call_args.args[1]
+        self.assertEqual(row.reason, "Rampa por guía «Rampa sur» añadida a la corta «Corta norte»")
 
 
 if __name__ == "__main__":

@@ -16,7 +16,10 @@ proyecto ``des.draw_pit_guide`` (``design.pit_guide_draw.save_drawn_guide``): un
 el diálogo de la rampa **con esa capa elegida**, su línea y los vértices de las revueltas escritos. Cancelar ese diálogo tampoco escribe nada.
 
 El diálogo de la rampa (``bl.ops.des_pit``) se recuerda en memoria al dibujarse (:func:`remember_ramp_dialog`; solo lo escrito, nada en el
-proyecto) para volver a abrirlo (:func:`reopen_ramp_dialog`); sin pantalla (``blender -b``), no se abre nada.
+proyecto) para volver a abrirlo (:func:`reopen_ramp_dialog`); sin pantalla (``blender -b``), no se abre nada. **Spec 032, T38** (lo que encontró
+el H3): la orden se recuerda en la forma de Python de su ``bl_idname`` (:func:`python_idname`: la instancia da la de C, ``GEOBLENDER_OT_…``, y el
+diálogo no volvía) y el botón del diálogo es de ``template_popup_confirm``, que **cierra el diálogo** al empezar el dibujo (uno corriente lo
+dejaba abierto, tapando la vista y la guía); por eso la orden del diálogo dibuja su pie, «Guardar» y «Cancelar» (``bl.ops.des_pit``).
 """
 
 from __future__ import annotations
@@ -78,15 +81,16 @@ LIFT_M = 0.05
 
 _DIALOG: dict[str, Any] = {}
 """Lo escrito en el diálogo de la rampa (la orden, el proyecto y la versión de entonces y sus valores): solo en memoria, **nada en el proyecto**."""
-_SKIPPED = frozenset({"pit"})
-"""Lo que no se recuerda tal cual: la corta tecleada (se recuerda la elegida en la lista, como corta pedida)."""
+_SKIPPED = frozenset({"pit", "from_dialog"})
+"""Lo que no se recuerda tal cual: la corta tecleada (se recuerda la elegida en la lista, como corta pedida) y la marca del botón «Guardar» del pie (T38)."""
 
 
 def _typing_key() -> tuple[Any, str]:
     return (getattr(SESSION.project, "uid", None), scene_versions.active_version() or "")
 
 
-def _dialog_names() -> tuple[str, ...]:
+def dialog_names() -> tuple[str, ...]:
+    """Los nombres de las propiedades del diálogo de la rampa (las de «Rampa…» con el tipo «Por guía» y las de «Rampa por guía…»), en su orden y sin repetir."""
     from .des_pit import GEOBLENDER_OT_des_pit_guide_ramp, _PitRampDialog  # al usarlo: sin importaciones en círculo
 
     return tuple(dict.fromkeys((*_PitRampDialog.__annotations__, *GEOBLENDER_OT_des_pit_guide_ramp.__annotations__)))
@@ -96,7 +100,7 @@ def remember_ramp_dialog(operator: Any) -> None:
     """Recuerda, en memoria, lo escrito en el diálogo de la rampa ``operator`` (lo llama su ``draw``): con ello vuelve el diálogo tras dibujar la
     guía (:func:`reopen_ramp_dialog`). La corta, por la elegida en la lista."""
     values: dict[str, Any] = {}
-    for name in _dialog_names():
+    for name in dialog_names():
         if name in _SKIPPED:
             continue
         value = getattr(operator, name, None)
@@ -106,7 +110,7 @@ def remember_ramp_dialog(operator: Any) -> None:
     if picked not in (None, "", "NONE"):
         values["pit"] = picked
     _DIALOG.clear()
-    _DIALOG.update(order=str(getattr(operator, "bl_idname", "")), key=_typing_key(), values=values)
+    _DIALOG.update(order=python_idname(str(getattr(operator, "bl_idname", ""))), key=_typing_key(), values=values)
 
 
 def remembered_dialog() -> dict[str, Any]:
@@ -121,9 +125,18 @@ def _has_screen(manager: Any) -> bool:
     return not bpy.app.background and manager is not None and bool(manager.windows)
 
 
+def python_idname(idname: str) -> str:
+    """El ``bl_idname`` de una orden en su forma de Python («geoblender.x»). La **instancia** de una orden registrada da la forma de C
+    («GEOBLENDER_OT_x»; la clase, la de Python): las dos valen y salen iguales (spec 032, T38: con la de C, el diálogo de la rampa no volvía)."""
+    module, marker, name = idname.partition("_OT_")
+    if marker and module and name and "." not in idname:
+        return f"{module.lower()}.{name}"
+    return idname
+
+
 def _order_of(idname: str) -> Any:
-    """La orden de Blender de ``idname`` («geoblender.x»): ``bpy.ops.geoblender.x``."""
-    module, _dot, name = idname.partition(".")
+    """La orden de Blender de ``idname`` («geoblender.x» o «GEOBLENDER_OT_x»): ``bpy.ops.geoblender.x``."""
+    module, _dot, name = python_idname(idname).partition(".")
     return getattr(getattr(bpy.ops, module), name)
 
 
@@ -558,6 +571,6 @@ class GEOBLENDER_OT_des_save_pit_guide(DesignCommandAware, ProvenanceAwareOperat
 
 classes: tuple[type, ...] = (GEOBLENDER_OT_des_draw_pit_guide, GEOBLENDER_OT_des_save_pit_guide)
 
-__all__ = ["DRAW_GUIDE", "DRAWING", "GEOBLENDER_OT_des_draw_pit_guide", "GEOBLENDER_OT_des_save_pit_guide", "SAVE_GUIDE", "classes", "parse_points",
-           "points_text", "remember_ramp_dialog", "remembered_dialog", "reopen_ramp_dialog", "snapped_point", "status_text", "vertex_labels",
+__all__ = ["DRAW_GUIDE", "DRAWING", "GEOBLENDER_OT_des_draw_pit_guide", "GEOBLENDER_OT_des_save_pit_guide", "SAVE_GUIDE", "classes", "dialog_names", "parse_points",
+           "points_text", "python_idname", "remember_ramp_dialog", "remembered_dialog", "reopen_ramp_dialog", "snapped_point", "status_text", "vertex_labels",
            "view_ray"]

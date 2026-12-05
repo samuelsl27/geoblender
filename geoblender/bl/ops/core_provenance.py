@@ -850,7 +850,13 @@ def error_text(exc: BaseException) -> str:
         return version_render(exc.code, language=i18n.language(), **exc.values)
     if isinstance(exc, GeoblenderError):
         in_language = getattr(exc, "text_in", None)  # un error que lleva su texto en cada idioma (el del diseño)
-        return str(in_language(i18n.language())) if callable(in_language) else exc.message
+        if not callable(in_language):
+            return exc.message
+        from ..ui.des_panels import readable_field  # al usarlo: bl.ui importa bl.ops
+
+        language = i18n.language()
+        field = readable_field(getattr(exc, "values", {}).get("field"), language)  # el campo por su nombre, no por su clave (UI-08; spec 032, T38)
+        return str(in_language(language)) if field is None else str(in_language(language, field=field))
     return str(exc) or type(exc).__name__
 
 

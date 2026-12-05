@@ -16292,11 +16292,17 @@ es = "Retranqueo de la coronación hasta {setback} m"
 ["Inserting the guided ramp «{name}» ({number} of {count})… {percent} % · Esc: cancel"]
 es = "Insertando la rampa por guía «{name}» ({number} de {count})… {percent} % · Esc: cancelar"
 
-["The guided ramp «{code}» is added to the pit «{pit}»: the pit is out of date until «Recompute the stale results»"]
-es = "La rampa por guía «{code}» se ha añadido a la corta «{pit}»: la corta queda obsoleta hasta «Recalcular lo obsoleto»"
+["The guided ramp «{ramp}» is added to the pit «{pit}»: the pit is out of date until «Recompute the stale results»"]
+es = "La rampa por guía «{ramp}» se ha añadido a la corta «{pit}»: la corta queda obsoleta hasta «Recalcular lo obsoleto»"
 
 ["Layer of the guide"]
 es = "Capa de la guía"
+
+["From the dialog"]
+es = "Desde el diálogo"
+
+["Saved with the button of the dialog (it was launched from the interface)"]
+es = "Guardada con el botón del diálogo (se lanzó desde la interfaz)"
 
 ["Start and top elevation (m)"]
 es = "Cotas de arranque y tope (m)"
@@ -16334,11 +16340,11 @@ es = "Revuelta: Ri, sobreancho, g"
 ["«{pit}» is not a pit of {version}: choose one of its pits"]
 es = "«{pit}» no es una corta de {version}: elija una de sus cortas"
 
-["The pit «{pit}» already has the ramp «{code}»"]
-es = "La corta «{pit}» ya tiene la rampa «{code}»"
+["The pit «{pit}» already has the ramp «{ramp}»"]
+es = "La corta «{pit}» ya tiene la rampa «{ramp}»"
 
-["Guided ramp «{code}» added to the pit «{pit}»"]
-es = "Rampa por guía «{code}» añadida a la corta «{pit}»"
+["Guided ramp «{ramp}» added to the pit «{pit}»"]
+es = "Rampa por guía «{ramp}» añadida a la corta «{pit}»"
 
 ["«{field}»: «{item}» is not of the form {form}"]
 es = "«{field}»: «{item}» no tiene la forma {form}"
@@ -16405,14 +16411,14 @@ es = "No hay planes de avances con frentes y periodos"
 ["Choose the advance of a plan of advances: its front and its period"]
 es = "Elija el avance de un plan de avances: su frente y su periodo"
 
-["The advance «{advance}» already has the ramp «{code}»"]
-es = "El avance «{advance}» ya tiene la rampa «{code}»"
+["The advance «{advance}» already has the ramp «{ramp}»"]
+es = "El avance «{advance}» ya tiene la rampa «{ramp}»"
 
-["Guided ramp «{code}» added to the advance «{advance}»"]
-es = "Rampa por guía «{code}» añadida al avance «{advance}»"
+["Guided ramp «{ramp}» added to the advance «{advance}»"]
+es = "Rampa por guía «{ramp}» añadida al avance «{advance}»"
 
-["The guided ramp «{code}» is added to the advance «{advance}»: its advances are out of date until «Recompute the stale results»"]
-es = "La rampa por guía «{code}» se añade al avance «{advance}»: sus avances quedan obsoletos hasta «Recalcular lo obsoleto»"
+["The guided ramp «{ramp}» is added to the advance «{advance}»: its advances are out of date until «Recompute the stale results»"]
+es = "La rampa por guía «{ramp}» se añade al avance «{advance}»: sus avances quedan obsoletos hasta «Recalcular lo obsoleto»"
 
 ["The ramp is saved, but it could not be added to the advance «{advance}»: {error}"]
 es = "La rampa está guardada, pero no se ha podido añadir al avance «{advance}»: {error}"

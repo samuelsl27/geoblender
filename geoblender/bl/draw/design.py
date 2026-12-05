@@ -1100,7 +1100,9 @@ def _error_text(exc: BaseException) -> str:
     """El texto de un error para la persona, en el idioma de Geoblender (el de un error del
     diseño, con las notas que lo acompañan: lo que vacía el recinto, T51)."""
     if isinstance(exc, design_messages.DesignError):
-        return exc.text_in(language())
+        from ..ui import des_panels  # al usarlo: bl.ui importa bl.draw
+
+        return des_panels.design_error_text(exc)  # el campo por su nombre, no por su clave (UI-08; spec 032, T38)
     if isinstance(exc, GeoblenderError):
         return exc.message
     return str(exc) or type(exc).__name__

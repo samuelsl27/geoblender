@@ -20,6 +20,12 @@ proyecto). Los valores son **de prueba**, inventados.
   otra capa se rechaza sin escribir nada (y el nombre propuesto no choca).
 - RF-032-24, UI-28 (e): el diálogo de la rampa por guía lleva el botón «Dibujar la guía en la vista…» en el grupo de la guía, a todo el ancho;
   las dos órdenes son internas de la entrada 032 del catálogo; sin proyecto en escritura, desactivada con su causa (UI-13).
+- RF-032-24, UI-16 (f; spec 032, T38, fallo 1 del H3): el diálogo vuelve **con la orden de verdad**: lo recuerda una instancia real de «Rampa por
+  guía…» (que da su ``bl_idname`` en la forma de C, ``GEOBLENDER_OT_…``) y ``reopen_ramp_dialog`` lanza la orden registrada con lo que tenía (en
+  ``blender -b`` solo se sustituye ``_has_screen`` y lo que hace la orden al lanzarse, no ``_order_of``).
+- UI-16 (g; T38, el diálogo que tapaba la vista): el botón de la guía es de ``template_popup_confirm`` (cierra la ventana al empezar el dibujo, sin ser
+  el de Intro) y la orden dibuja su pie, «Guardar» y «Cancelar», que ejecuta otra instancia con todo lo escrito y ``from_dialog``; esa instancia
+  recupera lo que la de la ventana tenía (lanzada desde la interfaz y lo ya declarado).
 
 Se ejecuta con ``tools/run_blender_tests.py``.
 """
@@ -48,6 +54,7 @@ HALF_M = 100.0
 SLOPE = 0.1
 """La superficie: z = 400 + 0,1·(x − x₀) m, de 80 m de lado alrededor del centro."""
 DRAW_GUIDE, SAVE_GUIDE = "geoblender.des_draw_pit_guide", "geoblender.des_save_pit_guide"
+GUIDE_RAMP = "geoblender.des_pit_guide_ramp"
 
 
 def _module(name: str) -> ModuleType:
@@ -307,9 +314,9 @@ class GuideDrawTest(unittest.TestCase):
                                bl_idname=cls.bl_idname, **_defaults(cls))
         cls.draw(dialog, bpy.context)
         items = dialog.layout.items
-        buttons = [item for item in items if item.kind == "operator" and item.target == DRAW_GUIDE]
+        buttons = [item for item in items if item.kind == "template_popup_confirm" and item.target == DRAW_GUIDE]
         self.assertEqual([item.text for item in buttons], ["Dibujar la guía en la vista…"])
-        names = [item.target for item in items if item.kind in ("prop", "operator")]
+        names = [item.target for item in items if item.kind in ("prop", "operator", "template_popup_confirm")]
         self.assertLess(names.index("guide_feature"), names.index(DRAW_GUIDE))
         self.assertLess(names.index(DRAW_GUIDE), names.index("levels"))
         self.assertFalse(buttons[0].property_split)
@@ -320,6 +327,71 @@ class GuideDrawTest(unittest.TestCase):
         self.assertTrue(bpy.ops.geoblender.des_draw_pit_guide.poll())
         with self.assertRaises(RuntimeError):  # desde un guion no hay nada que dibujar
             bpy.ops.geoblender.des_draw_pit_guide()
+
+    # --- (f) El diálogo vuelve con la orden de verdad (T38) ---------------------------------------------------------------------------------
+
+    def test_f_the_dialog_comes_back_with_the_real_order(self) -> None:
+        """RF-032-24, UI-16 (spec 032, T38; fallo 1 del H3): lo recuerda una **instancia real** de «Rampa por guía…» (su ``bl_idname`` es
+        ``GEOBLENDER_OT_des_pit_guide_ramp``, no el de su clase) y ``reopen_ramp_dialog`` lanza **la orden registrada** con lo que tenía y lo que
+        cambia: antes, ``AttributeError`` («could not be found»). Se sustituyen solo ``_has_screen`` (en ``blender -b`` no hay ventanas) y lo que
+        hace la orden al lanzarse (en ``blender -b``, ``INVOKE_DEFAULT`` ejecuta ``execute``: trampas §2), nunca ``_order_of``."""
+        cls = self.des_pit.GEOBLENDER_OT_des_pit_guide_ramp
+        seen: list[tuple[str, dict[str, Any]]] = []
+
+        def remembers(operator: Any, _context: Any) -> set[str]:
+            seen.append(("idname", {"bl_idname": operator.bl_idname}))
+            self.guide.remember_ramp_dialog(operator)
+            return {"FINISHED"}
+
+        with mock.patch.object(cls, "execute", remembers):
+            self.assertEqual(bpy.ops.geoblender.des_pit_guide_ramp("EXEC_DEFAULT", name="RAMPA NORTE", gradient="7,5", levels="fondo 430"), {"FINISHED"})
+        self.assertEqual(seen, [("idname", {"bl_idname": "GEOBLENDER_OT_des_pit_guide_ramp"})])  # la forma de C: la que daba el fallo
+        remembered = self.guide.remembered_dialog()
+        self.assertEqual(remembered["order"], "geoblender.des_pit_guide_ramp")
+        self.assertEqual(self.guide.python_idname("GEOBLENDER_OT_des_pit_guide_ramp"), "geoblender.des_pit_guide_ramp")
+        self.assertEqual(self.guide._order_of("GEOBLENDER_OT_des_pit_guide_ramp").idname(), "GEOBLENDER_OT_des_pit_guide_ramp")
+        reopened: list[dict[str, Any]] = []
+
+        def reopens(operator: Any, _context: Any) -> set[str]:
+            reopened.append({name: getattr(operator, name) for name in ("name", "gradient", "levels", "guide_feature", "switchbacks")})
+            return {"FINISHED"}
+
+        with mock.patch.object(self.guide, "_has_screen", return_value=True), mock.patch.object(cls, "execute", reopens):
+            self.assertTrue(self.guide.reopen_ramp_dialog({"guide_feature": "GUÍA NORTE", "switchbacks": "3"}))
+        self.assertEqual(reopened, [{"name": "RAMPA NORTE", "gradient": "7,5", "levels": "fondo 430", "guide_feature": "GUÍA NORTE", "switchbacks": "3"}])
+
+    # --- (g) El botón de la guía cierra la ventana; el pie la guarda (T38) --------------------------------------------------------------------
+
+    def test_g_the_guide_button_closes_the_dialog_and_the_footer_saves(self) -> None:
+        """UI-16 (spec 032, T38; el diálogo tapaba la vista mientras se dibujaba): «Dibujar la guía en la vista…» es un botón de
+        ``template_popup_confirm`` (cierra la ventana al pulsarlo; lanza el dibujo con ``INVOKE_DEFAULT``; sin el de cancelar y sin ser el de Intro), y
+        con él la orden dibuja su pie: «Guardar», que ejecuta (``EXEC_DEFAULT``) otra instancia de la misma orden con **todo lo escrito** y
+        ``from_dialog``, y «Cancelar». Esa instancia recupera lo que la de la ventana tenía y no es una propiedad. Con la guía ya declarada, ni botón ni
+        pie: los de la ventana."""
+        for cls in (self.des_pit.GEOBLENDER_OT_des_pit_guide_ramp, self.des_pit.GEOBLENDER_OT_des_save_pit_ramp):
+            with self.subTest(orden=cls.bl_idname):
+                typed = {"name": "RAMPA SUR", "gradient": "8", "levels": "fondo 420", "deviation": "6", "ramp_type": "guide", "guide_mode": "widen"}
+                dialog = operator_self(cls, report=lambda kind, text: None, properties=SimpleNamespace(is_property_set=lambda name: False),
+                                       bl_idname=cls.bl_idname, **{**_defaults(cls), **typed})
+                cls.draw(dialog, bpy.context)
+                confirms = dialog.layout.of_kind("template_popup_confirm")
+                self.assertEqual([item.target for item in confirms], [DRAW_GUIDE, cls.bl_idname])
+                draw, footer = confirms
+                self.assertEqual((draw.operator_context, draw.options["cancel_text"], draw.options["cancel_default"]), ("INVOKE_DEFAULT", "", True))
+                self.assertEqual((footer.operator_context, footer.text, footer.options["cancel_text"]), ("EXEC_DEFAULT", "Guardar", "Cancelar"))
+                self.assertIs(dialog.layout.items[-1], footer)
+                self.assertTrue(footer.properties.from_dialog)
+                for name, value in typed.items():
+                    self.assertEqual(getattr(footer.properties, name), value, name)
+                saving = operator_self(cls, report=lambda kind, text: None, **{**_defaults(cls), **vars(footer.properties)})
+                self.assertFalse(saving.provenance_dialog)
+                cls._resume(saving)
+                self.assertEqual((saving.provenance_dialog, saving._known), (True, {}))
+        declared = operator_self(self.des_pit.GEOBLENDER_OT_des_pit_guide_ramp, report=lambda kind, text: None,
+                                 properties=SimpleNamespace(is_property_set=lambda name: False), bl_idname=GUIDE_RAMP,
+                                 _known={"param:guide": {"PROJECT": "GUÍA · capa"}}, **_defaults(self.des_pit.GEOBLENDER_OT_des_pit_guide_ramp))
+        self.des_pit.GEOBLENDER_OT_des_pit_guide_ramp.draw(declared, bpy.context)
+        self.assertEqual(declared.layout.of_kind("template_popup_confirm"), [])
 
 
 if __name__ == "__main__":

@@ -383,9 +383,27 @@ READABLE_FIELD_KINDS = frozenset({"pit", "dump"})
 sus órdenes que citan la clave."""
 
 
+PITRAMP_FIELD_MSGIDS: dict[str, str] = {
+    design_params.PitRampParam.TYPE.value: "Ramp type", design_params.PitRampParam.SENSE.value: "Sense", design_params.PitRampParam.START.value: "Start point",
+    design_params.PitRampParam.GRADIENT.value: "Design gradient g (%)", design_params.PitRampParam.ROAD_PROFILE.value: "Road profile",
+    design_params.PitRampParam.TRANSITION.value: "Transition (m)", design_params.PitRampParam.TURN_RADIUS.value: "Turning radius (m)",
+    design_params.PitRampParam.MIN_PLATFORM.value: "Minimum platform (m)", design_params.PitRampParam.GUIDE.value: "Guide",
+    design_params.PitRampParam.LEVELS.value: "Start and top elevation (m)", design_params.PitRampParam.DEVIATION.value: "Maximum deviation (m)",
+    design_params.PitRampParam.MARGIN.value: "Margin of the edge (m)", design_params.PitRampParam.MODE.value: "Mode against the pit",
+    design_params.PitRampParam.LANDINGS.value: "Landings", design_params.PitRampParam.TURNOUTS.value: "Turnouts", design_params.PitRampParam.SWITCHBACKS.value: "Switchbacks",
+    design_params.PitRampParam.HUMP.value: "Hump distance (m)", design_params.PitRampParam.KV.value: "Vertical curve Kv (m)",
+}
+"""El nombre de cada valor de una definición de rampa (``des.pitramp.{q}.<valor>``) **como lo dice su diálogo** («Rampa…» y «Rampa por guía…»: el de su campo, o el del grupo de
+campos de un valor de lista; spec 032, T38, UI-08): un ``msgid`` del catálogo."""
+
+
 def readable_field(key: object, shown_language: str) -> str | None:
-    """El nombre visible, en ``shown_language``, del valor de una entidad que nombra la clave ``key`` (``des.pit.pit_003.arc_tol_m`` → «Tolerancia de los arcos del desfase»); ``None`` si no es
-    la clave de un valor de una entidad o su definición no tiene etiqueta."""
+    """El nombre visible, en ``shown_language``, del valor de una entidad que nombra la clave ``key`` (``des.pit.pit_003.arc_tol_m`` → «Tolerancia de los arcos del desfase»)
+    o de un valor de una definición de rampa (``des.pitramp.rampa_oeste.deviation_m`` → «Desvío máximo (m)», el de su campo en el diálogo: :data:`PITRAMP_FIELD_MSGIDS`;
+    spec 032, T38); ``None`` si no es ninguna de las dos o su definición no tiene etiqueta."""
+    if isinstance(key, str) and key.startswith("des.pitramp."):
+        msgid = PITRAMP_FIELD_MSGIDS.get(key.rsplit(".", 1)[-1])
+        return None if msgid is None else translate(shown_language, msgid)
     parsed = design_params.parse_entity_key(key)
     if parsed is None:
         return None

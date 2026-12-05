@@ -242,7 +242,8 @@ class PitEditOpsTest(unittest.TestCase):
         reported = self.rejected(self.save_ramp, name=RAMP, gradient="12", **spiral)
         self.assertEqual(self.counts(), before)
         self.assertIn("12", reported)
-        self.assertIn("gradient_pct", reported)
+        self.assertIn("«Pendiente de diseño g (%)»", reported)  # el campo, por su nombre en el diálogo, no por su clave (UI-08; spec 032, T38)
+        self.assertNotIn("des.pitramp.", reported)
         self.assertEqual(self.save_ramp(name=RAMP, gradient="8", **spiral), {"FINISHED"})
         self.assertEqual(self.counts(), (before[0] + 1, before[1], before[2] + 1, before[3] + 6))  # sin radio ni plataforma: es una espiral
         item = self.ramp(RAMP)

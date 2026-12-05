@@ -63,7 +63,7 @@ from .core_provenance import (
     scope_choice,
     write_unavailable,
 )
-from .des_pit_guide import DRAW_GUIDE, remember_ramp_dialog
+from .des_pit_guide import DRAW_GUIDE, dialog_names, python_idname, remember_ramp_dialog
 from .des import (
     DIALOG_WIDTH,
     TRANSLATION_CONTEXT,
@@ -1478,6 +1478,8 @@ class _PitRampDialog(_CodedSave):
     scope: EnumProperty(  # type: ignore[valid-type]
         name="Scope", description="Whether the change is for the project or only for the active version (a parameter that its module admits by version)",
         items=PARAMETER_SCOPE_ITEMS, default="PROJECT", options=_FIELD)
+    from_dialog: BoolProperty(  # type: ignore[valid-type]
+        name="From the dialog", description="Saved with the button of the dialog (it was launched from the interface)", default=False, options=_HIDDEN)
 
     _FIELDS = (("ramp_type", design_params.PitRampParam.TYPE, "Ramp type"), ("sense", design_params.PitRampParam.SENSE, "Sense"),
                ("start", design_params.PitRampParam.START, "Start point"), ("gradient", design_params.PitRampParam.GRADIENT, "Design gradient g (%)"),
@@ -1591,10 +1593,14 @@ class _PitRampDialog(_CodedSave):
         remember_ramp_dialog(self)  # lo escrito, en memoria: vuelve tras dibujar la guía en la vista (T17)
         main = layout.box()
         self._draw_group(main, design_params.PitRampParam.GUIDE)
-        if getattr(self, "_known", {}).get(_known_key(design_params.PitRampParam.GUIDE), {}).get(self.scope) is None:  # ya declarada: no se pide
+        drawing = getattr(self, "_known", {}).get(_known_key(design_params.PitRampParam.GUIDE), {}).get(self.scope) is None  # ya declarada: no se pide
+        if drawing:
             row = main.row()
             row.use_property_split = False  # el botón, a todo el ancho: su texto entero (UI-28)
-            row.operator(DRAW_GUIDE, text=tr("Draw the guide in the view…"), icon="GREASEPENCIL", translate=False)
+            # T38 (UI-16): el botón de la guía **cierra la ventana** al empezar el dibujo (un botón de ``template_popup_confirm``: uno corriente la dejaba abierta, tapando la
+            # vista y la guía que se dibuja); lo escrito vuelve al guardar la guía o con Esc (remember_ramp_dialog). Sin el de cancelar ni ser el de Intro (cancel_default).
+            layout.operator_context = "INVOKE_DEFAULT"  # el modal del dibujo
+            row.template_popup_confirm(DRAW_GUIDE, text=tr("Draw the guide in the view…"), icon="GREASEPENCIL", cancel_text="", cancel_default=True, translate=False)
         self._draw_group(main, design_params.PitRampParam.LEVELS)
         self._draw_fields(main, _GUIDE_SHARED)
         self._draw_group(main, design_params.PitRampParam.MODE)
@@ -1611,6 +1617,36 @@ class _PitRampDialog(_CodedSave):
         source = self._fold(folds, "show_source", tr("Type and source of the values: {kind}", kind=kind))
         if source is not None:
             self._draw_declaration(source)
+        if drawing:
+            self._draw_footer(layout)
+
+    def _draw_footer(self, layout: Any) -> None:
+        """«Guardar» y «Cancelar» (T38): con el botón de la guía (``template_popup_confirm``), Blender quita los de la ventana (``docs/trampas.md`` §5) y los dibuja la
+        orden, con los mismos textos. «Guardar» ejecuta **otra instancia** de esta orden con lo escrito (``EXEC_DEFAULT``: sin abrir otra vez la ventana) y ``from_dialog``
+        (:meth:`_resume`); los dos cierran la ventana."""
+        layout.operator_context = "EXEC_DEFAULT"
+        buttons = layout.row().template_popup_confirm(python_idname(str(self.bl_idname)), text=tr("Save"), cancel_text=tr("Cancel"), translate=False)
+        if buttons is None:  # fuera de un diálogo, Blender no los dibuja
+            return
+        for name in dialog_names():
+            try:
+                setattr(buttons, name, getattr(self, name))
+            except (AttributeError, TypeError, ValueError):  # una lista cuyo valor ya no está: el dominio dirá lo que falta
+                LOGGER.debug("El valor «%s» del diálogo de la rampa no pasa a «Guardar»", name, exc_info=True)
+        buttons.from_dialog = True
+
+    def _resume(self) -> None:
+        """Lo que la instancia de la ventana tenía y no es una propiedad (T38: «Guardar» del pie ejecuta otra): que se lanzó desde la interfaz y lo ya declarado de la rampa que
+        se completa (:meth:`_known_values`)."""
+        if not getattr(self, "from_dialog", False):
+            return
+        self.provenance_dialog = True
+        if getattr(self, "_known", None) is None:
+            try:
+                self._known = self._known_values(SESSION.project, self.code) if self.code else {}
+            except (GeoblenderError, sqlite3.Error, OSError):
+                LOGGER.warning("No se pudo leer lo ya declarado de la rampa", exc_info=True)
+                self._known = {}
 
     def _guide_values(self) -> dict[Any, Any]:
         """Lo escrito de la rampa por guía como lo pide el dominio (``design.pit_ramp_def.RampEdit.values``): el tipo, la pendiente, el perfil de pista y sus valores, los de
@@ -1695,6 +1731,8 @@ class _PitRampDialog(_CodedSave):
         escribir: sin nombre, con el nombre de otra, sin un valor, con uno fuera de rango o con una pendiente por encima de la máxima del perfil de pista se rechaza nombrando la rampa,
         el campo y el valor, y no deja nada (0 transacciones)."""
         from ...design import pit_ramp_def  # al usarlo: habilitar no lo carga (RNF-001-03)
+
+        self._resume()
 
         def said(created: bool, name: str, code: str) -> str:
             if created:
@@ -1787,6 +1825,7 @@ class GEOBLENDER_OT_des_pit_guide_ramp(_PitRampDialog, DesignCommandAware, Prove
         from ...design import pit_ramp_def  # al usarlo: habilitar no lo carga (RNF-001-03)
 
         self.ramp_type = design_params.PIT_RAMP_GUIDE
+        self._resume()
         project, version = SESSION.project, scene_versions.active()
         blocked = design_unavailable()
         if blocked is not None or project is None or version is None:
@@ -1802,8 +1841,10 @@ class GEOBLENDER_OT_des_pit_guide_ramp(_PitRampDialog, DesignCommandAware, Prove
             self.report({"ERROR"}, design_error_text(exc))
             return {"CANCELLED"}
         attached: list[str] = []
+        names: dict[str, str] = {}
 
         def said(created: bool, name: str, code: str) -> str:
+            names[code] = name
             return tr("Guided ramp «{name}» created with the code «{code}»", name=name, code=code) if created else \
                 tr("Guided ramp «{name}» saved (code «{code}»)", name=name, code=code)
 
@@ -1815,10 +1856,11 @@ class GEOBLENDER_OT_des_pit_guide_ramp(_PitRampDialog, DesignCommandAware, Prove
         if done != {"FINISHED"} or not attached:
             return done
         try:
+            name = names.get(attached[0], attached[0])
             if isinstance(target, _GuideAdvance):
-                text = _add_ramp_to_advance(project, version, target, attached[0], self)
+                text = _add_ramp_to_advance(project, version, target, attached[0], name, self)
             else:
-                text = _add_ramp_to_pit(project, version, target, attached[0], self)
+                text = _add_ramp_to_pit(project, version, target, attached[0], name, self)
         except (GeoblenderError, sqlite3.Error, OSError, ValueError) as exc:
             if isinstance(target, _GuideAdvance):
                 self.report({"ERROR"}, tr("The ramp is saved, but it could not be added to the advance «{advance}»: {error}", advance=target.name, error=design_error_text(exc)))
@@ -1849,8 +1891,8 @@ def _guide_pit(project: Any, version: Any, ref: str) -> _GuidePit:
     raise ValueError(tr("«{pit}» is not a pit of {version}: choose one of its pits", pit=ref, version=version.code))
 
 
-def _add_ramp_to_pit(project: Any, version: Any, pit: _GuidePit, code: str, dialog: Any) -> str:
-    """Añade la rampa ``code`` a las rampas de la corta ``pit`` en la versión ``version`` (el valor ``ramps``, códigos separados por comas, en orden) con la fuente, el decisor y
+def _add_ramp_to_pit(project: Any, version: Any, pit: _GuidePit, code: str, name: str, dialog: Any) -> str:
+    """Añade la rampa ``code`` (de nombre ``name``, con el que se la nombra: spec 032, T38) a las rampas de la corta ``pit`` en la versión ``version`` (el valor ``ramps``, códigos separados por comas, en orden) con la fuente, el decisor y
     el motivo del diálogo ``dialog``, y hace lo que sigue a cambiar un parámetro de una entidad (las reglas antes de escribir, Ctrl+Z que no lo deshace, los indicadores): la corta
     queda obsoleta con esa causa (RF-032-02, RF-015-16). Devuelve lo que se dice; si ya la tenía, no escribe nada."""
     from ...core import params as core_params  # al usarlo: habilitar no carga el cálculo
@@ -1862,11 +1904,11 @@ def _add_ramp_to_pit(project: Any, version: Any, pit: _GuidePit, code: str, dial
         record = store.get(pit.key, version=version.uid, conn=conn)
     held = [] if record is None or record.value is None else [part.strip() for part in str(record.value).split(",") if part.strip()]
     if code in held:
-        return tr("The pit «{pit}» already has the ramp «{code}»", pit=pit.name, code=code)
+        return tr("The pit «{pit}» already has the ramp «{ramp}»", pit=pit.name, ramp=name)
     value = ", ".join(sorted({*held, code}))
     who = str(dialog.decided_by).strip() or str(project.session.user_host)
     source = str(dialog.source).strip() or who
-    reason = str(dialog.reason).strip() or tr("Guided ramp «{code}» added to the pit «{pit}»", code=code, pit=pit.name)
+    reason = str(dialog.reason).strip() or tr("Guided ramp «{ramp}» added to the pit «{pit}»", ramp=name, pit=pit.name)
     check_parameter_change(project, pit.key, value, version.uid)
     with project.write_transaction() as conn:
         if store.get(pit.key, version=version.uid, conn=conn) is None:
@@ -1878,7 +1920,7 @@ def _add_ramp_to_pit(project: Any, version: Any, pit: _GuidePit, code: str, dial
     if ui_provenance.refresh(force=True):
         ui_provenance.redraw()
     parameter_changed(project, pit.key, version.uid)
-    return tr("The guided ramp «{code}» is added to the pit «{pit}»: the pit is out of date until «Recompute the stale results»", code=code, pit=pit.name)
+    return tr("The guided ramp «{ramp}» is added to the pit «{pit}»: the pit is out of date until «Recompute the stale results»", ramp=name, pit=pit.name)
 
 
 @dataclass(frozen=True)
@@ -1907,8 +1949,8 @@ def _guide_advance(project: Any, version: Any, ref: str) -> _GuideAdvance:
     raise ValueError(tr("Choose the advance of a plan of advances: its front and its period"))
 
 
-def _add_ramp_to_advance(project: Any, version: Any, advance: _GuideAdvance, code: str, dialog: Any) -> str:
-    """Añade la rampa ``code`` a las rampas del avance ``advance`` en la versión ``version`` (``res.plan.{p}.ramps.{f}.{i}``, los códigos separados por comas, en su orden) con la fuente,
+def _add_ramp_to_advance(project: Any, version: Any, advance: _GuideAdvance, code: str, name: str, dialog: Any) -> str:
+    """Añade la rampa ``code`` (de nombre ``name``, con el que se la nombra: spec 032, T38) a las rampas del avance ``advance`` en la versión ``version`` (``res.plan.{p}.ramps.{f}.{i}``, los códigos separados por comas, en su orden) con la fuente,
     el decisor y el motivo del diálogo ``dialog``, y hace lo que sigue a cambiar un parámetro (las reglas antes de escribir, Ctrl+Z que no lo deshace, los indicadores): los avances
     del plan, si están creados, quedan obsoletos con esa causa (RF-032-02, RF-032-22, RF-015-16). Devuelve lo que se dice; si ya la tenía, no escribe nada."""
     from ...reserves import plan_model  # al usarlo: habilitar no carga los avances
@@ -1919,11 +1961,11 @@ def _add_ramp_to_advance(project: Any, version: Any, advance: _GuideAdvance, cod
         record = store.get(advance.key, version=version.uid, conn=conn)
     held = list(plan_model.ramp_codes(None if record is None else record.value))
     if code in held:
-        return tr("The advance «{advance}» already has the ramp «{code}»", advance=advance.name, code=code)
+        return tr("The advance «{advance}» already has the ramp «{ramp}»", advance=advance.name, ramp=name)
     value = ", ".join([*held, code])
     who = str(dialog.decided_by).strip() or str(project.session.user_host)
     source = str(dialog.source).strip() or who
-    reason = str(dialog.reason).strip() or tr("Guided ramp «{code}» added to the advance «{advance}»", code=code, advance=advance.name)
+    reason = str(dialog.reason).strip() or tr("Guided ramp «{ramp}» added to the advance «{advance}»", ramp=name, advance=advance.name)
     check_parameter_change(project, advance.key, value, version.uid)
     with project.write_transaction() as conn:
         if store.get(advance.key, version=version.uid, conn=conn) is None:
@@ -1934,7 +1976,7 @@ def _add_ramp_to_advance(project: Any, version: Any, advance: _GuideAdvance, cod
     if ui_provenance.refresh(force=True):
         ui_provenance.redraw()
     parameter_changed(project, advance.key, version.uid)
-    return tr("The guided ramp «{code}» is added to the advance «{advance}»: its advances are out of date until «Recompute the stale results»", code=code, advance=advance.name)
+    return tr("The guided ramp «{ramp}» is added to the advance «{advance}»: its advances are out of date until «Recompute the stale results»", ramp=name, advance=advance.name)
 
 
 # --- Expandir banco… (T32b; HU-018-2; RF-018-22, RF-018-23, RF-018-34, RF-015-28; plan 018 §5.3.3) -----------------------------------------------------
