@@ -26,6 +26,9 @@ proyecto). Los valores son **de prueba**, inventados.
 - UI-16 (g; T38, el diálogo que tapaba la vista): el botón de la guía es de ``template_popup_confirm`` (cierra la ventana al empezar el dibujo, sin ser
   el de Intro) y la orden dibuja su pie, «Guardar» y «Cancelar», que ejecuta otra instancia con todo lo escrito y ``from_dialog``; esa instancia
   recupera lo que la de la ventana tenía (lanzada desde la interfaz y lo ya declarado).
+- RF-032-24, UI-02 (h; T39, segunda pasada del H3): lanzado desde el diálogo (contexto sin ``workspace``, con ``window.workspace``), la barra de
+  estado enseña las instrucciones desde el principio; las vuelve a poner si la ventana emergente las borra al cerrarse; Esc las quita y conmutar
+  sigue cancelando.
 
 Se ejecuta con ``tools/run_blender_tests.py``.
 """
@@ -392,6 +395,44 @@ class GuideDrawTest(unittest.TestCase):
                                  _known={"param:guide": {"PROJECT": "GUÍA · capa"}}, **_defaults(self.des_pit.GEOBLENDER_OT_des_pit_guide_ramp))
         self.des_pit.GEOBLENDER_OT_des_pit_guide_ramp.draw(declared, bpy.context)
         self.assertEqual(declared.layout.of_kind("template_popup_confirm"), [])
+
+    # --- (h) Las instrucciones desde el principio, lanzado desde el diálogo (T39) -------------------------------------------------------------
+
+    def test_h_the_status_text_from_the_start_when_launched_from_the_dialog(self) -> None:
+        """RF-032-24, UI-02 (spec 032, T39; segunda pasada del H3): lanzado desde el botón del diálogo, el dibujo recibe el contexto de la ventana
+        emergente, **sin** ``workspace`` pero con ``window.workspace``: la barra de estado enseña las instrucciones **al empezar** (antes, solo tras
+        el primer clic). Si al cerrarse la ventana se borra el texto, el siguiente evento (mover el ratón) lo vuelve a poner, con el aviso que
+        hubiera; el primer evento con el contexto completo, del mismo espacio de trabajo, no cancela el dibujo; Esc quita el texto; conmutar a otro
+        espacio de trabajo sigue cancelando."""
+        window = SimpleNamespace(workspace=self.workspace, screen=None)
+        popup = SimpleNamespace(**{**vars(self.context), "workspace": None, "window": window})
+        full = SimpleNamespace(**{**vars(self.context), "window": window})
+        for how in ("esc", "switch"):
+            with self.subTest(como=how), mock.patch.object(self.guide, "reopen_ramp_dialog", return_value=True):
+                del self.status[:]
+                drawing = self.operator()
+                self.assertEqual(drawing.invoke(popup, None), {"RUNNING_MODAL"})
+                self.assertTrue(self.status, "la barra de estado no enseña nada al empezar el dibujo")
+                self.assertIn("0 vértices, 0 revueltas", self.status[-1])
+                self.assertIn("Clic: añadir un vértice", self.status[-1])
+                self.assertIn("Esc: cancelar", self.status[-1])
+                self.status.append(None)  # la ventana emergente, al cerrarse, borra el texto de la barra
+                self.assertEqual(drawing.modal(full, press("MOUSEMOVE", value="NOTHING")), {"PASS_THROUGH"})
+                self.assertTrue(self.guide.DRAWING.active, "el primer evento, del mismo espacio de trabajo, no cancela el dibujo")
+                self.assertIn("0 vértices, 0 revueltas", self.status[-1])
+                self.assertEqual(drawing.modal(full, press("LEFTMOUSE", at=(CENTER[0] + 60.0, CENTER[1]))), {"RUNNING_MODAL"})  # fuera
+                self.assertEqual(drawing.modal(full, press("MOUSEMOVE", value="NOTHING")), {"PASS_THROUGH"})
+                self.assertIn("No hay ninguna superficie", self.status[-1], "mover el ratón no borra el aviso")
+                self.assertEqual(drawing.modal(full, press("LEFTMOUSE", at=(CENTER[0], CENTER[1]))), {"RUNNING_MODAL"})
+                self.assertIn("1 vértices, 0 revueltas", self.status[-1])
+                if how == "esc":
+                    self.assertEqual(drawing.modal(full, press("ESC")), {"CANCELLED"})
+                else:
+                    other = SimpleNamespace(name="Layout", status_text_set=self.status.append)
+                    switched = SimpleNamespace(**{**vars(full), "workspace": other, "window": SimpleNamespace(workspace=other, screen=None)})
+                    self.assertEqual(drawing.modal(switched, press("MOUSEMOVE", value="NOTHING")), {"CANCELLED"})
+                self.assertFalse(self.guide.DRAWING.active)
+                self.assertIsNone(self.status[-1])
 
 
 if __name__ == "__main__":

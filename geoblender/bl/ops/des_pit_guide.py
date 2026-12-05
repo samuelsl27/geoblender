@@ -285,11 +285,22 @@ def _draw_pixels() -> None:
         LOGGER.debug("No se pudieron dibujar los números de la guía", exc_info=True)
 
 
-def _redraw(context: Any) -> None:
+def _redraw(context: Any, *, views: bool = True) -> None:
+    """Marca para redibujar la barra de estado y, con ``views``, las Vistas 3D de la ventana de ``context``."""
     screen = getattr(getattr(context, "window", None), "screen", None)
+    kinds = {"STATUSBAR", "VIEW_3D"} if views else {"STATUSBAR"}
     for area in getattr(screen, "areas", ()):
-        if area.type == "VIEW_3D":
+        if area.type in kinds:
             area.tag_redraw()
+
+
+def _workspace_of(context: Any) -> Any:
+    """El espacio de trabajo de ``context`` o, si no lo da (el de una ventana emergente, como el botón del diálogo de la rampa), el de su
+    ventana; ``None`` sin ninguno."""
+    workspace = getattr(context, "workspace", None)
+    if workspace is None:
+        workspace = getattr(getattr(context, "window", None), "workspace", None)
+    return workspace
 
 
 # --- La orden modal ---------------------------------------------------------------------------------------------------------------------
@@ -384,7 +395,8 @@ class GEOBLENDER_OT_des_draw_pit_guide(bpy.types.Operator):
         """Empieza el dibujo: los manejadores de la vista, el texto de la barra de estado y el modal. Nada se escribe hasta guardar."""
         self._points: list[np.ndarray] = []
         self._marks: set[int] = set()
-        self._workspace = getattr(context, "workspace", None)
+        self._text = ""
+        self._workspace = _workspace_of(context)  # lanzada desde el diálogo, el contexto de la ventana emergente no lo da: el de su ventana
         DRAWING.start(self._points, self._marks)
         self._status(context)
         context.window_manager.modal_handler_add(self)
@@ -396,27 +408,41 @@ class GEOBLENDER_OT_des_draw_pit_guide(bpy.types.Operator):
         return {"CANCELLED"}
 
     def _status(self, context: Any, notice: str = "") -> None:
-        workspace = getattr(context, "workspace", None)
-        if workspace is not None:
-            workspace.status_text_set(status_text(len(self._points), self._marks, notice))
+        self._text = status_text(len(self._points), self._marks, notice)
+        self._put(context)
         _redraw(context)
+
+    def _put(self, context: Any) -> None:
+        """Pone en la barra de estado el último texto (UI-32)."""
+        workspace = _workspace_of(context)
+        if workspace is not None:
+            workspace.status_text_set(self._text)
 
     def _clear(self, context: Any) -> None:
         DRAWING.stop()
-        workspace = self._workspace or getattr(context, "workspace", None)  # el de la ventana donde se puso el texto
+        workspace = self._workspace or _workspace_of(context)  # el de la ventana donde se puso el texto
         if workspace is not None:
             workspace.status_text_set(None)
         _redraw(context)
 
     def _switched(self, context: Any) -> bool:
-        """Si la ventana ha cambiado de espacio de trabajo (conmutar a Blender, UI-17)."""
-        return bool(getattr(context, "workspace", None) != self._workspace)  # por igualdad: dos lecturas del mismo dato de Blender son iguales
+        """Si la ventana ha cambiado de espacio de trabajo (conmutar a Blender, UI-17). Sin espacio de trabajo al empezar, el del primer evento
+        es el del dibujo (no se cancela en falso)."""
+        current = _workspace_of(context)
+        if self._workspace is None:
+            self._workspace = current
+            return False
+        return bool(current != self._workspace)  # por igualdad: dos lecturas del mismo dato de Blender son iguales
 
     def modal(self, context: Any, event: Any) -> set[str]:
         kind, value = getattr(event, "type", ""), getattr(event, "value", "")
         if self._switched(context):
             return self._cancel(context)
         if value != "PRESS":
+            # La ventana emergente del diálogo, al cerrarse tras lanzar el dibujo, puede borrar la barra de estado: se vuelve a poner el
+            # último texto (con su aviso) en cada evento que no es una tecla, como hacen las órdenes modales de Blender; sin redibujar la vista.
+            self._put(context)
+            _redraw(context, views=False)
             return {"PASS_THROUGH"}
         if kind in CANCEL_KEYS:
             return self._cancel(context)
