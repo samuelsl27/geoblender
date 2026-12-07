@@ -21,13 +21,16 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 
+from ..core.datasets import registry as dataset_registry
 from ..core.params import ParameterStore
+from ..core.provenance.stale import OPERATION, item_causes
+from . import provenance as declared
 from .messages import ResError
 from .params import ramps_key
 from .plan_model import ramp_codes
 from .plan_store import read_plan, read_plans
 
-__all__ = ["AdvanceRampRef", "advance_ramps", "remove_advance_ramp"]
+__all__ = ["AdvanceRampRef", "advance_ramps", "advances_state", "remove_advance_ramp"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +76,17 @@ def advance_ramps(project: object, version_uid: str, *, conn: sqlite3.Connection
                     for code in front.ramps_in(period.code):
                         found.append(AdvanceRampRef(plan.code, plan.shown, front.code, front.shown, period.code, period.shown, code, ramps_key(plan.code, front.code, period.code)))
     return tuple(found)
+
+
+def advances_state(project: object, version_uid: str, plan: str, *, conn: sqlite3.Connection | None = None) -> str | None:
+    """El estado de los avances **creados** del plan ``plan`` en la versión ``version_uid``, según la caché de lo obsoleto de la 008: ``"stale"`` (obsoletos, con su causa), ``"current"`` (al día) o
+    ``None`` (el plan no tiene avances creados en la versión). Lo que usa quien cambia las rampas de un avance para decir **de verdad** si quedaron obsoletos (RF-032-02, RF-032-22): unos avances
+    calculados antes de que la operación leyera las rampas siguen al día al añadirles una. Solo lee."""
+    with _reading(project, conn) as reading:
+        found = dataset_registry.get(reading, declared.dataset_name(declared.ADVANCE_TABLE, plan), version_uid=version_uid)
+        if found is None or not found.live or not found.operation_uid:
+            return None
+        return "stale" if item_causes(reading, OPERATION, found.operation_uid) else "current"
 
 
 def remove_advance_ramp(project: object, ref: AdvanceRampRef, *, version_uid: str, source: str, decided_by: str, reason: str) -> str | None:

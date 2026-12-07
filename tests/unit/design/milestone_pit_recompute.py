@@ -345,6 +345,7 @@ class FirstRampTest(FirstRampCase):
         spiral = self.ramp_codes["Espiral"]
         self.change(RAMPS_KEY, spiral)
         self.assertIn(("parameter_changed", RAMPS_KEY), self.stale_causes(old), "RF-032-02: añadir la primera rampa deja la corta obsoleta")
+        self.assertEqual(entities.entity_state(self.project, self.v1.uid, "PIT-001"), entities.EntityState.STALE)
         self.clock.advance(minutes=1)
         (made,) = self.recompute_all()
         self.assertEqual(self.supersedes(made), [(old, "done")])
@@ -381,10 +382,34 @@ class EarlierPitRampTest(FirstRampCase):
         entity_store.set_entity_params(self.project, (entity_store.EntityParamRow(RAMPS_KEY, "ramps", spiral, "prueba de la primera rampa", "person",
                                                                                   "Se añade la primera rampa"),), version=self.v1.uid, decided_by=BY)
         self.assertIn(("parameter_changed", RAMPS_KEY), self.stale_causes(old))
+        self.assertEqual(entities.entity_state(self.project, self.v1.uid, "PIT-001"), entities.EntityState.STALE)
         self.clock.advance(minutes=1)
         (made,) = self.recompute_all()
         self.assertEqual(self.supersedes(made), [(old, "done")])
         self.assertEqual(list(self.ramp_names(made)), [spiral])
+
+
+class EarlierPitStateTest(FirstRampCase):
+    """RF-032-02: el estado de una corta calculada antes de leer las rampas, tras añadirle una."""
+
+    def test_a_pit_calculated_before_the_ramps_were_read_does_not_go_stale(self) -> None:
+        """RF-032-02 (el aviso de un proyecto anterior a la 032): una corta calculada **antes** de leer las rampas (su operación no las anotó) no queda obsoleta al añadirle una
+        (``entity_state`` dice ``CURRENT``) y «Recalcular lo obsoleto» no tiene nada que rehacer: lo que dice quien añade la rampa (``bl.ops.des_pit``) se apoya en este estado."""
+        always = tuple(item for item in provenance._PIT_ALWAYS if item is not design_params.PitParam.RAMPS)  # noqa: SLF001
+        rows = pit_store._rows  # noqa: SLF001
+
+        def earlier_rows(*arguments: Any) -> tuple[Any, ...]:
+            return tuple(row for row in rows(*arguments) if row.param != design_params.PitParam.RAMPS.value)
+
+        with mock.patch.object(provenance, "_PIT_ALWAYS", always), mock.patch.object(pit_store, "_rows", earlier_rows):
+            earlier = self.create_pit(NAME)
+        self.assertEqual(self.ramps_read(earlier), [])
+        self.assertEqual(entities.entity_state(self.project, self.v1.uid, "PIT-001"), entities.EntityState.CURRENT)
+        self.clock.advance(minutes=1)
+        entity_store.set_entity_params(self.project, (entity_store.EntityParamRow(RAMPS_KEY, "ramps", self.ramp_codes["Espiral"], "prueba de la primera rampa", "person",
+                                                                                  "Se añade la primera rampa"),), version=self.v1.uid, decided_by=BY)
+        self.assertEqual(self.stale_causes(earlier), set())
+        self.assertEqual(entities.entity_state(self.project, self.v1.uid, "PIT-001"), entities.EntityState.CURRENT)
 
 
 class FrozenReaderTest(RecomputeCase):

@@ -1920,7 +1920,25 @@ def _add_ramp_to_pit(project: Any, version: Any, pit: _GuidePit, code: str, name
     if ui_provenance.refresh(force=True):
         ui_provenance.redraw()
     parameter_changed(project, pit.key, version.uid)
+    state = _pit_state(project, version, pit.code)
+    if state == "current":  # calculada antes de leer sus rampas: no queda obsoleta y «Recalcular lo obsoleto» no la rehace (RF-032-02)
+        return tr("The guided ramp «{ramp}» is added to the pit «{pit}», but the pit was calculated before its ramps were read and stays up to date: «Recompute the stale results» does not remake it, so it does not have the ramp",
+                  ramp=name, pit=pit.name)
+    if state == "uncalculated":
+        return tr("The guided ramp «{ramp}» is added to the pit «{pit}»: the pit will have it when it is calculated", ramp=name, pit=pit.name)
     return tr("The guided ramp «{ramp}» is added to the pit «{pit}»: the pit is out of date until «Recompute the stale results»", ramp=name, pit=pit.name)
+
+
+def _pit_state(project: Any, version: Any, code: str) -> str | None:
+    """El estado deducido de la corta ``code`` de la versión ``version`` tras cambiarle las rampas (``current``, ``stale``, ``uncalculated``…); ``None`` si no se pudo leer (el aviso, entonces, dice
+    lo de siempre: la corta ya está escrita y un fallo de leer su estado no la deshace)."""
+    from ...design import entities  # al usarlo: habilitar no carga el cálculo
+
+    try:
+        return str(entities.entity_state(project, version.uid, code))
+    except (GeoblenderError, sqlite3.Error, ValueError):
+        LOGGER.warning("No se pudo leer el estado de la corta «%s» tras añadirle la rampa", code, exc_info=True)
+        return None
 
 
 @dataclass(frozen=True)
@@ -1976,7 +1994,25 @@ def _add_ramp_to_advance(project: Any, version: Any, advance: _GuideAdvance, cod
     if ui_provenance.refresh(force=True):
         ui_provenance.redraw()
     parameter_changed(project, advance.key, version.uid)
+    state = _advances_state(project, version, advance.plan)
+    if state == "current":  # calculados antes de leer sus rampas: no quedan obsoletos y «Recalcular lo obsoleto» no los rehace (RF-032-02)
+        return tr("The guided ramp «{ramp}» is added to the advance «{advance}», but its advances were calculated before their ramps were read and stay up to date: «Recompute the stale results» does not remake them, so they do not have the ramp",
+                  ramp=name, advance=advance.name)
+    if state is None:
+        return tr("The guided ramp «{ramp}» is added to the advance «{advance}»: the advances will have it when they are created", ramp=name, advance=advance.name)
     return tr("The guided ramp «{ramp}» is added to the advance «{advance}»: its advances are out of date until «Recompute the stale results»", ramp=name, advance=advance.name)
+
+
+def _advances_state(project: Any, version: Any, plan: str) -> str | None:
+    """``stale``, ``current`` o ``None`` (sin avances creados) de los avances del plan ``plan`` de la versión ``version`` tras cambiarles las rampas. Si no se pudo leer, ``stale``: el aviso dice
+    lo de siempre (el valor ya está escrito y un fallo de leer el estado no lo deshace)."""
+    from ...reserves import advance_ramps  # al usarlo: habilitar no carga los avances
+
+    try:
+        return advance_ramps.advances_state(project, version.uid, plan)
+    except (GeoblenderError, sqlite3.Error, ValueError):
+        LOGGER.warning("No se pudo leer el estado de los avances del plan «%s» tras añadirles la rampa", plan, exc_info=True)
+        return "stale"
 
 
 # --- Expandir banco… (T32b; HU-018-2; RF-018-22, RF-018-23, RF-018-34, RF-015-28; plan 018 §5.3.3) -----------------------------------------------------

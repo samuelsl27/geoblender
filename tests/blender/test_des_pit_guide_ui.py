@@ -398,6 +398,7 @@ class PitGuideDialogTest(unittest.TestCase):
         store.get.return_value = None
         with mock.patch.object(core_params, "ParameterStore", return_value=store), mock.patch.object(entity_store, "set_entity_params") as written, \
                 mock.patch.object(core_provenance, "check_parameter_change"), mock.patch.object(core_provenance, "parameter_changed"), \
+                mock.patch.object(self.des_pit, "_pit_state", return_value="stale"), \
                 mock.patch.object(self.des_pit.undo_watch, "record"), mock.patch.object(self.des_pit.ui_provenance, "refresh", return_value=False):
             text = self.des_pit._add_ramp_to_pit(project, version, pit, "rampa_sur", "Rampa sur", dialog)
             store.get.return_value = SimpleNamespace(value="rampa_sur")
@@ -406,6 +407,47 @@ class PitGuideDialogTest(unittest.TestCase):
         self.assertEqual(again, "La corta «Corta norte» ya tiene la rampa «Rampa sur»")
         (row,) = written.call_args.args[1]
         self.assertEqual(row.reason, "Rampa por guía «Rampa sur» añadida a la corta «Corta norte»")
+
+    # --- (k) El aviso dice lo que pasó de verdad: una corta o unos avances de un proyecto anterior no quedan obsoletos ------------------------------------
+
+    def test_k_the_notice_does_not_promise_what_the_recompute_will_not_do(self) -> None:
+        """RF-032-02 (el aviso de un proyecto anterior a la 032): si la corta (o los avances) se calculó antes de leer sus rampas y no queda obsoleta, el aviso no promete «Recalcular lo obsoleto»
+        —que responde «No hay nada que recalcular»—: dice que sigue al día y que no lleva la rampa; sin calcular, que la llevará al calcularla; obsoleta, lo de siempre."""
+        core_params, entity_store = _module("core.params"), _module("design.entity_store")
+        core_provenance = _module("bl.ops.core_provenance")
+        advance_ramps = _module("reserves.advance_ramps")
+        pit = self.des_pit._GuidePit("pit_001", "Corta norte", "des.pit.pit_001.ramps")
+        advance = self.des_pit._GuideAdvance("plan_a", "f1", "a1", "Plan A · Frente 1 · Periodo 1", "res.plan.plan_a.ramps.f1.a1")
+        version = SimpleNamespace(uid="uid-v01", code="V01")
+        project = mock.MagicMock()
+        project.session.user_host = "persona@equipo"
+        dialog = SimpleNamespace(decided_by="", source="", reason="")
+        store = mock.MagicMock()
+        store.get.return_value = None
+        expected_pit = {
+            "current": "La rampa por guía «Rampa sur» se ha añadido a la corta «Corta norte», pero la corta se calculó antes de leer sus rampas y sigue al día: «Recalcular lo obsoleto» no la "
+                       "rehace, así que no lleva la rampa",
+            "uncalculated": "La rampa por guía «Rampa sur» se ha añadido a la corta «Corta norte»: la corta la llevará cuando se calcule",
+            "stale": "La rampa por guía «Rampa sur» se ha añadido a la corta «Corta norte»: la corta queda obsoleta hasta «Recalcular lo obsoleto»",
+            None: "La rampa por guía «Rampa sur» se ha añadido a la corta «Corta norte»: la corta queda obsoleta hasta «Recalcular lo obsoleto»",
+        }
+        expected_advance = {
+            "current": "La rampa por guía «Rampa sur» se añade al avance «Plan A · Frente 1 · Periodo 1», pero sus avances se calcularon antes de leer sus rampas y siguen al día: «Recalcular lo "
+                       "obsoleto» no los rehace, así que no llevan la rampa",
+            None: "La rampa por guía «Rampa sur» se añade al avance «Plan A · Frente 1 · Periodo 1»: los avances la llevarán cuando se creen",
+            "stale": "La rampa por guía «Rampa sur» se añade al avance «Plan A · Frente 1 · Periodo 1»: sus avances quedan obsoletos hasta «Recalcular lo obsoleto»",
+        }
+        with mock.patch.object(core_params, "ParameterStore", return_value=store), mock.patch.object(self.des_pit, "ParameterStore", return_value=store), \
+                mock.patch.object(entity_store, "set_entity_params"), mock.patch.object(core_provenance, "check_parameter_change"), mock.patch.object(core_provenance, "parameter_changed"), \
+                mock.patch.object(self.des_pit.undo_watch, "record"), mock.patch.object(self.des_pit.ui_provenance, "refresh", return_value=False):
+            for state, text in expected_pit.items():
+                store.get.return_value = None
+                with self.subTest(corta=state), mock.patch.object(self.des_pit, "_pit_state", return_value=state):
+                    self.assertEqual(self.des_pit._add_ramp_to_pit(project, version, pit, "rampa_sur", "Rampa sur", dialog), text)
+            for state, text in expected_advance.items():
+                store.get.return_value = None
+                with self.subTest(avance=state), mock.patch.object(advance_ramps, "advances_state", return_value=state):
+                    self.assertEqual(self.des_pit._add_ramp_to_advance(project, version, advance, "rampa_sur", "Rampa sur", dialog), text)
 
 
 if __name__ == "__main__":

@@ -16295,6 +16295,12 @@ es = "Insertando la rampa por guía «{name}» ({number} de {count})… {percent
 ["The guided ramp «{ramp}» is added to the pit «{pit}»: the pit is out of date until «Recompute the stale results»"]
 es = "La rampa por guía «{ramp}» se ha añadido a la corta «{pit}»: la corta queda obsoleta hasta «Recalcular lo obsoleto»"
 
+["The guided ramp «{ramp}» is added to the pit «{pit}», but the pit was calculated before its ramps were read and stays up to date: «Recompute the stale results» does not remake it, so it does not have the ramp"]
+es = "La rampa por guía «{ramp}» se ha añadido a la corta «{pit}», pero la corta se calculó antes de leer sus rampas y sigue al día: «Recalcular lo obsoleto» no la rehace, así que no lleva la rampa"
+
+["The guided ramp «{ramp}» is added to the pit «{pit}»: the pit will have it when it is calculated"]
+es = "La rampa por guía «{ramp}» se ha añadido a la corta «{pit}»: la corta la llevará cuando se calcule"
+
 ["Layer of the guide"]
 es = "Capa de la guía"
 
@@ -16416,6 +16422,12 @@ es = "El avance «{advance}» ya tiene la rampa «{ramp}»"
 
 ["Guided ramp «{ramp}» added to the advance «{advance}»"]
 es = "Rampa por guía «{ramp}» añadida al avance «{advance}»"
+
+["The guided ramp «{ramp}» is added to the advance «{advance}», but its advances were calculated before their ramps were read and stay up to date: «Recompute the stale results» does not remake them, so they do not have the ramp"]
+es = "La rampa por guía «{ramp}» se añade al avance «{advance}», pero sus avances se calcularon antes de leer sus rampas y siguen al día: «Recalcular lo obsoleto» no los rehace, así que no llevan la rampa"
+
+["The guided ramp «{ramp}» is added to the advance «{advance}»: the advances will have it when they are created"]
+es = "La rampa por guía «{ramp}» se añade al avance «{advance}»: los avances la llevarán cuando se creen"
 
 ["The guided ramp «{ramp}» is added to the advance «{advance}»: its advances are out of date until «Recompute the stale results»"]
 es = "La rampa por guía «{ramp}» se añade al avance «{advance}»: sus avances quedan obsoletos hasta «Recalcular lo obsoleto»"

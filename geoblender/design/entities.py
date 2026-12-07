@@ -230,6 +230,7 @@ __all__ = [
     "removed_supports_of",
     "retired_supports",
     "runs_cells",
+    "entity_state",
     "stale_reason",
     "start_conflict",
     "strongest",
@@ -2222,6 +2223,16 @@ def stale_reason(project: Any, version: str, code: str, *, language: str = "es",
         if not entry.causes:
             return None
         return _reason(reading, listed, entry.operation_uid, language)
+
+
+def entity_state(project: Any, version: str, code: str, *, conn: sqlite3.Connection | None = None) -> EntityState:
+    """El **estado deducido** de la entidad ``code`` (código o nombre) de la versión ``version`` (uid o código): :class:`EntityState` (sin calcular, al día, obsoleta, descartada o con el
+    apoyo retirado), el mismo que enseña el registro (:func:`registry`). Lo que usa quien cambia un parámetro para decir **de verdad** si la entidad quedó obsoleta (spec 032, RF-032-02: una
+    corta calculada antes de leer sus rampas sigue al día al añadirle una). Solo lee. :class:`ValueError` si la entidad no es de la versión; :class:`~core.versions.model.VersionError` si la versión no existe."""
+    with _snapshot(project, conn) as reading:
+        found = _version(reading, version) if version else None
+        listed = _registry(project, reading, found)
+        return EntityState(_entry(listed, code, found).record.state)
 
 
 def operation_reason(project: Any, version: str, operation_uid: str, *, language: str = "es",
