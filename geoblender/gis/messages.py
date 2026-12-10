@@ -764,6 +764,31 @@ CATALOG: tuple[Message, ...] = (
         "La superficie «{name}» no declara su CRS o su datum vertical: no se supone el del "
         "proyecto; vuelva a calcularla o a importarla.",
     ),
+    # Serie de perfiles desde un eje (spec 028: RF-028-08) ------------------------------
+    Message(
+        "gis.profile_series_step_too_long",
+        "Profile series: the step {value} m is longer than the axis ({length} m); choose a "
+        "step of {length} m or less; no series has been created.",
+        "Serie de perfiles: el paso {value} m es mayor que la longitud del eje ({length} m); "
+        "elija un paso de {length} m o menor; no se ha creado la serie.",
+    ),
+    Message(
+        "gis.profile_series_start_outside_axis",
+        "Profile series: the start chainage {value} m is outside the axis (0 to {length} m); "
+        "choose one inside it; no series has been created.",
+        "Serie de perfiles: la abscisa inicial {value} m queda fuera del eje (de 0 a {length} "
+        "m); elija una dentro de él; no se ha creado la serie.",
+    ),
+    Message(
+        "gis.profile_series_crossings",
+        "Profile series: cross sections {value} cross within their half-width (a tight curve "
+        "of the axis); none has been trimmed or moved: shorten the half-widths or lengthen "
+        "the step if they must not touch.",
+        "Serie de perfiles: los transversales {value} se cortan dentro de su semiancho (una "
+        "curva cerrada del eje); no se ha recortado ni movido ninguno: acorte los semianchos "
+        "o alargue el paso si no deben tocarse.",
+        "warning",
+    ),
     # Los de un parámetro (gis/params.py) los da core.params (core.param_*; plan §5.6.1).
 )
 

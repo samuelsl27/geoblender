@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Rendimiento de los perfiles (spec 028, T02; RNF-028-01 y RNF-028-07; plan 028 §7.3 y S-6).
+"""Rendimiento de los perfiles (spec 028, T02 y T03; RNF-028-01, RNF-028-03 y RNF-028-07; plan 028 §7.3 y S-6).
 
 Se ejecuta con ``tools/check.py --rendimiento``: el Python de Blender (su numpy 2.3.4) en el PC de referencia de la spec 001 §5.
 Cada cifra es la mediana de 5 repeticiones, en una línea ``RNF-028-nn: …`` con el equipo y el intérprete.
@@ -10,6 +10,9 @@ Cada cifra es la mediana de 5 repeticiones, en una línea ``RNF-028-nn: …`` co
 - S-6: aparte, y sin presupuesto (se informa), **leer las 5 rejillas por ventana** —el rectángulo de la traza más una celda,
   como ``design.surfaces.read_surface_window``— desde sus GeoTIFF del perfil ``project`` en ``%TEMP%``: la primera lectura y la
   mediana de 5. La primera no es «en frío» del todo: el sistema acaba de escribir los ficheros y los tiene en su caché.
+- RNF-028-03 (T03): la **serie de 60 transversales de 400 m** (200 m a cada lado, cada 50 m desde el PK 25) sobre un **eje de 3 km**
+  y su longitudinal, cada perfil con :func:`gis.profiles.stations` cada 1 m y :func:`gis.profiles.sample_profile` de **4 rejillas de
+  1.700 × 1.700 celdas de 2 m** (tamaño inventado) ya leídas: serie, estaciones y muestreo, ≤ 5 s.
 - RNF-028-07: el pico de memoria adicional (``tracemalloc``) del perfil en memoria y de la lectura por ventana, ≤ 1,5 GB.
 
 Datos inventados (``tests/support/gis_perf.py``, la superficie de RNF-006-01), generados aquí y no versionados.
@@ -35,6 +38,12 @@ reader = import_geoblender("gis.geotiff.reader")
 profiles = import_geoblender("gis.profiles")
 
 PROFILE_BUDGET_S = 1.0  # RNF-028-01
+SERIES_BUDGET_S = 5.0  # RNF-028-03
+SERIES_SURFACES = 4
+SERIES_CELL_M = 2.0  # 1.700 × 1.700 celdas de 2 m: tamaño inventado que cabe el eje de 3 km con sus transversales
+SERIES_AXIS_M = 3000.0
+SERIES_START_M, SERIES_STEP_M, SERIES_SIDE_M = 25.0, 50.0, 200.0
+SERIES_STATION_M = 1.0
 MEMORY_BUDGET_BYTES = int(1.5 * 1024**3)  # RNF-028-07
 SURFACES = 5
 NCOLS, NROWS = 1700, 1700  # celdas de 1 m: tamaño inventado, mayor que el volumen de RNF-028-01
@@ -145,6 +154,55 @@ class ProfilePerformanceTest(unittest.TestCase):
                     f"{perf.median_line(times)}; pico de memoria {perf.number(peak / 1024**2, 1)} MB; {perf.MACHINE}")
         whole, windowed = _profile(_DATA.rasters), _profile(first)
         self.assertTrue(np.array_equal(whole.z, windowed.z, equal_nan=True))
+        self.assertLessEqual(peak, MEMORY_BUDGET_BYTES)
+
+
+def _series_axis() -> np.ndarray:
+    """Tres vértices a más de 200 m del borde de la rejilla de la serie y 3.000 m exactos en planta."""
+    a = np.array([perf.WEST + 300.0, perf.SOUTH + 400.0])
+    b = np.array([perf.WEST + 1500.0, perf.SOUTH + 1100.0])
+    direction = np.array([1000.0, 900.0]) / math.hypot(1000.0, 900.0)
+    c = b + (SERIES_AXIS_M - float(np.hypot(*(b - a)))) * direction
+    return np.vstack([a, b, c])
+
+
+def _series_profiles(surfaces: list[tuple[str, object]]) -> tuple[object, list[object]]:
+    """La serie (RF-028-07) y el perfil de cada transversal y del longitudinal (estaciones y muestreo)."""
+    found = profiles.series(_series_axis(), SERIES_START_M, SERIES_STEP_M, SERIES_SIDE_M, SERIES_SIDE_M, longitudinal=True)
+    traces = [item.trace for item in found.profiles] + [found.longitudinal]
+    return found, [profiles.sample_profile(profiles.stations(trace, SERIES_STATION_M), surfaces) for trace in traces]
+
+
+class SeriesPerformanceTest(unittest.TestCase):
+    surfaces: list[tuple[str, object]]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        grid = gis.Grid(perf.WEST, perf.SOUTH + NROWS * SERIES_CELL_M, SERIES_CELL_M, SERIES_CELL_M, NCOLS, NROWS)
+        x, y = grid.centers()
+        cls.surfaces = [(f"Superficie {k + 1}", gis.Raster(grid, perf.surface(x, y) - 8.0 * k, CRS, VERTICAL))
+                        for k in range(SERIES_SURFACES)]
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.surfaces = []
+
+    def test_rnf_028_03_series(self) -> None:
+        """RNF-028-03: 60 transversales de 400 m sobre un eje de 3 km, y su longitudinal, con 4 superficies ya leídas: ≤ 5 s
+        (mediana de 5); y RNF-028-07."""
+        times, (found, sampled) = perf.measure(lambda: _series_profiles(self.surfaces))
+        self.assertEqual(len(found.profiles), 60)
+        self.assertEqual(found.crossings, ())
+        self.assertAlmostEqual(found.length_m, SERIES_AXIS_M, delta=1e-9)
+        self.assertFalse(any(np.isnan(item.z).any() for item in sampled))
+        stations = sum(len(item.stations) for item in sampled)
+        peak = perf.peak_bytes(lambda: _series_profiles(self.surfaces))
+        perf.report(f"RNF-028-03: serie de {len(found.profiles)} transversales de {perf.number(2 * SERIES_SIDE_M, 0)} m y el "
+                    f"longitudinal de un eje de {perf.number(SERIES_AXIS_M / 1000.0, 0)} km ({perf.count(stations)} estaciones) "
+                    f"con {SERIES_SURFACES} rejillas de {perf.count(NCOLS * NROWS)} celdas de "
+                    f"{perf.number(SERIES_CELL_M, 0)} m ya leídas: {perf.median_line(times)} (presupuesto "
+                    f"{perf.number(SERIES_BUDGET_S, 1)} s); pico de memoria {perf.number(peak / 1024**2, 1)} MB; {perf.MACHINE}")
+        self.assertLessEqual(float(np.median(times)), SERIES_BUDGET_S)
         self.assertLessEqual(peak, MEMORY_BUDGET_BYTES)
 
 

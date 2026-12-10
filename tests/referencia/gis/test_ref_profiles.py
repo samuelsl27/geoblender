@@ -11,7 +11,7 @@ estas cifras:
 | --- | --- | --- |
 | CE-028-01, plano (también a −81°) | ``gis.profiles.sample_profile`` | T02 (hecha: el motor frente al oráculo) |
 | CE-028-02, cono de la 006 | ``gis.profiles.sample_profile`` | T02 (hecha; el alzado sin comprimir: T08) |
-| CE-028-03, serie cada 50 m | ``gis.profiles.series`` | T03 (el CSV reabierto bit a bit: T07) |
+| CE-028-03, serie cada 50 m | ``gis.profiles.series`` | T03 (hecha; el CSV reabierto bit a bit: T07) |
 
 El contrato que esperan estas pruebas es el del plan 028 §5.3: ``profiles.stations(trace (k, 2), step_m)`` con ``s``, ``x`` e ``y``;
 ``profiles.sample_profile(stations, [(nombre, Raster | Tin), …])`` con ``z`` de forma ``(superficies, estaciones)`` y NaN en los
@@ -165,7 +165,20 @@ class Ce03SeriesTest(unittest.TestCase):
         self.assertEqual(hand.crossings(found), [])
 
     def test_engine(self) -> None:
-        assert_engine_missing(self, "gis.profiles", "series", "T03")
+        """El motor (T03): los PK y los nombres del oráculo, los mismos transversales bit a bit, cada uno perpendicular al eje
+        (±0,01°) y de 50 m, sin cruces ni avisos; el longitudinal, la traza del eje."""
+        profiles = import_geoblender("gis.profiles")
+        found = profiles.series(np.asarray(SERIES_AXIS), 0.0, SERIES_STEP_M, SERIES_SIDE_M, SERIES_SIDE_M, longitudinal=True)
+        expected = hand.series(SERIES_AXIS, 0.0, SERIES_STEP_M, SERIES_SIDE_M, SERIES_SIDE_M)
+        self.assertEqual([item.pk_m for item in found.profiles], [0.0, 50.0, 100.0, 150.0, 200.0, 250.0])
+        self.assertEqual([item.name for item in found.profiles], [item.name for item in expected])
+        for item, oracle in zip(found.profiles, expected, strict=True):
+            self.assertTrue(np.array_equal(item.trace, oracle.trace), item.name)
+            self.assertLessEqual(hand.perpendicular_error_deg(SERIES_AXIS, item), TOL_PERPENDICULAR_DEG)
+            self.assertAlmostEqual(float(np.hypot(*(item.trace[1] - item.trace[0]))), 2 * SERIES_SIDE_M, delta=TOL_PLANE_M)
+        self.assertEqual(found.crossings, ())
+        self.assertEqual(found.warnings, ())
+        self.assertTrue(np.array_equal(found.longitudinal, np.asarray(SERIES_AXIS)))
 
 
 if __name__ == "__main__":

@@ -193,11 +193,10 @@ def holes(s: np.ndarray, z: np.ndarray) -> list[tuple[float, float]]:
 
 
 def pk_name(pk_m: float) -> str:
-    km = int(pk_m // 1000.0)
-    metres = pk_m - 1000.0 * km
-    whole = int(math.floor(metres + 1e-9))
-    fraction = f"{metres - whole:.3f}"[2:].rstrip("0")
-    return f"P-{km}+{whole:03d}" + (f",{fraction}" if fraction else "")
+    """El PK redondeado al milímetro (T03: sin redondear, 3,7 + 21·7,3 = 156,99999999999997 daba «P-0+157,.»)."""
+    millimetres = int(round(pk_m * 1000.0))
+    km, metres, fraction = millimetres // 1_000_000, millimetres // 1000 % 1000, f"{millimetres % 1000:03d}".rstrip("0")
+    return f"P-{km}+{metres:03d}" + (f",{fraction}" if fraction else "")
 
 
 def _tangent(at: np.ndarray, unit: np.ndarray, s: float) -> np.ndarray:

@@ -127,6 +127,8 @@ class SeriesTest(unittest.TestCase):
         self.assertEqual(hand.pk_name(0.0), "P-0+000")
         self.assertEqual(hand.pk_name(1_250.0), "P-1+250")
         self.assertEqual(hand.pk_name(12.5), "P-0+012,5")
+        self.assertEqual(hand.pk_name(3.7 + 21 * 7.3), "P-0+157")  # 156,99999999999997 (T03)
+        self.assertEqual(hand.pk_name(999.9996), "P-1+000")
 
     def test_crossings_on_a_tight_turn(self) -> None:
         """RF-028-08: en una revuelta cerrada los transversales de 30 m a cada lado se cortan; en recta, ninguno."""

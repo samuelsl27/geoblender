@@ -15,8 +15,13 @@ float64.
   (``gis.raster.sample``, D-1) o la lineal del TIN (``gis.tin.sample_tin``)—, NaN donde no hay dato, y los **huecos** de cada
   superficie como intervalos ``(s0, s1)``: la abscisa de la primera y de la última estación de cada racha sin cota. Superficies con
   distinto CRS o datum no se mezclan (``gis.profile_crs_mismatch``).
+- :func:`series` (A3; RF-028-07 y 08): los transversales de un eje cada ``step_m`` desde ``start_m``, perpendiculares a la
+  tangente (la del tramo; en un vértice interior, la bisectriz), de ``left_m`` a la izquierda a ``right_m`` a la derecha mirando en
+  el sentido del eje, con su PK por nombre (:func:`pk_name`, D-8); el longitudinal opcional (la propia traza del eje); y los
+  **cruces**, pares de PK de transversales que se tocan o se solapan, que se avisan (``gis.profile_series_crossings``) sin recortar
+  ni mover nada. Un paso mayor que el eje se rechaza con su valor (``gis.profile_series_step_too_long``).
 
-La serie (A3) y el área entre dos superficies (P3) llegan en las tareas T03 y T04 de la 028.
+El área entre dos superficies (P3) llega en la tarea T04 de la 028.
 """
 
 from __future__ import annotations
@@ -37,8 +42,13 @@ from .tin import Tin, sample_tin
 __all__ = [
     "MERGE_M",
     "Profile",
+    "Series",
     "Stations",
+    "Transversal",
+    "VERTEX_TOL_M",
+    "pk_name",
     "sample_profile",
+    "series",
     "stations",
     "validate_trace",
 ]
@@ -47,6 +57,11 @@ MERGE_M = 1e-3
 """Una estación del paso a menos de esto (m) de un vértice no se añade: queda el vértice (plan 028 A1)."""
 
 _PROFILE = "Perfil"
+_SERIES = "Serie de perfiles"
+
+VERTEX_TOL_M = 1e-9
+"""Un PK a menos de esto (m) de un vértice interior del eje lleva la tangente de la bisectriz (plan 028 A3)."""
+_TOUCH_TOL = 1e-12
 
 type NamedSurface = tuple[str, Raster | Tin]
 """Una superficie del perfil con su nombre visible (plan 028 §5.3)."""
@@ -244,3 +259,139 @@ def sample_profile(stations: Stations, surfaces: Sequence[NamedSurface]) -> Prof
         z[row] = sample(surface, xy, method="bilinear") if isinstance(surface, Raster) else sample_tin(surface, xy)
     holes = tuple(_holes(stations.s, z[row]) for row in range(len(items)))
     return Profile(stations, tuple(name for name, _ in items), z, holes)
+
+
+# --- La serie desde un eje (A3; RF-028-07 y 08) ----------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Transversal:
+    """Un perfil transversal de una serie: su ``name`` (el PK, «P-0+050», D-8), su ``pk_m`` (la abscisa en el eje, m), su
+    ``trace`` ``(2, 2)`` absoluta, del extremo izquierdo —su abscisa 0— al derecho mirando en el sentido del eje, y la
+    ``tangent`` unitaria del eje en ese PK (la del tramo; en un vértice interior, la bisectriz)."""
+
+    name: str
+    pk_m: float
+    trace: np.ndarray
+    tangent: np.ndarray
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Series:
+    """Una serie de perfiles desde un eje (RF-028-07): los ``profiles`` transversales en orden de PK, el ``longitudinal`` (la
+    traza del eje, ``(k, 2)``, o ``None`` si no se pidió), los ``crossings`` (pares ``(pk_a, pk_b)`` de transversales que se
+    tocan o se solapan, RF-028-08) y ``length_m``, la longitud del eje en planta."""
+
+    profiles: tuple[Transversal, ...]
+    longitudinal: np.ndarray | None
+    crossings: tuple[tuple[float, float], ...]
+    length_m: float
+
+    @property
+    def warnings(self) -> tuple[str, ...]:
+        """Los avisos en español: ``gis.profile_series_crossings`` con los PK de cada par que se corta, o nada."""
+        if not self.crossings:
+            return ()
+        pairs = "; ".join(f"{pk_name(a)} / {pk_name(b)}" for a, b in self.crossings)
+        return (render("gis.profile_series_crossings", value=pairs),)
+
+
+def pk_name(pk_m: float) -> str:
+    """El nombre de un transversal por su PK (D-8): «P-<km>+<metros con tres cifras>» y, si los hay, los milímetros tras una coma
+    sin ceros al final («P-0+050», «P-1+250,5»). Se redondea al milímetro (999,9996 m es «P-1+000»)."""
+    value = float(pk_m)
+    if not math.isfinite(value) or value < 0.0:
+        raise ValueError(f"un PK es una abscisa finita y no negativa, no {pk_m!r}")
+    km, rest = divmod(round(value * 1000.0), 1_000_000)
+    metres, millimetres = divmod(rest, 1000)
+    fraction = f"{millimetres:03d}".rstrip("0")
+    return f"P-{km}+{metres:03d}" + (f",{fraction}" if fraction else "")
+
+
+def _finite(name: str, value: float) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"series: {name} es un número finito, no {value!r}")
+    return number
+
+
+def _cross(o: np.ndarray, p: np.ndarray, q: np.ndarray) -> np.ndarray:
+    """El producto vectorial ``(p − o) × (q − o)`` por filas (``(m, 2)`` cada uno)."""
+    return (p[:, 0] - o[:, 0]) * (q[:, 1] - o[:, 1]) - (p[:, 1] - o[:, 1]) * (q[:, 0] - o[:, 0])
+
+
+def _on(o: np.ndarray, p: np.ndarray, q: np.ndarray) -> np.ndarray:
+    """¿``q`` está en la caja del tramo ``op``? (con :data:`_TOUCH_TOL`), por filas."""
+    low, high = np.minimum(o, p) - _TOUCH_TOL, np.maximum(o, p) + _TOUCH_TOL
+    return np.all((low <= q) & (q <= high), axis=1)
+
+
+def _crossings(pks: np.ndarray, traces: np.ndarray) -> tuple[tuple[float, float], ...]:
+    """Los pares de transversales (``traces`` ``(m, 2, 2)``) que se cortan, se tocan o se solapan en línea: O(m²) (A3)."""
+    if len(traces) < 2:
+        return ()
+    i, j = np.triu_indices(len(traces), k=1)
+    a, b, c, d = traces[i, 0], traces[i, 1], traces[j, 0], traces[j, 1]
+    d1, d2, d3, d4 = _cross(c, d, a), _cross(c, d, b), _cross(a, b, c), _cross(a, b, d)
+    proper = (((d1 > 0) != (d2 > 0)) & (d1 != 0) & (d2 != 0) & ((d3 > 0) != (d4 > 0)) & (d3 != 0) & (d4 != 0))
+    touch = (((d1 == 0) & _on(c, d, a)) | ((d2 == 0) & _on(c, d, b)) | ((d3 == 0) & _on(a, b, c))
+             | ((d4 == 0) & _on(a, b, d)))
+    hit = np.flatnonzero(proper | touch)
+    return tuple((float(pks[i[k]]), float(pks[j[k]])) for k in hit)
+
+
+def series(axis: np.ndarray, start_m: float, step_m: float, left_m: float, right_m: float, *,
+           longitudinal: bool = False) -> Series:
+    """La serie de perfiles de ``axis`` (``(k, 2)`` absolutas, validado antes con :func:`validate_trace`) (A3; RF-028-07 y 08):
+    un transversal en cada PK ``start_m + n·step_m`` hasta el final del eje, de ``left_m`` m a la izquierda a ``right_m`` m a la
+    derecha, perpendicular a la tangente; con ``longitudinal``, la traza del eje como perfil longitudinal. Los transversales que se
+    tocan se **avisan** (:attr:`Series.warnings`), sin recortarlos ni moverlos.
+
+    Errores para el usuario: ``gis.profile_series_step_too_long`` (el paso es mayor que el eje; el valor, el paso) y
+    ``gis.profile_series_start_outside_axis`` (la abscisa inicial fuera de 0 a la longitud del eje). Un eje con menos de dos
+    vértices o un tramo de longitud nula, un paso que no es positivo, semianchos negativos o los dos nulos, o valores no finitos,
+    son errores del programa (``ValueError``). ``axis`` no se modifica."""
+    start, step = _finite("start_m", start_m), _finite("step_m", step_m)
+    left, right = _finite("left_m", left_m), _finite("right_m", right_m)
+    if step <= 0.0:
+        raise ValueError(f"series: el paso es positivo, no {step_m!r}")
+    if left < 0.0 or right < 0.0 or left + right == 0.0:
+        raise ValueError(f"series: los semianchos son no negativos y no nulos los dos, no {left_m!r} y {right_m!r}")
+    points = _points(axis)
+    if len(points) < 2:
+        raise ValueError("series: el eje necesita al menos dos vértices: valídelo antes con validate_trace")
+    delta = np.diff(points, axis=0)
+    lengths = np.hypot(delta[:, 0], delta[:, 1])
+    if not (lengths > 0.0).all():
+        raise ValueError("series: el eje tiene un tramo de longitud nula: valídelo antes con validate_trace")
+    unit = delta / lengths[:, None]
+    at = np.concatenate([[0.0], np.cumsum(lengths)])
+    total = float(at[-1])
+    shown_length = round(total, 3)
+    if step > total:
+        raise GisError("gis.profile_series_step_too_long", obj=_SERIES, field="step_m", value=step, length=shown_length)
+    if start < 0.0 or start > total + VERTEX_TOL_M:
+        raise GisError("gis.profile_series_start_outside_axis", obj=_SERIES, field="start_m", value=start,
+                       length=shown_length)
+    count = int(math.floor((total + VERTEX_TOL_M - start) / step)) + 1
+    while start + count * step <= total + VERTEX_TOL_M:
+        count += 1
+    while count > 1 and start + (count - 1) * step > total + VERTEX_TOL_M:
+        count -= 1
+    pks = start + np.arange(count, dtype=np.float64) * step
+    segment = np.clip(np.searchsorted(at, pks, side="right") - 1, 0, len(unit) - 1)
+    centres = points[segment] + (pks - at[segment])[:, None] * unit[segment]
+    tangents = unit[segment].copy()
+    inner = at[1:-1]
+    if len(inner):
+        near = np.abs(pks[:, None] - inner[None, :]) <= VERTEX_TOL_M
+        for row in np.flatnonzero(near.any(axis=1)):
+            vertex = int(np.argmax(near[row])) + 1
+            bisector = unit[vertex - 1] + unit[vertex]
+            norm = math.hypot(float(bisector[0]), float(bisector[1]))
+            tangents[row] = bisector / norm if norm > 0.0 else unit[vertex - 1]
+    normals = np.column_stack((-tangents[:, 1], tangents[:, 0]))
+    traces = np.stack((centres + left * normals, centres - right * normals), axis=1)
+    found = tuple(Transversal(pk_name(float(pk)), float(pk), traces[n].copy(), tangents[n].copy())
+                  for n, pk in enumerate(pks))
+    return Series(found, points.copy() if longitudinal else None, _crossings(pks, traces), total)
