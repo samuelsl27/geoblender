@@ -33,6 +33,19 @@ RF-028-10, RF-028-11, RF-028-25; plan 028 §5.5, P-1, P-2 y P-3; UI-04, UI-07, U
   (UI-16). **Conmutar a Blender** (Ctrl+F10: el aviso de ``bl.ui.switcher`` o otro espacio de trabajo en la ventana) y **cambiar de
   proyecto** lo quitan igual, sin tocar la disposición (UI-11, UI-17). Al desactivar Geoblender, :func:`unregister`.
 
+**La serie, la exportación y «Abrir perfil…»** (T12; RF-028-07, RF-028-08, RF-028-12, RF-028-23), las otras tres de Topografía ▸ Perfiles:
+
+- «Serie de perfiles…» (:class:`GEOBLENDER_OT_gis_create_profile_series`): un diálogo con el eje de listas (la capa de líneas y su línea),
+  la abscisa inicial, el paso, los semianchos, el longitudinal y las superficies; el paso de muestreo, plegado (UI-01, UI-02, UI-04). Antes
+  de crear dice cuántos perfiles saldrán, los PK que se cortan (sin recortar nada) y dónde se guarda; «Crear la serie» la guarda con
+  ``gis.profile_store.save_series`` en el proyecto o en la versión activa. Escribe: en gris con su causa en solo lectura o con la versión
+  superada (``ProvenanceAwareOperator``).
+- «Exportar perfiles…» (:class:`GEOBLENDER_OT_gis_export_profiles`): un perfil o una serie guardados al CSV de la T07
+  (``export_profile_csv``) con la guarda de destinos de la 008 y la confirmación para sustituir; el DXF, en gris con «Disponible con la
+  spec 023» (UI-13). No escribe en el proyecto: vale en solo lectura.
+- «Abrir perfil…» (:class:`GEOBLENDER_OT_gis_open_saved_profile`): la lista de los perfiles guardados del proyecto y de la versión activa,
+  cada perfil de una serie por su PK, y el elegido en el alzado, como «Abrir en el alzado».
+
 En ``blender -b`` no hay regiones ni se aplica un cambio de espacio de trabajo: las pruebas sustituyen :func:`view_ray`,
 :func:`pick_tolerance_m`, :func:`open_layout`, :func:`elevation_area` y :func:`restore_layout` (y :func:`elevation_point`). El cálculo se importa al usarlo:
 habilitar no carga ni el muestreo ni el alzado.
@@ -44,13 +57,15 @@ import logging
 import math
 import sqlite3
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import bpy
 import gpu
 import numpy as np
-from bpy.props import CollectionProperty, FloatProperty, StringProperty
+from bpy.props import BoolProperty, CollectionProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
 from bpy_extras import view3d_utils
 from gpu_extras.batch import batch_for_shader
 
@@ -58,14 +73,14 @@ from ...core.errors import GeoblenderError
 from ...core.georef import GeoOrigin, local_to_world, world_to_local
 from ...core.i18n import tr
 from ...core.provenance.undo import UndoKind
-from ...gis.profile_provenance import OPEN_COMMAND, PROFILE, PROFILE_VERSION, SAVE_COMMAND
+from ...gis.profile_provenance import OPEN_COMMAND, PROFILE, PROFILE_VERSION, SAVE_COMMAND, SERIES_COMMAND
 from ..props.gis import GEOBLENDER_PG_gis_profile_surface
 from ..scene import georef as scene_georef
 from ..scene import project_session, undo_watch
 from ..scene import versions as scene_versions
 from ..ui import gate, switcher
 from ..ui.constraint_panels import layer_label
-from .core_provenance import ProvenanceAwareOperator, ensure_ready, error_text, version_unavailable, write_unavailable
+from .core_provenance import ProvenanceAwareOperator, ensure_ready, error_text, read_only_dirs, version_unavailable, write_unavailable
 from .gis import open_reason
 
 if TYPE_CHECKING:
@@ -83,6 +98,10 @@ RECOMPUTE_STALE = "geoblender.core_recompute_stale"
 """«Guardar perfil de superficies…» (interna, T11): el diálogo del nombre que abre Intro."""
 OPEN_PROFILE = OPEN_COMMAND
 """«Abrir en el alzado» (interna, T11): el botón de la ficha de un perfil guardado."""
+OPEN_SAVED_PROFILE = "geoblender.gis_open_saved_profile"
+"""«Abrir perfil…» (T12): Topografía ▸ Perfiles; la lista de los perfiles guardados, cada uno de una serie por su PK."""
+EXPORT_PROFILES = "geoblender.gis_export_profiles"
+"""«Exportar perfiles…» (T12): Topografía ▸ Perfiles y Exportar ▸ Terreno y SIG; el CSV (el DXF, con la spec 023)."""
 LAYOUT = "DESIGN_PROFILE"
 """La disposición del alzado: «Geoblender · Diseño y perfil» (``layouts.toml``); su segunda Vista 3D es la del alzado."""
 ADD_KEYS = ("LEFTMOUSE",)
@@ -417,6 +436,82 @@ def status_text(count: int, length_m: float | None, *, source: str = "", notice:
     return " · ".join(part for part in (notice, state, source, keys) if part)
 
 
+# --- Las listas: las capas de líneas y las superficies (UI-04) ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class LineLayer:
+    """Una capa de líneas del proyecto que puede dar la traza de un perfil o el eje de una serie: su dato, su nombre sin el prefijo de su
+    familia y sus líneas de una sola parte como ``(número, nombre, vértices (k, 2) absolutos)``."""
+
+    name: str
+    label: str
+    lines: tuple[tuple[int, str, np.ndarray], ...]
+
+
+def line_layers(project: Any) -> list[LineLayer]:
+    """Las capas de líneas del proyecto (``gis_fea_``) con sus líneas de una sola parte, cada una con su nombre (el campo «nombre» o
+    «name»; sin él, su número). Lo que no se puede leer queda en el registro técnico y no sale."""
+    from ...gis import provenance as gis_provenance
+    from ...gis import store as gis_store
+
+    found: list[LineLayer] = []
+    try:
+        records = gis_store.list_gis_datasets(project, families=(gis_provenance.FEATURES,))
+    except (GeoblenderError, sqlite3.Error, OSError, ValueError):
+        LOGGER.warning("No se pudieron listar las capas de líneas para el perfil", exc_info=True)
+        return found
+    for record in records:
+        try:
+            layer = gis_store.load_features(project, record)
+        except (GeoblenderError, sqlite3.Error, OSError, ValueError):
+            LOGGER.warning("No se pudo leer la capa «%s» para el perfil", record.name, exc_info=True)
+            continue
+        if getattr(layer, "kind", "") != "line":
+            continue
+        names = next((values for column, values in layer.values.items() if column.lower() in ("nombre", "name")), None)
+        lines = []
+        for index, (fid, parts) in enumerate(zip(layer.fids, layer.parts, strict=True)):
+            if len(parts) != 1:
+                continue
+            name = str(names[index]) if names is not None and names[index] else str(fid)
+            lines.append((int(fid), name, np.asarray(parts[0][0], dtype=np.float64)[:, :2]))
+        found.append(LineLayer(record.name, layer_label(record.name), tuple(lines)))
+    return found
+
+
+def fill_surfaces(rows: Any, offered: list[Any], version: str) -> None:
+    """Llena la lista de superficies ``rows`` (una ``CollectionProperty`` de ``GEOBLENDER_PG_gis_profile_surface``) con ``offered``
+    (``reserves.surfaces.profile_surfaces``): su nombre, su versión y su estado, con las vigentes u obsoletas del proyecto y de la
+    versión activa propuestas (UI-04)."""
+    rows.clear()
+    for surface in offered:
+        row = rows.add()
+        row.name, row.label, row.detail = surface.uid, surface.shown, surface_detail(surface)
+        row.use = str(surface.status) in _PROPOSED and (not surface.version_uid or surface.version_uid == version)
+
+
+def chosen_surfaces(rows: Any, offered: list[Any]) -> list[Any]:
+    """Las superficies marcadas en ``rows``, en el orden de ``offered``."""
+    wanted = [row.name for row in rows if row.use]
+    by_uid = {surface.uid: surface for surface in offered}
+    return [by_uid[uid] for uid in wanted if uid in by_uid]
+
+
+def draw_surfaces(layout: Any, rows: Any, *, compact: bool = False) -> None:
+    """La lista de superficies de un diálogo: una casilla con el nombre y, al lado, su versión y su estado (``compact``: en el texto de la
+    casilla, «terreno (Del proyecto · vigente)», una fila por superficie)."""
+    layout.label(text=tr("Surfaces of the profile"), translate=False)
+    column = layout.column(align=True)
+    for row in rows:
+        line = column.row()
+        if compact:
+            line.prop(row, "use", text=tr("{surface} ({detail})", surface=row.label, detail=row.detail), translate=False)
+            continue
+        line.prop(row, "use", text=row.label, translate=False)
+        line.label(text=row.detail, translate=False)
+
+
 # --- La orden ----------------------------------------------------------------------------------------------------------------------------
 
 
@@ -593,14 +688,16 @@ class _ProfileModal:
             workspace.status_text_set(self._text)
             self._text_on = workspace
 
-    def view_saved(self, context: Any, stored: Any, stale: str | None) -> None:
-        """Enseña el perfil guardado ``stored`` (``gis.profile_store.StoredProfile``; de una serie, su primer perfil) en el alzado y su
-        traza en planta, con su nombre y, si lo está, «Obsoleto» con su causa ``stale`` (RF-028-06, RF-028-09): lo guardado, tal cual (no
-        se recalcula). Desde aquí, ya no se edita (Esc lo cierra). Nada se escribe."""
-        section = stored.sections[0]
+    def view_saved(self, context: Any, stored: Any, stale: str | None, section_index: int = 0) -> None:
+        """Enseña el perfil guardado ``stored`` (``gis.profile_store.StoredProfile``; de una serie, su perfil número ``section_index``, el
+        primero si no lo tiene) en el alzado y su traza en planta, con su nombre (el de la serie con el PK de su perfil) y, si lo está,
+        «Obsoleto» con su causa ``stale`` (RF-028-06, RF-028-09): lo guardado, tal cual (no se recalcula). Desde aquí, ya no se edita (Esc
+        lo cierra). Nada se escribe."""
+        section = next((item for item in stored.sections if item.index == section_index), stored.sections[0])
+        shown = str(stored.name) if stored.kind != "series" else f"{stored.name} · {section.name}"
         self._editing = False
-        self._saved = (str(stored.name), str(stored.version_uid))
-        self._saved_text = saved_text(stored, self._version_code(stored.version_uid))
+        self._saved = (shown, str(stored.version_uid))
+        self._saved_text = saved_text(SimpleNamespace(name=shown), self._version_code(stored.version_uid))
         self._stale = stale or ""
         self._points = [np.array(point, dtype=np.float64) for point in section.trace]
         self._source, self._source_text = None, ""
@@ -622,6 +719,32 @@ class _ProfileModal:
 
             found = versions_read.version(conn, version_uid)
         return version_uid if found is None else str(found.code)
+
+    def open_saved(self, context: Any, name: str, version_uid: str, section_index: int = 0) -> set[str]:
+        """Abre el perfil guardado ``name`` (del proyecto o de la versión ``version_uid``; de una serie, su perfil ``section_index``) en el
+        alzado, con lo guardado y su obsolescencia, y empieza el modal (Esc lo cierra). Nada se escribe."""
+        from ...core import i18n
+        from ...gis import profile_store  # al usarlo: habilitar no lo carga
+
+        project = current_project()
+        if project is None:
+            self.report({"ERROR"}, open_reason() or "")  # type: ignore[attr-defined]
+            return {"CANCELLED"}
+        try:
+            stored = profile_store.read_profile(project, name, version_uid=version_uid)
+            stale = profile_store.profile_stale_text(project, name, version_uid=version_uid, language=i18n.language())
+        except (GeoblenderError, sqlite3.Error, OSError) as exc:
+            self.report({"ERROR"}, error_text(exc) if isinstance(exc, GeoblenderError) else str(exc))  # type: ignore[attr-defined]
+            return {"CANCELLED"}
+        if not stored.sections:
+            self.report({"ERROR"}, tr("The saved profile «{name}» is empty", name=name))  # type: ignore[attr-defined]
+            return {"CANCELLED"}
+        self._begin(context, project, scene_versions.active_version() or "", [])
+        self.view_saved(context, stored, stale, section_index)
+        if stale:
+            self.report({"WARNING"}, tr("{profile} · {stale}", profile=self._saved_text, stale=stale))  # type: ignore[attr-defined]
+        context.window_manager.modal_handler_add(self)
+        return {"RUNNING_MODAL"}
 
     # --- Cerrar ---------------------------------------------------------------------------------------------------------------------
 
@@ -709,11 +832,7 @@ class GEOBLENDER_OT_gis_draw_profile(_ProfileModal, bpy.types.Operator):
             self.report({"ERROR"}, tr("There are no surfaces in the project or in the active version for a profile"))
             return {"CANCELLED"}
         self._offered = offered
-        self.surfaces.clear()
-        for surface in offered:
-            row = self.surfaces.add()
-            row.name, row.label, row.detail = surface.uid, surface.shown, surface_detail(surface)
-            row.use = str(surface.status) in _PROPOSED and (not surface.version_uid or surface.version_uid == version)
+        fill_surfaces(self.surfaces, offered, version)
         from ..ui import commands
 
         title = commands.text(commands.catalog().commands[DRAW_PROFILE].label)
@@ -721,13 +840,7 @@ class GEOBLENDER_OT_gis_draw_profile(_ProfileModal, bpy.types.Operator):
                                                           confirm_text=tr("Draw the trace"))
 
     def draw(self, context: Any) -> None:
-        layout = self.layout
-        layout.label(text=tr("Surfaces of the profile"), translate=False)
-        column = layout.column(align=True)
-        for row in self.surfaces:
-            line = column.row()
-            line.prop(row, "use", text=row.label, translate=False)
-            line.label(text=row.detail, translate=False)
+        draw_surfaces(self.layout, self.surfaces)
 
     def execute(self, context: Any) -> set[str]:
         """Empieza el dibujo con las superficies marcadas: comprueba su CRS y su datum, abre la disposición del alzado, pone la traza y el
@@ -745,8 +858,7 @@ class GEOBLENDER_OT_gis_draw_profile(_ProfileModal, bpy.types.Operator):
         version = scene_versions.active_version() or ""
         try:
             offered = getattr(self, "_offered", None) or profile_surfaces(project, version)
-            by_uid = {surface.uid: surface for surface in offered}
-            chosen = [by_uid[uid] for uid in wanted if uid in by_uid]
+            chosen = chosen_surfaces(self.surfaces, offered)
             check_profile_references(chosen)
         except (GeoblenderError, sqlite3.Error, OSError) as exc:
             self.report({"ERROR"}, error_text(exc) if isinstance(exc, GeoblenderError) else str(exc))
@@ -775,24 +887,9 @@ class GEOBLENDER_OT_gis_draw_profile(_ProfileModal, bpy.types.Operator):
     def _line_at(self, point: np.ndarray, tolerance: float) -> tuple[str, str, int, str, np.ndarray] | None:
         """La línea de una capa de líneas del proyecto más cercana a ``point`` (a ``tolerance`` m o menos): su capa, el nombre de la capa,
         su número, su nombre y sus vértices (de una sola parte)."""
-        from ...gis import provenance as gis_provenance
-        from ...gis import store as gis_store
         from ...gis.profiles import nearest_line
 
-        candidates: list[tuple[str, str, int, str, np.ndarray]] = []
-        try:
-            for record in gis_store.list_gis_datasets(self._project, families=(gis_provenance.FEATURES,)):
-                layer = gis_store.load_features(self._project, record)
-                if getattr(layer, "kind", "") != "line":
-                    continue
-                names = next((values for column, values in layer.values.items() if column.lower() in ("nombre", "name")), None)
-                for index, (fid, parts) in enumerate(zip(layer.fids, layer.parts, strict=True)):
-                    if len(parts) != 1:
-                        continue
-                    name = str(names[index]) if names is not None and names[index] else str(fid)
-                    candidates.append((record.name, layer_label(record.name), int(fid), name, np.asarray(parts[0][0], dtype=np.float64)))
-        except (GeoblenderError, sqlite3.Error, OSError, ValueError):
-            LOGGER.warning("No se pudieron leer las capas de líneas para la traza del perfil", exc_info=True)
+        candidates = [(layer.name, layer.label, fid, name, line) for layer in line_layers(self._project) for fid, name, line in layer.lines]
         index = nearest_line([candidate[4] for candidate in candidates], point, tolerance)
         return None if index is None else candidates[index]
 
@@ -1004,35 +1101,642 @@ class GEOBLENDER_OT_gis_open_profile(_ProfileModal, bpy.types.Operator):
             return False
         return True
 
+    section: IntProperty(name="Profile number", default=0, min=0, options=_HIDDEN)  # type: ignore[valid-type]
+
     def invoke(self, context: Any, event: Any) -> set[str]:
         return self.execute(context)
 
     def execute(self, context: Any) -> set[str]:
         """Lee el perfil guardado y su obsolescencia (``gis.profile_store.read_profile`` y ``profile_stale_text``) y lo enseña en el alzado
-        con su traza en planta (RF-028-09, RF-028-06): lo guardado, sin recalcular. Esc lo cierra. Nada se escribe."""
-        from ...core import i18n
-        from ...gis import profile_store  # al usarlo: habilitar no lo carga
+        con su traza en planta (RF-028-09, RF-028-06): lo guardado, sin recalcular; de una serie, su perfil ``section``. Esc lo cierra.
+        Nada se escribe."""
+        return self.open_saved(context, self.profile_name, self.version_uid, int(self.section))
 
+
+# --- La serie, la exportación y «Abrir perfil…» (T12; RF-028-07, RF-028-08, RF-028-12, RF-028-23) ---------------------------------------
+
+
+NONE = "NONE"
+"""El elemento «—» de una lista vacía (con su porqué en la descripción)."""
+FORMAT_ITEMS = (("CSV", "CSV", "One row per station with the chainage, X, Y and the elevation of each surface, for a spreadsheet"),
+                ("DXF", "DXF", "The elevation of each profile at 1:1 and its trace in plan, for CAD (available with spec 023)"))
+"""Los formatos de «Exportar perfiles…»: el CSV (T07) y el DXF, en gris hasta la spec 023 (T26; UI-13)."""
+WRITABLE_FORMATS = frozenset({"CSV"})
+
+
+@dataclass(eq=False)
+class _Choices:
+    """Lo leído del proyecto para las listas de los diálogos de la serie, la exportación y «Abrir perfil…» (listas vivas del módulo:
+    Blender no copia lo que devuelve un ``items``)."""
+
+    layers: list[tuple[str, str, str]] = field(default_factory=list)
+    lines: dict[str, list[tuple[str, str, str]]] = field(default_factory=dict)
+    axes: dict[tuple[str, int], tuple[str, np.ndarray]] = field(default_factory=dict)
+    saved: tuple[Any, ...] = ()
+    profiles: list[tuple[str, str, str]] = field(default_factory=list)
+    sections: list[tuple[str, str, str]] = field(default_factory=list)
+    picked: dict[str, tuple[str, str, int]] = field(default_factory=dict)
+
+
+_CHOICES = _Choices()
+
+
+def _nothing(reason: str) -> list[tuple[str, str, str]]:
+    return [(NONE, "—", reason)]
+
+
+def refresh_axes(project: Any) -> None:
+    """Vuelve a leer de ``project`` las capas de líneas y sus líneas para el eje de una serie (UI-04)."""
+    _CHOICES.layers, _CHOICES.lines, _CHOICES.axes = [], {}, {}
+    for layer in line_layers(project) if project is not None else ():
+        if not layer.lines:
+            continue
+        _CHOICES.layers.append((layer.name, layer.label, tr("Layer of lines of the project")))
+        _CHOICES.lines[layer.name] = [(str(fid), name, tr("Line {number} of «{layer}»", number=fid, layer=layer.label))
+                                      for fid, name, _line in layer.lines]
+        for fid, name, line in layer.lines:
+            _CHOICES.axes[(layer.name, fid)] = (name, line)
+
+
+def _version_text(item: Any) -> str:
+    return tr("Of the project") if not item.version_uid else tr("Of the version {version}", version=item.version_code)
+
+
+def refresh_saved(project: Any, version_uid: str) -> None:
+    """Vuelve a leer los perfiles y las series guardados del proyecto y de la versión activa (``gis.profile_store.list_profiles``) para
+    «Exportar perfiles…» (cada perfil o serie) y «Abrir perfil…» (cada perfil, también los de una serie por su PK; UI-04)."""
+    from ...gis import profile_store  # al usarlo: habilitar no lo carga
+
+    _CHOICES.saved, _CHOICES.profiles, _CHOICES.sections, _CHOICES.picked = (), [], [], {}
+    if project is None:
+        return
+    _CHOICES.saved = profile_store.list_profiles(project, version_uid)
+    for number, item in enumerate(_CHOICES.saved):
+        suffix = f" ({item.version_code})" if item.version_uid else ""
+        about = _version_text(item)
+        kind = tr("Series of {count} profiles", count=len(item.sections)) if item.kind == "series" else tr("Profile")
+        _CHOICES.profiles.append((f"P{number}", f"{item.name}{suffix}", f"{kind} · {about}"))
+        _CHOICES.picked[f"P{number}"] = (item.name, item.version_uid, 0)
+        for index, name in item.sections:
+            identifier = f"P{number}S{index}"
+            shown = f"{item.name} · {name}{suffix}" if item.kind == "series" else f"{item.name}{suffix}"
+            _CHOICES.sections.append((identifier, shown, about))
+            _CHOICES.picked[identifier] = (item.name, item.version_uid, int(index))
+
+
+def axis_layer_items(_self: Any, _context: Any) -> list[tuple[str, str, str]]:
+    """Las capas de líneas del proyecto con alguna línea (el nombre sin el prefijo de su familia)."""
+    return _CHOICES.layers or _nothing(tr("There are no layers of lines in the project: import one in Topography"))
+
+
+def axis_line_items(self: Any, _context: Any) -> list[tuple[str, str, str]]:
+    """Las líneas de la capa elegida, por su nombre."""
+    layer = str(getattr(self, "axis_layer", "") or "")
+    if layer not in _CHOICES.lines and _CHOICES.layers:
+        layer = _CHOICES.layers[0][0]
+    return _CHOICES.lines.get(layer) or _nothing(tr("The layer has no line of a single part"))
+
+
+def saved_items(_self: Any, _context: Any) -> list[tuple[str, str, str]]:
+    """Los perfiles y las series guardados del proyecto y de la versión activa."""
+    return _CHOICES.profiles or _nothing(_no_saved_text())
+
+
+def section_items(_self: Any, _context: Any) -> list[tuple[str, str, str]]:
+    """Cada perfil guardado y cada perfil de una serie guardada, por su PK."""
+    return _CHOICES.sections or _nothing(_no_saved_text())
+
+
+def _no_saved_text() -> str:
+    """«No hay perfiles guardados…: Topografía ▸ Perfiles ▸ Perfil de superficies» (UI-13)."""
+    from ...core import i18n
+    from ...core.catalog import search
+    from ..ui import commands
+
+    path = search.path_text(commands.catalog(), DRAW_PROFILE, i18n.language())
+    return tr("There are no saved profiles in the project or in the active version: {path}", path=path)
+
+
+def _first_window() -> Any:
+    manager = getattr(bpy.context, "window_manager", None)
+    windows = list(getattr(manager, "windows", ()) or ())
+    return windows[0] if windows else None
+
+
+def _invoke_later(idname: str, window: Any, **values: Any) -> None:
+    """Lanza ``idname`` con ``INVOKE_DEFAULT`` y ``values`` en ``window`` en cuanto acaba lo que corre (la confirmación de sustituir un
+    fichero no se abre desde dentro de otra orden); sin ventana, nada."""
+    if window is None:
+        return
+    group, name = idname.split(".")
+
+    def call() -> None:
+        try:
+            with bpy.context.temp_override(window=window):
+                getattr(getattr(bpy.ops, group), name)("INVOKE_DEFAULT", **values)
+        except (RuntimeError, TypeError, AttributeError, ReferenceError):
+            LOGGER.warning("No se pudo abrir la confirmación de %s", idname, exc_info=True)
+
+    bpy.app.timers.register(call, first_interval=0.0)
+
+
+def _wrapped(layout: Any, text: str, *, alert: bool = False, icon: str = "NONE") -> None:
+    """``text`` partido en etiquetas que caben en el diálogo (UI-28)."""
+    from ..ui import labels
+
+    column = layout.column(align=True)
+    column.alert = alert
+    for index, line in enumerate(labels.wrapped(text, labels.dialog_width(DIALOG_WIDTH), icon=icon != "NONE")):
+        column.label(text=line, icon=icon if index == 0 else "NONE", translate=False)
+
+
+class SeriesFormError(ValueError):
+    """Lo que impide crear la serie con lo escrito en el diálogo (ya en el idioma de Geoblender)."""
+
+
+@dataclass(frozen=True)
+class _SeriesAsk:
+    """Lo pedido en el diálogo de la serie, ya leído: el eje (capa, número, nombre y vértices), los números y el muestreo (0: el de la
+    rejilla más fina)."""
+
+    layer: str
+    feature: int
+    line_name: str
+    axis: np.ndarray
+    start_m: float
+    spacing_m: float
+    left_m: float
+    right_m: float
+    step_m: float
+
+
+def _decimal(text: str, field_name: str, *, blank: float | None = None) -> float:
+    from ...core.numbers import parse_decimal
+
+    if blank is not None and not str(text).strip():
+        return blank
+    return parse_decimal(str(text), obj=tr("Profile series"), field=field_name)
+
+
+class GEOBLENDER_OT_gis_create_profile_series(ProvenanceAwareOperator, bpy.types.Operator):
+    """Profiles every N m along an axis"""
+
+    bl_idname = SERIES_COMMAND
+    bl_label = "Profile series…"
+    bl_translation_context = TRANSLATION_CONTEXT
+    bl_options = {"REGISTER"}
+    provenance_op_type = PROFILE_VERSION
+
+    series_name: StringProperty(  # type: ignore[valid-type]
+        name="Name", description="Name of the saved series, such as «Series of the north axis»", options=_FIELD)
+    axis_layer: EnumProperty(  # type: ignore[valid-type]
+        name="Axis layer", description="Layer of lines of the project with the axis", items=axis_layer_items, options=_FIELD)
+    axis_line: EnumProperty(  # type: ignore[valid-type]
+        name="Axis", description="Line of the layer that is the axis of the series", items=axis_line_items, options=_FIELD)
+    start_m: StringProperty(  # type: ignore[valid-type]
+        name="Initial chainage (m)", description="Chainage along the axis of the first cross section", default="0", options=_FIELD)
+    spacing_m: StringProperty(  # type: ignore[valid-type]
+        name="Step (m)", description="Distance along the axis between two cross sections", default="20", options=_FIELD)
+    left_m: StringProperty(  # type: ignore[valid-type]
+        name="Half-width to the left (m)", description="Length of each cross section to the left of the axis, looking along it", default="25",
+        options=_FIELD)
+    right_m: StringProperty(  # type: ignore[valid-type]
+        name="Half-width to the right (m)", description="Length of each cross section to the right of the axis, looking along it",
+        default="25", options=_FIELD)
+    longitudinal: BoolProperty(  # type: ignore[valid-type]
+        name="Longitudinal profile", description="Also the profile along the axis itself", default=False, options=_FIELD)
+    surfaces: CollectionProperty(  # type: ignore[valid-type]
+        type=GEOBLENDER_PG_gis_profile_surface, name="Surfaces", description="Surfaces of the profile, with their version and status",
+        options=_FIELD)
+    step_m: StringProperty(  # type: ignore[valid-type]
+        name="Sampling step (m)", description="Distance between stations of each profile (empty: the step of the finest grid chosen)",
+        default="", options=_FIELD)
+    show_advanced: BoolProperty(  # type: ignore[valid-type]
+        name="Advanced", description="Show the sampling step", default=False, options=_FIELD)
+
+    def invoke(self, context: Any, event: Any) -> set[str]:
+        """El diálogo: el eje de listas (la primera capa y su primera línea, propuestas), los números, las superficies (las de la versión
+        activa, propuestas) y lo avanzado plegado; abajo, cuántos perfiles saldrán y los cruces (UI-24). Nada se escribe hasta crear."""
+        from ...reserves.surfaces import profile_surfaces
+
+        self.provenance_dialog = True
+        project = current_project()
+        if project is None:
+            self.report({"ERROR"}, open_reason() or "")
+            return {"CANCELLED"}
+        version = scene_versions.active_version() or ""
+        try:
+            offered = profile_surfaces(project, version)
+        except (GeoblenderError, sqlite3.Error, OSError) as exc:
+            self.report({"ERROR"}, error_text(exc) if isinstance(exc, GeoblenderError) else str(exc))
+            return {"CANCELLED"}
+        refresh_axes(project)
+        if not _CHOICES.layers:
+            self.report({"ERROR"}, axis_layer_items(self, context)[0][2])
+            return {"CANCELLED"}
+        if not offered:
+            self.report({"ERROR"}, tr("There are no surfaces in the project or in the active version for a profile"))
+            return {"CANCELLED"}
+        self._offered = offered
+        fill_surfaces(self.surfaces, offered, version)
+        if str(getattr(self, "axis_layer", "") or "") not in _CHOICES.lines:
+            self.axis_layer = _CHOICES.layers[0][0]
+        lines = _CHOICES.lines[str(self.axis_layer)]
+        if str(getattr(self, "axis_line", "") or "") not in {identifier for identifier, _label, _about in lines}:
+            self.axis_line = lines[0][0]
+        if not self.series_name.strip():
+            self.series_name = tr("Series {number}", number=1)
+        from ..ui import commands
+
+        title = commands.text(commands.catalog().commands[SERIES_COMMAND].label)
+        return context.window_manager.invoke_props_dialog(self, width=DIALOG_WIDTH, translate=False, title=title,
+                                                          confirm_text=tr("Create the series"))
+
+    # --- Lo pedido ---------------------------------------------------------------------------------------------------------------
+
+    def _ask(self) -> _SeriesAsk:
+        """Lo escrito en el diálogo, leído y comprobado (UI-09: con el campo y el valor); ``SeriesFormError`` o el ``GeoblenderError``
+        de un número mal escrito si no vale."""
+        layer = str(self.axis_layer or "")
+        if layer not in _CHOICES.lines and _CHOICES.layers:
+            layer = _CHOICES.layers[0][0]
+        try:
+            feature = int(str(self.axis_line))
+        except ValueError:
+            raise SeriesFormError(tr("Choose the line of the axis")) from None
+        found = _CHOICES.axes.get((layer, feature))
+        if found is None:
+            raise SeriesFormError(tr("Choose the line of the axis"))
+        start = _decimal(self.start_m, tr("Initial chainage (m)"))
+        spacing = _decimal(self.spacing_m, tr("Step (m)"))
+        left, right = _decimal(self.left_m, tr("Half-width to the left (m)")), _decimal(self.right_m, tr("Half-width to the right (m)"))
+        step = _decimal(self.step_m, tr("Sampling step (m)"), blank=0.0)
+        if spacing <= 0.0:
+            raise SeriesFormError(tr("Profile series: the step must be more than 0 m, not {value} m; no series has been created",
+                                     value=self.spacing_m.strip()))
+        if left < 0.0 or right < 0.0 or left + right == 0.0:
+            raise SeriesFormError(tr("Profile series: the half-widths must be 0 m or more and not both 0 m (left {left} m, right {right} m); "
+                                     "no series has been created", left=self.left_m.strip(), right=self.right_m.strip()))
+        if step < 0.0:
+            raise SeriesFormError(tr("Profile series: the sampling step must be 0 m or more, not {value} m; no series has been created",
+                                     value=self.step_m.strip()))
+        return _SeriesAsk(layer, feature, found[0], found[1], start, spacing, left, right, step)
+
+    def _preview(self, ask: _SeriesAsk) -> Any:
+        """La serie que saldría (``gis.profiles.series``): sus transversales y sus cruces; el eje que no vale, ``SeriesFormError`` con su
+        motivo (RF-028-03). No escribe nada."""
+        from ...gis.profiles import series, validate_trace
+
+        project = current_project()
+        window = None if project is None else project.record.window
+        rejection = validate_trace(ask.axis, window, layer=layer_label(ask.layer), line=ask.feature)
+        if rejection is not None:
+            raise SeriesFormError(rejection.reason)
+        return series(ask.axis, ask.start_m, ask.spacing_m, ask.left_m, ask.right_m, longitudinal=bool(self.longitudinal))
+
+    def _chosen(self) -> list[Any]:
+        from ...reserves.surfaces import profile_surfaces
+
+        project = current_project()
+        offered = getattr(self, "_offered", None) or profile_surfaces(project, scene_versions.active_version() or "")
+        return chosen_surfaces(self.surfaces, offered)
+
+    # --- El diálogo --------------------------------------------------------------------------------------------------------------
+
+    def draw(self, context: Any) -> None:
+        layout = self.layout
+        layout.use_property_split = True
+        layout.prop(self, "series_name", text=tr("Name"), translate=False)
+        box = layout.box()
+        box.prop(self, "axis_layer", text=tr("Axis layer"), translate=False)
+        box.prop(self, "axis_line", text=tr("Axis"), translate=False)
+        box = layout.box()
+        box.label(text=tr("Cross sections"), translate=False)
+        box.prop(self, "start_m", text=tr("Initial chainage (m)"), translate=False)
+        box.prop(self, "spacing_m", text=tr("Step (m)"), translate=False)
+        box.prop(self, "left_m", text=tr("Half-width to the left (m)"), translate=False)
+        box.prop(self, "right_m", text=tr("Half-width to the right (m)"), translate=False)
+        box.prop(self, "longitudinal", text=tr("Longitudinal profile"), translate=False)
+        draw_surfaces(layout.box(), self.surfaces, compact=True)
+        shown = bool(self.show_advanced or str(self.step_m).strip())
+        fold = layout.box()
+        fold.row().prop(self, "show_advanced", text=tr("Advanced"), icon="TRIA_DOWN" if shown else "TRIA_RIGHT", emboss=False,
+                        translate=False)
+        if shown:
+            fold.prop(self, "step_m", text=tr("Sampling step (m)"), translate=False)
+        self._draw_summary(layout.box())
+
+    def _draw_summary(self, layout: Any) -> None:
+        """Lo que hará «Crear la serie», dicho antes (UI-24, UI-18): cuántos perfiles saldrán, los PK que se cortan (RF-028-08) y dónde
+        se guarda; lo que impide crearla, en rojo."""
+        try:
+            ask = self._ask()
+            found = self._preview(ask)
+        except (GeoblenderError, SeriesFormError) as exc:
+            _wrapped(layout, error_text(exc) if isinstance(exc, GeoblenderError) else str(exc), alert=True, icon="ERROR")
+            return
+        count = len(found.profiles)
+        if found.longitudinal is not None:
+            text = tr("{count} cross sections and the longitudinal profile will be created", count=count)
+        elif count == 1:
+            text = tr("1 cross section will be created")
+        else:
+            text = tr("{count} cross sections will be created", count=count)
+        layout.label(text=text, translate=False)
+        if found.crossings:
+            from ...gis.profiles import pk_name
+
+            pks = sorted({pk for pair in found.crossings for pk in pair})
+            _wrapped(layout, tr("{count} pairs of cross sections cross within their half-width, between {first} and {last}: none is trimmed; "
+                                "shorten the half-widths or lengthen the step if they must not touch", count=len(found.crossings),
+                                first=pk_name(pks[0]), last=pk_name(pks[-1])), icon="ERROR")
+        shown = scene_versions.active()
+        try:
+            here = in_version(self._chosen()) and shown is not None
+        except (GeoblenderError, sqlite3.Error, OSError):
+            here = False
+        _wrapped(layout, tr("It is saved in the version {version}; with the same name, it replaces the saved one", version=shown.code) if here
+                 else tr("It is saved in the project; with the same name, it replaces the saved one"))
+
+    # --- Crear -------------------------------------------------------------------------------------------------------------------
+
+    def execute(self, context: Any) -> set[str]:
+        """Guarda la serie (``gis.profile_store.save_series``, RF-028-07): el eje como la línea de su capa (una entrada más), las superficies
+        marcadas y los números del diálogo, en el proyecto o en la versión activa (``scope_for``, D-7) tras la puerta de la procedencia. Los
+        cruces se avisan y no se recorta nada (RF-028-08); lo que no vale se rechaza con su campo y su valor y no escribe nada."""
+        from ...gis import profile_store  # al usarlo: habilitar no lo carga
+        from ...gis.messages import render
+        from ...reserves.surfaces import check_profile_references, surface_source
+
+        project = current_project()
+        reason = write_unavailable() if project is not None else (open_reason() or "")
+        if project is None or reason is not None:
+            self.report({"ERROR"}, reason or "")
+            return {"CANCELLED"}
+        if not _CHOICES.axes:
+            refresh_axes(project)
+        version = scene_versions.active_version() or ""
+        try:
+            ask = self._ask()
+            found = self._preview(ask)
+            chosen = self._chosen()
+            if not chosen:
+                raise SeriesFormError(tr("Choose at least one surface for the profile"))
+            check_profile_references(chosen)
+            step = ask.step_m
+            if step <= 0.0:
+                grids = [surface_source(project, surface.ref, version_uid=version).header.grid for surface in chosen]
+                step = min(min(float(grid.dx), float(grid.dy)) for grid in grids)
+            name = self.series_name.strip()
+            if not name:
+                raise SeriesFormError(tr("Write a name for the series"))
+            surfaces = [profile_store.SurfaceInput(surface.shown, surface.uid,
+                                                   frozen=surface.revision_uid if str(surface.status) == "frozen" else None)
+                        for surface in chosen]
+            layer = profile_store.TraceLayer(ask.layer, ask.feature)
+            uses = profile_store.profile_inputs(surfaces, layer)
+            op_type, scope = profile_store.scope_for(project, uses, version or None)
+            if ensure_ready(op_type, uses, report=self.report, dialog=self.provenance_dialog, version=scope) is None:
+                return {"CANCELLED"}
+            stored = profile_store.save_series(project, name, surfaces, step_m=step, start_m=ask.start_m, spacing_m=ask.spacing_m,
+                                               left_m=ask.left_m, right_m=ask.right_m, longitudinal=bool(self.longitudinal),
+                                               axis_layer=layer, version=version or None)
+        except SeriesFormError as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        except (GeoblenderError, sqlite3.Error, OSError, ValueError) as exc:
+            self.report({"ERROR"}, error_text(exc) if isinstance(exc, GeoblenderError) else str(exc))
+            return {"CANCELLED"}
+        undo_watch.record(UndoKind.OPERATION, op_type)
+        if found.crossings:
+            from ...core import i18n
+            from ...gis.profiles import pk_name
+
+            pairs = "; ".join(f"{pk_name(a)} / {pk_name(b)}" for a, b in found.crossings)
+            self.report({"WARNING"}, render("gis.profile_series_crossings", language=i18n.language(), value=pairs))
+        where = (tr("in the version {version}", version=_version_code_of(stored.version_uid)) if stored.version_uid
+                 else tr("in the project"))
+        self.report({"INFO"}, tr("Profile series «{name}» saved {where}: {count} profiles along «{line}»", name=name, where=where,
+                                 count=len(stored.sections), line=ask.line_name))
+        return {"FINISHED"}
+
+
+
+def _version_code_of(version_uid: str) -> str:
+    """El código de la versión ``version_uid`` si es la activa (la de una serie recién guardada); si no, el uid."""
+    shown = scene_versions.active()
+    return str(shown.code) if shown is not None and shown.uid == version_uid else version_uid
+
+
+class GEOBLENDER_OT_gis_export_profiles(bpy.types.Operator):
+    """Profiles to DXF or CSV"""
+
+    bl_idname = EXPORT_PROFILES
+    bl_label = "Export profiles…"
+    bl_translation_context = TRANSLATION_CONTEXT
+    bl_options = {"REGISTER"}
+
+    choice: EnumProperty(  # type: ignore[valid-type]
+        name="Profile", description="Saved profile or series of profiles to export", items=saved_items, options=_FIELD)
+    profile_name: StringProperty(  # type: ignore[valid-type]
+        name="Profile name", description="Name of the saved profile or series (from a script; empty: the one chosen in the list)",
+        options={"SKIP_SAVE"})
+    version_uid: StringProperty(options=_HIDDEN)  # type: ignore[valid-type]
+    file_format: EnumProperty(  # type: ignore[valid-type]
+        name="Format", description="Format of the file", items=FORMAT_ITEMS, default="CSV", options=_FIELD)
+    filepath: StringProperty(  # type: ignore[valid-type]
+        name="File", description="File to write (never over an input of the project)", subtype="FILE_PATH", options={"SKIP_SAVE"})
+    overwrite: BoolProperty(  # type: ignore[valid-type]
+        name="Replace", description="Replace the file if it already exists", options=_FIELD)
+    confirm: BoolProperty(default=False, options=_HIDDEN)  # type: ignore[valid-type]
+    interactive: BoolProperty(default=False, options=_HIDDEN)  # type: ignore[valid-type]
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        """Con un proyecto abierto, también en solo lectura y con la versión superada: exportar no escribe en el proyecto (RF-028-23)."""
+        reason = open_reason()
+        if reason is not None:
+            cls.poll_message_set(reason)
+            return False
+        return True
+
+    def invoke(self, context: Any, event: Any) -> set[str]:
+        """Con ``confirm``, la ventana de sustituir el fichero que ya existe. Si no, la lista de lo guardado (sin nada, dice por qué y no
+        abre nada) y el diálogo: qué exportar, el formato (el DXF, en gris), el fichero (``exports/`` del proyecto o, en solo lectura, la
+        carpeta personal) y cuántos perfiles saldrán."""
+        self.interactive = getattr(context, "window", None) is not None
+        if self.confirm:
+            self.overwrite = True
+            return context.window_manager.invoke_confirm(self, event, title=tr("Replace the file"), translate=False,
+                                                         message=tr("«{file}» already exists: replace it?", file=Path(self.filepath).name),
+                                                         confirm_text=tr("Replace"))
         project = current_project()
         if project is None:
             self.report({"ERROR"}, open_reason() or "")
             return {"CANCELLED"}
         try:
-            stored = profile_store.read_profile(project, self.profile_name, version_uid=self.version_uid)
-            stale = profile_store.profile_stale_text(project, self.profile_name, version_uid=self.version_uid,
-                                                     language=i18n.language())
+            refresh_saved(project, scene_versions.active_version() or "")
         except (GeoblenderError, sqlite3.Error, OSError) as exc:
             self.report({"ERROR"}, error_text(exc) if isinstance(exc, GeoblenderError) else str(exc))
             return {"CANCELLED"}
-        if not stored.sections:
-            self.report({"ERROR"}, tr("The saved profile «{name}» is empty", name=self.profile_name))
+        if not _CHOICES.profiles:
+            self.report({"ERROR"}, _no_saved_text())
             return {"CANCELLED"}
-        self._begin(context, project, scene_versions.active_version() or "", [])
-        self.view_saved(context, stored, stale)
-        if stale:
-            self.report({"WARNING"}, tr("{profile} · {stale}", profile=self._saved_text, stale=stale))
-        context.window_manager.modal_handler_add(self)
-        return {"RUNNING_MODAL"}
+        if str(getattr(self, "choice", "") or "") not in _CHOICES.picked:
+            self.choice = _CHOICES.profiles[0][0]
+        if not self.filepath:
+            self.filepath = str(self._default_target(project))
+        from ..ui import commands
+
+        title = commands.text(commands.catalog().commands[EXPORT_PROFILES].label)
+        return context.window_manager.invoke_props_dialog(self, width=DIALOG_WIDTH, translate=False, title=title,
+                                                          confirm_text=tr("Export the profiles"))
+
+    def _picked(self) -> tuple[str, str]:
+        """El perfil o la serie elegidos: el nombre de un guion (``profile_name``) o el de la lista."""
+        if self.profile_name.strip():
+            return self.profile_name.strip(), str(self.version_uid)
+        found = _CHOICES.picked.get(str(self.choice or ""))
+        if found is None:
+            raise SeriesFormError(tr("Choose the profile or the series to export"))
+        return found[0], found[1]
+
+    def _default_target(self, project: Any) -> Path:
+        from ...gis import provenance as gis_provenance
+
+        name, version = self._picked()
+        item = next((saved for saved in _CHOICES.saved if (saved.name, saved.version_uid) == (name, version)), None)
+        code = f"_{item.version_code.lower()}" if item is not None and item.version_code else ""
+        folder = Path(project.root, gis_provenance.EXPORTS_FOLDER) if project.writable else Path.home()
+        return folder / f"{gis_provenance.dataset_slug(name)}{code}.csv"
+
+    def draw(self, context: Any) -> None:
+        layout = self.layout
+        layout.use_property_split = True
+        layout.prop(self, "choice", text=tr("Profile"), translate=False)
+        row = layout.row(align=True)
+        row.prop_enum(self, "file_format", value="CSV")
+        sub = row.row(align=True)
+        sub.enabled = False
+        sub.prop_enum(self, "file_format", value="DXF")
+        layout.label(text=tr("DXF: available with spec 023"), translate=False)
+        layout.prop(self, "filepath", text=tr("File"), translate=False)
+        layout.prop(self, "overwrite", text=tr("Replace"), translate=False)
+        try:
+            name, version = self._picked()
+        except SeriesFormError:
+            return
+        item = next((saved for saved in _CHOICES.saved if (saved.name, saved.version_uid) == (name, version)), None)
+        if item is not None:
+            count = len(item.sections)
+            layout.label(text=tr("1 profile will be exported") if count == 1 else tr("{count} profiles will be exported", count=count),
+                         translate=False)
+
+    def execute(self, context: Any) -> set[str]:
+        """Escribe el CSV del perfil o la serie elegidos (``gis.profile_store.export_profile_csv``, RF-028-12): lo guardado, sin cambiar
+        nada del proyecto. El destino se comprueba antes (la guarda de la 008: nunca sobre una entrada ni, dentro del proyecto, fuera de
+        ``exports/``); sobre un fichero que ya existe, solo con «Sustituir» (desde la interfaz, se pregunta). El DXF, con la spec 023."""
+        from ...gis import profile_store  # al usarlo: habilitar no lo carga
+        from ...gis.messages import GisError
+
+        project = current_project()
+        if project is None:
+            self.report({"ERROR"}, open_reason() or "")
+            return {"CANCELLED"}
+        if self.file_format not in WRITABLE_FORMATS:
+            self.report({"ERROR"}, tr("DXF: available with spec 023"))
+            return {"CANCELLED"}
+        shown = self.filepath.strip()
+        name, version = self.profile_name.strip(), str(self.version_uid)
+        try:
+            if not _CHOICES.picked and not self.profile_name.strip():
+                refresh_saved(project, scene_versions.active_version() or "")
+            name, version = self._picked()
+            if not shown:
+                raise SeriesFormError(tr("Choose the file to export to"))
+            target = profile_store.export_profile_csv(project, name, Path(bpy.path.abspath(shown)), version_uid=version,
+                                                      read_only=read_only_dirs(), overwrite=bool(self.overwrite))
+        except SeriesFormError as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        except GisError as exc:
+            window = getattr(context, "window", None) or _first_window()
+            if exc.code == "gis.export_target_exists" and self.interactive and window is not None:
+                self.report({"WARNING"}, error_text(exc))
+                _invoke_later(EXPORT_PROFILES, window, confirm=True, profile_name=name, version_uid=version, file_format=self.file_format,
+                              filepath=shown)
+            else:
+                self.report({"ERROR"}, error_text(exc))
+            return {"CANCELLED"}
+        except (GeoblenderError, sqlite3.Error, OSError, ValueError) as exc:
+            self.report({"ERROR"}, error_text(exc) if isinstance(exc, GeoblenderError) else str(exc))
+            return {"CANCELLED"}
+        self.report({"INFO"}, tr("Profiles of «{name}» exported to «{file}»", name=name, file=target.name))
+        return {"FINISHED"}
+
+
+class GEOBLENDER_OT_gis_open_saved_profile(_ProfileModal, bpy.types.Operator):
+    """Open a saved profile of the project or of the active version in the elevation of «Design and profile»; each profile of a series, by its chainage"""
+
+    bl_idname = OPEN_SAVED_PROFILE
+    bl_label = "Open profile…"
+    bl_translation_context = TRANSLATION_CONTEXT
+    bl_options = {"REGISTER"}
+
+    choice: EnumProperty(  # type: ignore[valid-type]
+        name="Profile", description="Saved profile, or profile of a saved series by its chainage", items=section_items, options=_FIELD)
+    profile_name: StringProperty(options=_HIDDEN)  # type: ignore[valid-type]
+    version_uid: StringProperty(options=_HIDDEN)  # type: ignore[valid-type]
+    section: IntProperty(name="Profile number", default=0, min=0, options=_HIDDEN)  # type: ignore[valid-type]
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        """Con un proyecto abierto (también en solo lectura y con la versión superada: no escribe)."""
+        reason = open_reason()
+        if reason is not None:
+            cls.poll_message_set(reason)
+            return False
+        return True
+
+    def invoke(self, context: Any, event: Any) -> set[str]:
+        """La lista de los perfiles guardados del proyecto y de la versión activa, cada perfil de una serie por su PK (UI-04); sin ninguno,
+        dice por qué y no abre nada (UI-13)."""
+        project = current_project()
+        if project is None:
+            self.report({"ERROR"}, open_reason() or "")
+            return {"CANCELLED"}
+        try:
+            refresh_saved(project, scene_versions.active_version() or "")
+        except (GeoblenderError, sqlite3.Error, OSError) as exc:
+            self.report({"ERROR"}, error_text(exc) if isinstance(exc, GeoblenderError) else str(exc))
+            return {"CANCELLED"}
+        if not _CHOICES.sections:
+            self.report({"ERROR"}, _no_saved_text())
+            return {"CANCELLED"}
+        if str(getattr(self, "choice", "") or "") not in _CHOICES.picked:
+            self.choice = _CHOICES.sections[0][0]
+        from ..ui import commands
+
+        title = commands.text(commands.catalog().commands[OPEN_SAVED_PROFILE].label)
+        return context.window_manager.invoke_props_dialog(self, width=DIALOG_WIDTH, translate=False, title=title,
+                                                          confirm_text=tr("Open the profile"))
+
+    def draw(self, context: Any) -> None:
+        layout = self.layout
+        layout.use_property_split = True
+        layout.prop(self, "choice", text=tr("Profile"), translate=False)
+        _wrapped(layout, tr("It opens in the elevation of «Design and profile» as it was saved; Esc closes it"))
+
+    def execute(self, context: Any) -> set[str]:
+        """Abre el elegido en el alzado (lo de «Abrir en el alzado», ``open_saved``): el de un guion (``profile_name``, ``version_uid`` y
+        ``section``) o el de la lista. Nada se escribe."""
+        if self.profile_name.strip():
+            return self.open_saved(context, self.profile_name.strip(), str(self.version_uid), int(self.section))
+        found = _CHOICES.picked.get(str(self.choice or ""))
+        if found is None:
+            self.report({"ERROR"}, _no_saved_text())
+            return {"CANCELLED"}
+        return self.open_saved(context, found[0], found[1], found[2])
 
 
 def _drawn() -> set[str]:
@@ -1084,13 +1788,19 @@ def unregister() -> None:
     from ..ui import commands
 
     close_all()
+    vars(_CHOICES).update(vars(_Choices()))  # sin listas retenidas del proyecto (principio 8)
     if commands.check_of(DRAW_PROFILE) is draw_check:
         commands.unregister_check(DRAW_PROFILE)
 
 
-classes: tuple[type, ...] = (GEOBLENDER_OT_gis_draw_profile, GEOBLENDER_OT_gis_save_profile, GEOBLENDER_OT_gis_open_profile)
+classes: tuple[type, ...] = (GEOBLENDER_OT_gis_draw_profile, GEOBLENDER_OT_gis_save_profile, GEOBLENDER_OT_gis_open_profile,
+                             GEOBLENDER_OT_gis_open_saved_profile, GEOBLENDER_OT_gis_create_profile_series, GEOBLENDER_OT_gis_export_profiles)
+"""T09: la herramienta; T11: guardar y abrir uno; T12: «Abrir perfil…», la serie y la exportación (las tres de Topografía ▸ Perfiles)."""
 
-__all__ = ["CACHE", "DRAW_PROFILE", "GEOBLENDER_OT_gis_draw_profile", "GEOBLENDER_OT_gis_open_profile", "GEOBLENDER_OT_gis_save_profile",
-           "GridCache", "OPEN_PROFILE", "SAVE_PROFILE", "TRACE", "classes", "close_all", "current_project", "draw_check", "elevation_area",
-           "elevation_point", "in_version", "open_layout", "open_save_dialog", "pick_tolerance_m", "plan_point", "register", "restore_layout",
-           "running_tool", "save_unavailable", "saved_status_text", "saved_text", "status_text", "surface_detail", "unregister", "view_ray"]
+__all__ = ["CACHE", "DRAW_PROFILE", "EXPORT_PROFILES", "FORMAT_ITEMS", "GEOBLENDER_OT_gis_create_profile_series", "GEOBLENDER_OT_gis_draw_profile",
+           "GEOBLENDER_OT_gis_export_profiles", "GEOBLENDER_OT_gis_open_profile", "GEOBLENDER_OT_gis_open_saved_profile",
+           "GEOBLENDER_OT_gis_save_profile", "GridCache", "LineLayer", "OPEN_PROFILE", "OPEN_SAVED_PROFILE", "SAVE_PROFILE", "TRACE", "axis_layer_items",
+           "axis_line_items", "chosen_surfaces", "classes", "close_all", "current_project", "draw_check", "draw_surfaces", "elevation_area",
+           "elevation_point", "fill_surfaces", "in_version", "line_layers", "open_layout", "open_save_dialog", "pick_tolerance_m", "plan_point",
+           "refresh_axes", "refresh_saved", "register", "restore_layout", "running_tool", "save_unavailable", "saved_items", "saved_status_text",
+           "saved_text", "section_items", "status_text", "surface_detail", "unregister", "view_ray"]

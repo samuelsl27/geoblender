@@ -16899,3 +16899,196 @@ es = "Abrir en el alzado"
 
 ["{profile} · {stale}"]
 es = "{profile} · {stale}"
+
+# Spec 028, T12: la serie, la exportación y «Abrir perfil…» (bl/ops/gis_profile.py).
+["1 cross section will be created"]
+es = "Se creará 1 perfil transversal"
+
+["{count} cross sections will be created"]
+es = "Se crearán {count} perfiles transversales"
+
+["{count} cross sections and the longitudinal profile will be created"]
+es = "Se crearán {count} perfiles transversales y el longitudinal"
+
+["1 profile will be exported"]
+es = "Se exportará 1 perfil"
+
+["{count} profiles will be exported"]
+es = "Se exportarán {count} perfiles"
+
+["Also the profile along the axis itself"]
+es = "También el perfil a lo largo del propio eje"
+
+["Axis"]
+es = "Eje"
+
+["Axis layer"]
+es = "Capa del eje"
+
+["Chainage along the axis of the first cross section"]
+es = "Abscisa a lo largo del eje del primer perfil transversal"
+
+["Choose the line of the axis"]
+es = "Elija la línea del eje"
+
+["Choose the profile or the series to export"]
+es = "Elija el perfil o la serie que se exporta"
+
+["Create the series"]
+es = "Crear la serie"
+
+["Cross sections"]
+es = "Perfiles transversales"
+
+["DXF: available with spec 023"]
+es = "DXF: disponible con la spec 023"
+
+["Distance along the axis between two cross sections"]
+es = "Distancia a lo largo del eje entre dos perfiles transversales"
+
+["Distance between stations of each profile (empty: the step of the finest grid chosen)"]
+es = "Distancia entre las estaciones de cada perfil (vacío: el paso de la rejilla más fina elegida)"
+
+["Export the profiles"]
+es = "Exportar los perfiles"
+
+["File to write (never over an input of the project)"]
+es = "Fichero que se escribe (nunca sobre una entrada del proyecto)"
+
+["Format"]
+es = "Formato"
+
+["Format of the file"]
+es = "Formato del fichero"
+
+["Half-width to the left (m)"]
+es = "Semiancho a la izquierda (m)"
+
+["Half-width to the right (m)"]
+es = "Semiancho a la derecha (m)"
+
+["Initial chainage (m)"]
+es = "Abscisa inicial (m)"
+
+["It opens in the elevation of «Design and profile» as it was saved; Esc closes it"]
+es = "Se abre en el alzado de «Diseño y perfil» tal como se guardó; Esc lo cierra"
+
+["Layer of lines of the project"]
+es = "Capa de líneas del proyecto"
+
+["Layer of lines of the project with the axis"]
+es = "Capa de líneas del proyecto con el eje"
+
+["Length of each cross section to the left of the axis, looking along it"]
+es = "Longitud de cada perfil transversal a la izquierda del eje, mirando en su sentido"
+
+["Length of each cross section to the right of the axis, looking along it"]
+es = "Longitud de cada perfil transversal a la derecha del eje, mirando en su sentido"
+
+["Line of the layer that is the axis of the series"]
+es = "Línea de la capa que es el eje de la serie"
+
+["Line {number} of «{layer}»"]
+es = "Línea {number} de «{layer}»"
+
+["Name of the saved profile or series (from a script; empty: the one chosen in the list)"]
+es = "Nombre del perfil o de la serie guardados (desde un guion; vacío: el elegido en la lista)"
+
+["Name of the saved series, such as «Series of the north axis»"]
+es = "Nombre de la serie guardada, como «Serie del eje norte»"
+
+["Of the version {version}"]
+es = "De la versión {version}"
+
+["One row per station with the chainage, X, Y and the elevation of each surface, for a spreadsheet"]
+es = "Una fila por estación con la abscisa, X, Y y la cota de cada superficie, para una hoja de cálculo"
+
+["Open the profile"]
+es = "Abrir el perfil"
+
+["Profile name"]
+es = "Nombre del perfil"
+
+["Profile number"]
+es = "Número del perfil"
+
+["Profile series"]
+es = "Serie de perfiles"
+
+["Profile series «{name}» saved {where}: {count} profiles along «{line}»"]
+es = "Serie de perfiles «{name}» guardada {where}: {count} perfiles a lo largo de «{line}»"
+
+["Profile series: the half-widths must be 0 m or more and not both 0 m (left {left} m, right {right} m); no series has been created"]
+es = "Serie de perfiles: los semianchos han de ser de 0 m o más y no los dos de 0 m (izquierdo {left} m, derecho {right} m); no se ha creado la serie"
+
+["Profile series: the sampling step must be 0 m or more, not {value} m; no series has been created"]
+es = "Serie de perfiles: el paso de muestreo ha de ser de 0 m o más, no {value} m; no se ha creado la serie"
+
+["Profile series: the step must be more than 0 m, not {value} m; no series has been created"]
+es = "Serie de perfiles: el paso ha de ser mayor que 0 m, no {value} m; no se ha creado la serie"
+
+["Profiles of «{name}» exported to «{file}»"]
+es = "Perfiles de «{name}» exportados a «{file}»"
+
+["Sampling step (m)"]
+es = "Paso de muestreo (m)"
+
+["Saved profile or series of profiles to export"]
+es = "Perfil o serie de perfiles guardados que se exporta"
+
+["Saved profile, or profile of a saved series by its chainage"]
+es = "Perfil guardado, o perfil de una serie guardada por su PK"
+
+["Series of {count} profiles"]
+es = "Serie de {count} perfiles"
+
+["Series {number}"]
+es = "Serie {number}"
+
+["Show the sampling step"]
+es = "Enseñar el paso de muestreo"
+
+["Step (m)"]
+es = "Paso (m)"
+
+["Surfaces"]
+es = "Superficies"
+
+["The elevation of each profile at 1:1 and its trace in plan, for CAD (available with spec 023)"]
+es = "El alzado de cada perfil a 1:1 y su traza en planta, para CAD (disponible con la spec 023)"
+
+["The layer has no line of a single part"]
+es = "La capa no tiene ninguna línea de una sola parte"
+
+["There are no layers of lines in the project: import one in Topography"]
+es = "No hay capas de líneas en el proyecto: importe una en Topografía"
+
+["There are no saved profiles in the project or in the active version: {path}"]
+es = "No hay perfiles guardados en el proyecto ni en la versión activa: {path}"
+
+["Write a name for the series"]
+es = "Escriba un nombre para la serie"
+
+["in the project"]
+es = "en el proyecto"
+
+["in the version {version}"]
+es = "en la versión {version}"
+
+["{count} pairs of cross sections cross within their half-width, between {first} and {last}: none is trimmed; shorten the half-widths or lengthen the step if they must not touch"]
+es = "{count} pares de transversales se cortan dentro de su semiancho, entre {first} y {last}: no se recorta ninguno; acorte los semianchos o alargue el paso si no deben tocarse"
+
+["It is saved in the project; with the same name, it replaces the saved one"]
+es = "Se guarda en el proyecto; con el mismo nombre, sustituye a la guardada"
+
+["It is saved in the version {version}; with the same name, it replaces the saved one"]
+es = "Se guarda en la versión {version}; con el mismo nombre, sustituye a la guardada"
+
+["{surface} ({detail})"]
+es = "{surface} ({detail})"
+
+["CSV"]
+es = "CSV"
+
+["DXF"]
+es = "DXF"

@@ -129,6 +129,7 @@ __all__ = [
     "Section",
     "StoredProfile",
     "StoredSurface",
+    "SavedProfile",
     "SurfaceInput",
     "TraceLayer",
     "check_csv_target",
@@ -137,6 +138,7 @@ __all__ = [
     "dataset_name",
     "dataset_spec",
     "export_profile_csv",
+    "list_profiles",
     "load_surface",
     "profile_causes",
     "profile_csv_bytes",
@@ -788,6 +790,43 @@ def profile_stale_text(project: StoreProject, name: str, *, version_uid: str = "
     with project.read() as conn:
         records = _records(conn, name, version_uid)
         return item_text(conn, "dataset", records[0].uid, language=language)
+
+
+@dataclass(frozen=True, slots=True)
+class SavedProfile:
+    """Un perfil o una serie guardados, para elegirlos de una lista (T12; UI-04): su nombre, su clase (:data:`KIND_PROFILE` o
+    :data:`KIND_SERIES`), su versión (uid y código; ``''`` del proyecto) y sus perfiles como ``(número, nombre)`` en su orden (el PK de
+    cada transversal, «P-0+050», y :data:`LONGITUDINAL_NAME`)."""
+
+    name: str
+    kind: str
+    version_uid: str
+    version_code: str
+    sections: tuple[tuple[int, str], ...]
+
+
+def list_profiles(project: StoreProject, version_uid: str = "") -> tuple[SavedProfile, ...]:
+    """Los perfiles y las series guardados del proyecto y, con ``version_uid``, de esa versión (T12; RF-028-09, RF-028-12): los vivos,
+    con los nombres de sus perfiles (de su tabla de trazas), primero los del proyecto y después los de la versión, cada grupo por su
+    nombre. Solo lee: ni las estaciones ni las superficies."""
+    scopes = ("",) if not version_uid else ("", str(version_uid))
+    pattern = PREFIX.replace("_", "\\_") + "%" + f"_{TRACE}".replace("_", "\\_")
+    live = tuple(status.value for status in LIVE_STATUSES)
+    found: list[SavedProfile] = []
+    with project.read() as conn:
+        rows = conn.execute(
+            "SELECT d.version_uid, d.locator, o.op_type, o.settings FROM gb_dataset AS d JOIN gb_operation AS o ON o.uid = d.operation_uid "
+            f"WHERE d.name LIKE ? ESCAPE '\\' AND d.version_uid IN ({', '.join('?' * len(scopes))}) "
+            f"AND d.status IN ({', '.join('?' * len(live))})", (pattern, *scopes, *live)).fetchall()
+        for version, locator, op_type, settings_json in rows:
+            if str(op_type) not in OP_TYPES:
+                continue
+            settings = json.loads(settings_json)
+            sections = tuple((int(index), str(name)) for index, name in conn.execute(
+                f'SELECT profile, name FROM "{locator}" ORDER BY profile'))
+            uid = str(version or "")
+            found.append(SavedProfile(str(settings["name"]), str(settings["kind"]), uid, _code(conn, uid) if uid else "", sections))
+    return tuple(sorted(found, key=lambda item: (item.version_uid != "", item.name.casefold(), item.name)))
 
 
 def read_profile_of(project: StoreProject, dataset_uid: str) -> StoredProfile | None:

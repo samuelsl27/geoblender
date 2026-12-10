@@ -1,0 +1,498 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""La serie, la exportación y «Abrir perfil…» en la interfaz, y Topografía ▸ Perfiles entregado (spec 028, T12; HU-028-2; RF-028-07,
+RF-028-08, RF-028-12, RF-028-23; plan 028 §5.3 y §5.5; UI-01, UI-02, UI-04, UI-13, UI-19, UI-21, UI-24, UI-28).
+
+Un proyecto propio (200 × 200 m en celdas de 2 m) con una superficie del proyecto, ``gis_dtm_suelo``, la versión V01 con otra suya,
+``des_srf_diseno``, y una capa de líneas, ``gis_fea_ejes_serie``, con un eje recto de 160 m y otro en codo; todo inventado. En
+``blender -b`` se sustituyen solo la disposición «Diseño y perfil» y su segunda área (como en ``test_gis_profile_store_ui.py``); lo demás
+es de verdad (las órdenes, el almacén de ``gis.profile_store``, la procedencia y el proyecto).
+
+- RF-028-23 (a): la entrada R-31 está **entregada**; «Perfil de superficies», «Abrir perfil…», «Serie de perfiles…» y «Exportar
+  perfiles…» son clases reales de R-31 con el rótulo y la descripción del catálogo, y Topografía ▸ Perfiles las dibuja en su orden,
+  activas y sin «Disponible en …»; «Exportar perfiles…» también en Exportar ▸ Terreno y SIG.
+- RF-028-07, RF-028-08, UI-01, UI-02, UI-04, UI-24 (b): el diálogo de la serie ofrece el eje (capa y línea), las superficies y los
+  números, con lo avanzado plegado; **antes de crear** dice cuántos perfiles saldrán y avisa de los cruces con sus PK.
+- RF-028-07 (c): «Crear la serie» la guarda en el proyecto, desde el eje de la capa (una entrada más), con un transversal cada paso y el
+  longitudinal; con una superficie de V01, en V01.
+- RF-028-08 (d): el paso mayor que el eje y los semianchos nulos se rechazan con su valor, sin escribir nada; los cruces se avisan y no se
+  recorta ninguno.
+- RF-028-12, UI-13 (e): «Exportar perfiles…» lista lo guardado y escribe el CSV de la T07 en ``exports/`` sin cambiar el proyecto; no
+  sustituye un fichero sin confirmarlo; el DXF sale en gris con «Disponible con la spec 023» y, pedido desde un guion, se rechaza.
+- RF-028-09 (f): «Abrir perfil…» lista los perfiles guardados del proyecto y de la versión activa y **cada perfil de una serie** por su
+  PK, y abre el elegido en el alzado.
+- RF-028-23, UI-13 (g): con el proyecto en solo lectura o la versión superada, «Serie de perfiles…» está en gris con su causa;
+  exportar y abrir siguen activas; sin proyecto, todas dicen por qué.
+- UI-01, UI-28 (h): los tres diálogos caben a 1,0, 1,25 y 1,5556 y ninguna etiqueta se corta, en español y en inglés; los textos nuevos
+  están traducidos.
+
+Se ejecuta con ``tools/run_blender_tests.py``.
+"""
+
+import importlib
+import tempfile
+import unittest
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from typing import Any, ClassVar
+from unittest import mock
+
+import bpy
+import numpy as np
+
+from tests.blender.test_ui_dialogs import _defaults
+from tests.support import blender_ext, profile_csv
+from tests.support import dialog_height as dh
+from tests.support.blender_ext import module_name
+from tests.support.core_fixtures import settings_values
+from tests.support.fake_layout import FakeLayout, draw, operator_self
+from tests.support.trees import remove_tree
+
+CENTER = (523000.0, 4387000.0)
+HALF_M, STEP_M = 100.0, 2.0
+SURFACE_OP = "core.test_profile_menus"
+VERSION_OP = "core.test_profile_menus_version"
+LAYERS_OP = "gis.test_profile_menus_layers"
+GROUND, DESIGN = "gis_dtm_suelo", "des_srf_diseno"
+AXES = "gis_fea_ejes_serie"
+STRAIGHT = ((-80.0, -20.0), (80.0, -20.0))
+"""El eje recto: 160 m hacia el este."""
+ELBOW = ((-60.0, -60.0), (0.0, -60.0), (0.0, 40.0))
+"""El eje en codo: con transversales de 30 m cada 10 m, los de los PK 50 y 70 se cortan junto al codo."""
+TOPOGRAPHY = "GEOBLENDER_MT_ui_topography"
+DRAW, OPEN, SERIES, EXPORT = ("geoblender.gis_draw_profile", "geoblender.gis_open_saved_profile",
+                              "geoblender.gis_create_profile_series", "geoblender.gis_export_profiles")
+MENU_ORDERS = (DRAW, OPEN, SERIES, EXPORT)
+LABELS_ES = {DRAW: "Perfil de superficies", OPEN: "Abrir perfil…", SERIES: "Serie de perfiles…", EXPORT: "Exportar perfiles…"}
+READ_ONLY = "Proyecto en solo lectura: prueba"
+NOT_EDITABLE = "V01 está en estado SUPERADO: cree una versión nueva a partir de ella"
+SCALES = dh.SCALES
+
+
+def _module(name: str) -> ModuleType:
+    return importlib.import_module(f"{module_name()}.{name}")
+
+
+def ground(x: Any, y: Any) -> Any:
+    return 410.0 + 0.12 * (np.asarray(x) - CENTER[0]) - 0.05 * (np.asarray(y) - CENTER[1])
+
+
+def design(x: Any, y: Any) -> Any:
+    return 395.0 + 0.02 * (np.asarray(x) - CENTER[0]) + 0.03 * (np.asarray(y) - CENTER[1])
+
+
+class FakeRows(list):
+    def add(self) -> SimpleNamespace:
+        row = SimpleNamespace(name="", label="", detail="", use=False)
+        self.append(row)
+        return row
+
+    def clear(self) -> None:
+        del self[:]
+
+
+class ProfileMenusTest(unittest.TestCase):
+    """La extensión habilitada y un proyecto con V01 y una capa de ejes para toda la clase."""
+
+    origin: ClassVar[np.ndarray]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        blender_ext.release()
+        blender_ext.enable()
+        cls.addClassCleanup(blender_ext.release)
+        cls.addClassCleanup(blender_ext.load_file)
+        cls.folder = Path(tempfile.mkdtemp(prefix="gb-p12-"))
+        cls.addClassCleanup(remove_tree, cls.folder)
+        (cls.folder / "proyectos").mkdir()
+        cls.ps = _module("bl.scene.project_session")
+        cls.session = _module("bl.ops.core_provenance")
+        cls.tool = _module("bl.ops.gis_profile")
+        cls.drawn = _module("bl.draw.profile")
+        cls.store = _module("gis.profile_store")
+        cls.commands = _module("bl.ui.commands")
+        cls.labels = _module("bl.ui.labels")
+        cls.i18n = _module("core.i18n")
+        cls.scene_versions = _module("bl.scene.versions")
+        contract = _module("core.provenance.contract")
+        core_project = _module("core.project")
+        settings = core_project.ProjectSettings(**settings_values(window=(CENTER[0] - HALF_M, CENTER[1] - HALF_M, CENTER[0] + HALF_M,
+                                                                          CENTER[1] + HALF_M), grid_step_m=STEP_M))
+        cls.project = core_project.create_project(cls.folder / "proyectos", settings, cls.ps.session(), cls.ps.userdata()).project
+        cls.root = Path(cls.project.root)
+        for op_type, scope, module in ((SURFACE_OP, "project", "core"), (VERSION_OP, "version", "core"), (LAYERS_OP, "project", "gis")):
+            contract.register_operation(contract.OperationDef(op_type, "1.0", module, "Data of the tests", False, scope=scope))
+            cls.addClassCleanup(contract.unregister_operation, op_type)
+        with cls.project.write_transaction() as conn:
+            cls.v1, _revision = _module("core.versions.store").create_version(conn, cls.project, feature="perfiles", title="Perfiles",
+                                                                             reason="Prueba de la 028")
+        cls.project.refresh_header()
+        grid = _module("gis.grid").project_grid(cls.project.record.window, STEP_M)
+        x, y = grid.centers()
+        cls.write_surface(GROUND, ground(x, y))
+        cls.write_surface(DESIGN, design(x, y), version=cls.v1)
+        cls.write_axes()
+        cls.attach(cls.project)
+        cls.addClassCleanup(cls.ps.close)
+
+    @classmethod
+    def attach(cls, project: Any) -> None:
+        cls.project = project
+        cls.ps.attach(project)
+        for _ in range(2000):  # la comprobación de apertura (sin temporizadores en blender -b)
+            if cls.session.check_tick() is None:
+                break
+
+    @classmethod
+    def write_surface(cls, name: str, values: np.ndarray, *, version: Any = None) -> None:
+        gis_store, datasets = _module("gis.store"), _module("core.datasets.model")
+        grid = _module("gis.grid").project_grid(cls.project.record.window, STEP_M)
+        crs, vertical = gis_store.project_references(cls.project)
+        locator = f"rasters/{name}.tif"
+        if version is not None:
+            locator = _module("core.versions.model").version_locator(locator, version.code)
+        _module("gis.geotiff.writer").write_geotiff(_module("gis.raster").Raster(grid, values, crs, vertical),
+                                                    Path(cls.project.root, *locator.split("/")), profile="project")
+        spec = datasets.DatasetSpec(name, "gis" if version is None else "des", "raster", datasets.Store.RASTERS, locator,
+                                    reader=_module("gis.content").GEOTIFF.id, role="surface", crs_epsg=crs.epsg)
+        handle = _module("core.provenance.operations").begin_operation(
+            cls.project, SURFACE_OP if version is None else VERSION_OP, settings={"name": name}, executor="blender",
+            version=None if version is None else version.uid)
+        with cls.project.write_transaction() as conn:
+            handle.complete(conn, outputs=[spec])
+
+    @classmethod
+    def write_axes(cls) -> None:
+        """La capa ``gis_fea_ejes_serie`` con dos líneas, «Eje recto» (fid 1) y «Eje en codo» (fid 2), como la deja la 006."""
+        vector, datasets, builtin = _module("gis.vector"), _module("core.datasets"), _module("core.content.builtin")
+        srs = int(cls.project.record.crs_epsg)
+        columns = (vector.FieldColumn("nombre", "nombre", "TEXT"),)
+        lines = [np.asarray(axis, dtype=np.float64) + np.asarray(CENTER) for axis in (STRAIGHT, ELBOW)]
+        layer = vector.FeatureLayer("line", (1, 2), tuple(((line,),) for line in lines), columns, {"nombre": ("Eje recto", "Eje en codo")})
+        rows = _module("gis.store").feature_rows(layer, srs)
+        handle = _module("core.provenance.operations").begin_operation(cls.project, LAYERS_OP, settings={"name": AXES}, executor="blender")
+        with cls.project.write_transaction() as conn:
+            conn.execute(f'CREATE TABLE "{AXES}" (fid INTEGER PRIMARY KEY NOT NULL, geom {layer.geometry_type}, "nombre" TEXT)')
+            conn.execute("INSERT INTO gpkg_contents (table_name, data_type, identifier, description, srs_id) VALUES (?, 'features', ?, '', ?)",
+                         (AXES, AXES, srs))
+            conn.execute("INSERT INTO gpkg_geometry_columns (table_name, column_name, geometry_type_name, srs_id, z, m) VALUES (?, 'geom', ?, ?, 0, 0)",
+                         (AXES, layer.geometry_type, srs))
+            conn.executemany(f'INSERT INTO "{AXES}" VALUES (?, ?, ?)', rows)
+            handle.complete(conn, outputs=(datasets.DatasetSpec(AXES, "gis", "vector", datasets.Store.GPKG, AXES, reader=builtin.GPKG_LAYER.id,
+                                                                role="features", crs_epsg=srs, input_uid=None, immutable=False),),
+                            message="Capa de ejes de prueba")
+
+    def setUp(self) -> None:
+        self.addCleanup(self.i18n.set_language, self.i18n.language())
+        self.i18n.set_language("es")
+        self.status: list[Any] = []
+        self.workspace = SimpleNamespace(name="Geoblender · Diseño y perfil", status_text_set=self.status.append)
+        self.dialogs: list[dict[str, Any]] = []
+        self.context = SimpleNamespace(scene=bpy.context.scene, evaluated_depsgraph_get=bpy.context.evaluated_depsgraph_get, workspace=self.workspace,
+                                       window=None, window_manager=SimpleNamespace(
+                                           modal_handler_add=lambda op: None,
+                                           invoke_props_dialog=lambda op, **options: self.dialogs.append(options) or {"RUNNING_MODAL"}))
+        self.area = SimpleNamespace(as_pointer=lambda: 90912, tag_redraw=lambda: None, type="VIEW_3D", regions=())
+        for patcher in (mock.patch.object(self.tool, "open_layout", return_value=(self.workspace.name, "Principal")),
+                        mock.patch.object(self.tool, "elevation_area", return_value=self.area),
+                        mock.patch.object(self.tool, "restore_layout")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.addCleanup(self.tool.close_all)
+        self.addCleanup(lambda: self.scene_versions.set_active(bpy.context, type(self).project, None, remember=False))
+        self.reports: list[tuple[str, str]] = []
+
+    def report(self, kind: set[str], text: str) -> None:
+        self.reports.append((next(iter(kind)), text))
+
+    def errors(self) -> str:
+        return " ".join(text for kind, text in self.reports if kind == "ERROR")
+
+    def fake(self, idname: str, **values: Any) -> Any:
+        cls = self.commands.registered_class(idname)
+        attributes = {**_defaults(cls), "report": self.report, "bl_idname": cls.bl_idname, **values}
+        if "surfaces" in attributes:
+            attributes["surfaces"] = FakeRows()
+        return operator_self(cls, **attributes)
+
+    def series(self, **values: Any) -> Any:
+        """«Serie de perfiles…» con su diálogo abierto (``invoke``) y ``values`` puestos después; marcadas, las superficies de ``use``."""
+        use = values.pop("use", (GROUND,))
+        fake = self.fake(SERIES)
+        self.assertEqual(fake._cls.invoke(fake, self.context, None), {"RUNNING_MODAL"}, self.reports)
+        for row in fake.surfaces:
+            row.use = row.label in use
+        for name, value in values.items():
+            setattr(fake, name, value)
+        return fake
+
+    def drawn_layout(self, fake: Any) -> FakeLayout:
+        fake.layout = FakeLayout()
+        fake._cls.draw(fake, self.context)
+        return fake.layout
+
+    def tables(self) -> set[str]:
+        with self.project.read() as conn:
+            return {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE name LIKE 'gis_prf_%'")}
+
+    def counts(self) -> tuple[int, int]:
+        with self.project.read() as conn:
+            return (conn.execute("SELECT COUNT(*) FROM gb_operation").fetchone()[0], conn.execute("SELECT COUNT(*) FROM gb_dataset").fetchone()[0])
+
+    def line_id(self, fake: Any, name: str) -> str:
+        items = fake._cls.__annotations__["axis_line"].keywords["items"](fake, self.context)
+        return next(identifier for identifier, label, _about in items if label == name)
+
+    # --- (a) El catálogo y el menú -----------------------------------------------------------------------------------------------
+
+    def test_a_r31_is_delivered_and_the_profiles_group_draws_four_real_orders(self) -> None:
+        """RF-028-23, UI-13: R-31 está entregada; las cuatro órdenes de Topografía ▸ Perfiles son clases reales (no provisionales) de R-31,
+        con el rótulo en español, la descripción del catálogo (su ``__doc__``) y disponibles; el menú las dibuja en su orden, activas y sin
+        «Disponible en …»; «Exportar perfiles…» está también en Exportar ▸ Terreno y SIG."""
+        catalog = self.commands.catalog()
+        self.assertTrue(catalog.entries["R-31"].delivered)
+        for idname in MENU_ORDERS:
+            with self.subTest(orden=idname):
+                cls = self.commands.registered_class(idname)
+                command = catalog.commands[idname]
+                self.assertIsNotNone(cls)
+                self.assertFalse(self.commands.is_provisional(cls))
+                self.assertEqual((command.entry, command.module, command.home, command.label_es), ("R-31", "gis", TOPOGRAPHY, LABELS_ES[idname]))
+                self.assertEqual(cls.bl_label, command.label_es)
+                if idname != DRAW:  # la herramienta (T09) lleva en su ayuda también sus teclas
+                    self.assertEqual(cls.__doc__.strip(), command.description)
+                self.assertTrue(self.commands.is_available(idname))
+        shown = draw(getattr(bpy.types, TOPOGRAPHY), bpy.context)
+        start = next(index for index, item in enumerate(shown.items) if item.kind == "label" and item.text == "Perfiles")
+        group = [item for item in shown.items[start + 1:] if item.kind in ("operator", "menu", "label")]
+        group = group[:next((n for n, item in enumerate(group) if item.kind == "label"), len(group))]
+        self.assertEqual([item.target for item in group], list(MENU_ORDERS))
+        self.assertEqual([item.text for item in group], [LABELS_ES[idname] for idname in MENU_ORDERS])
+        self.assertTrue(all(item.enabled for item in group))
+        self.assertFalse([item.text for item in shown.items if item.text.startswith("Disponible en")])
+        self.assertIn(EXPORT, [item.key for menu in catalog.menus.values() for group in menu.groups for item in group.items
+                               if item.cross and menu.id != TOPOGRAPHY])
+
+    # --- (b) El diálogo de la serie ----------------------------------------------------------------------------------------------
+
+    def test_b_the_series_dialog_offers_lists_folds_the_advanced_and_counts_before_creating(self) -> None:
+        """RF-028-07, RF-028-08, UI-01, UI-02, UI-04, UI-24: el eje se elige de listas (la capa por su nombre sin prefijo y la línea por el
+        suyo), las superficies de una lista con el terreno propuesto; el paso de muestreo va plegado; antes de crear, el diálogo dice
+        cuántos perfiles saldrán y, con el eje en codo, avisa de los PK que se cortan."""
+        fake = self.series(axis_line="", start_m="0", spacing_m="10", left_m="20", right_m="20")
+        self.assertEqual(len(self.dialogs), 1)
+        layers = fake._cls.__annotations__["axis_layer"].keywords["items"](fake, self.context)
+        self.assertEqual([(identifier, label) for identifier, label, _ in layers], [(AXES, "ejes_serie")])
+        lines = fake._cls.__annotations__["axis_line"].keywords["items"](fake, self.context)
+        self.assertEqual([label for _identifier, label, _ in lines], ["Eje recto", "Eje en codo"])
+        self.assertEqual([(row.label, row.use) for row in fake.surfaces], [(GROUND, True)], "sin versión activa, las del proyecto")
+        fake.axis_line = self.line_id(fake, "Eje recto")
+        texts = self.drawn_layout(fake).texts()
+        self.assertIn("Se crearán 17 perfiles transversales", texts)
+        self.assertNotIn("Paso de muestreo (m)", texts)
+        fake.longitudinal = True
+        fake.show_advanced = True
+        texts = self.drawn_layout(fake).texts()
+        self.assertIn("Se crearán 17 perfiles transversales y el longitudinal", texts)
+        self.assertIn("Paso de muestreo (m)", texts)
+        self.assertIn("Se guarda en el proyecto; con el mismo nombre, sustituye a la guardada", " ".join(texts))
+        fake.axis_line = self.line_id(fake, "Eje en codo")
+        fake.left_m, fake.right_m = "30", "30"
+        texts = " ".join(self.drawn_layout(fake).texts())
+        self.assertIn("13 pares de transversales se cortan", texts)
+        self.assertIn("entre P-0+030 y P-0+090", texts)
+        self.assertEqual(self.tables(), set(), "el diálogo no escribe nada")
+
+    # --- (c) Crear la serie ------------------------------------------------------------------------------------------------------
+
+    def test_c_create_the_series_in_the_project_and_in_the_version(self) -> None:
+        """RF-028-07, RF-028-05: «Crear la serie» guarda la serie desde el eje de la capa (un transversal cada 10 m, del PK 0 al 160, más
+        el longitudinal) en el proyecto, con el paso de la rejilla más fina como paso de muestreo y la capa como entrada; con una superficie
+        de V01 activa, la serie vive en V01."""
+        fake = self.series(series_name="Serie recta", start_m="0", spacing_m="10", left_m="20", right_m="25", longitudinal=True)
+        fake.axis_line = self.line_id(fake, "Eje recto")
+        self.assertEqual(fake._cls.execute(fake, self.context), {"FINISHED"}, self.reports)
+        stored = self.store.read_profile(self.project, "Serie recta")
+        self.assertEqual((stored.kind, stored.op_type, stored.version_uid), ("series", "gis.profile", ""))
+        self.assertEqual([section.name for section in stored.sections][:3], ["P-0+000", "P-0+010", "P-0+020"])
+        self.assertEqual(len(stored.sections), 18)
+        self.assertEqual(stored.sections[-1].name, "Longitudinal")
+        self.assertEqual((stored.settings["trace_feature"], stored.settings["step_m"], stored.settings["left_m"], stored.settings["right_m"]),
+                         (1, STEP_M, 20.0, 25.0))
+        self.assertIn("18", " ".join(text for _kind, text in self.reports))
+        with self.project.read() as conn:
+            roles = {row[0] for row in conn.execute("SELECT role FROM gb_operation_io WHERE operation_uid = ? AND direction = 'in'", (stored.operation_uid,))}
+        self.assertIn("trace", roles)
+
+        self.scene_versions.set_active(bpy.context, self.project, self.v1.uid, remember=False)
+        fake = self.series(series_name="Serie diseño", start_m="5", spacing_m="50", left_m="10", right_m="10", use=(GROUND, DESIGN))
+        fake.axis_line = self.line_id(fake, "Eje recto")
+        self.assertIn("Se guarda en la versión V01", " ".join(self.drawn_layout(fake).texts()))
+        self.assertEqual(fake._cls.execute(fake, self.context), {"FINISHED"}, self.reports)
+        stored = self.store.read_profile(self.project, "Serie diseño", version_uid=self.v1.uid)
+        self.assertEqual((stored.op_type, [section.name for section in stored.sections]),
+                         ("gis.profile_version", ["P-0+005", "P-0+055", "P-0+105", "P-0+155"]))
+
+    # --- (d) Rechazos y cruces ---------------------------------------------------------------------------------------------------
+
+    def test_d_rejections_write_nothing_and_crossings_are_warned_not_trimmed(self) -> None:
+        """RF-028-08, UI-09: el paso mayor que el eje (500 m frente a 160 m) y los dos semianchos nulos se rechazan con su valor y no
+        escriben nada; un número mal escrito, con su campo; con el eje en codo y semianchos de 30 m la serie se crea entera, con el aviso
+        de los PK que se cortan y sin recortar ni mover ninguno."""
+        before = (self.tables(), self.counts())
+        for values, expected in (({"spacing_m": "500"}, "500"), ({"left_m": "0", "right_m": "0"}, "semianchos"),
+                                 ({"spacing_m": "diez"}, "diez")):
+            self.reports.clear()
+            fake = self.series(**{"series_name": "Rechazada", "start_m": "0", "spacing_m": "10", "left_m": "20", "right_m": "20", **values})
+            fake.axis_line = self.line_id(fake, "Eje recto")
+            with self.subTest(valores=values):
+                self.assertEqual(fake._cls.execute(fake, self.context), {"CANCELLED"})
+                self.assertIn(expected, self.errors())
+                self.assertEqual((self.tables(), self.counts()), before)
+        self.reports.clear()
+        fake = self.series(series_name="Serie codo", start_m="0", spacing_m="10", left_m="30", right_m="30")
+        fake.axis_line = self.line_id(fake, "Eje en codo")
+        self.assertEqual(fake._cls.execute(fake, self.context), {"FINISHED"}, self.reports)
+        warnings = " ".join(text for kind, text in self.reports if kind == "WARNING")
+        self.assertIn("P-0+050 / P-0+070", warnings)
+        stored = self.store.read_profile(self.project, "Serie codo")
+        self.assertEqual(len(stored.sections), 17)
+        for section in stored.sections:
+            self.assertAlmostEqual(float(np.hypot(*np.diff(section.trace, axis=0)[0])), 60.0, places=9)
+
+    # --- (e) Exportar ------------------------------------------------------------------------------------------------------------
+
+    def test_e_export_lists_the_saved_writes_the_csv_and_greys_the_dxf(self) -> None:
+        """RF-028-12, UI-13, UI-24: la lista ofrece lo guardado; el diálogo dice cuántos perfiles saldrán y lleva el DXF en gris con
+        «Disponible con la spec 023»; «Exportar» escribe el CSV de la T07 en ``exports/`` (reabierto, las cotas bit a bit) sin cambiar el
+        proyecto; sobre el mismo fichero no sustituye sin confirmarlo (desde la interfaz, lo pregunta); el DXF pedido desde un guion se
+        rechaza."""
+        trace = np.array([[CENTER[0] - 50.0, CENTER[1] + 10.0], [CENTER[0] + 50.0, CENTER[1] + 30.0]])
+        saved = self.store.save_profile(self.project, "Perfil suelto", [self.store.SurfaceInput(GROUND, GROUND)], step_m=5.0, trace=trace)
+        fake = self.fake(EXPORT)
+        self.assertEqual(fake._cls.invoke(fake, self.context, None), {"RUNNING_MODAL"}, self.reports)
+        items = fake._cls.__annotations__["choice"].keywords["items"](fake, self.context)
+        labels = [label for _identifier, label, _about in items]
+        self.assertIn("Perfil suelto", labels)
+        fake.choice = next(identifier for identifier, label, _about in items if label == "Perfil suelto")
+        layout = self.drawn_layout(fake)
+        self.assertIn("Se exportará 1 perfil", layout.texts())
+        dxf = [item for item in layout.items if item.kind == "prop_enum" and "DXF" in str(item.options) + item.text + str(item.target)]
+        self.assertTrue(dxf and not any(item.enabled for item in dxf), [vars(item) for item in layout.items if item.kind == "prop_enum"])
+        self.assertIn("DXF: disponible con la spec 023", layout.texts())
+        target = Path(fake.filepath)
+        self.assertEqual(target.parent, self.root / "exports")
+        before = self.counts()
+        self.assertEqual(fake._cls.execute(fake, self.context), {"FINISHED"}, self.reports)
+        parsed = profile_csv.parse(target.read_bytes())
+        self.assertEqual(parsed.sections[0].arrays()[3].tobytes(), saved.sections[0].profile.z.tobytes())
+        self.assertEqual(self.counts(), before)
+        stamp = target.stat().st_mtime_ns
+        self.reports.clear()
+        again = self.fake(EXPORT, choice=fake.choice, filepath=str(target))
+        self.assertEqual(again._cls.execute(again, self.context), {"CANCELLED"})
+        self.assertIn(target.name, self.errors())
+        self.assertEqual(target.stat().st_mtime_ns, stamp)
+        asked = self.fake(EXPORT, choice=fake.choice, filepath=str(target), interactive=True)
+        with mock.patch.object(self.tool, "_invoke_later") as later:
+            self.assertEqual(asked._cls.execute(asked, SimpleNamespace(**{**vars(self.context), "window": object()})), {"CANCELLED"})
+        later.assert_called_once()
+        self.assertTrue(later.call_args.kwargs["confirm"])
+        self.reports.clear()
+        scripted = self.fake(EXPORT, profile_name="Perfil suelto", file_format="DXF", filepath=str(self.root / "exports" / "perfil.dxf"))
+        self.assertEqual(scripted._cls.execute(scripted, self.context), {"CANCELLED"})
+        self.assertIn("spec 023", self.errors())
+        self.assertFalse((self.root / "exports" / "perfil.dxf").exists())
+
+    # --- (f) Abrir perfil… -------------------------------------------------------------------------------------------------------
+
+    def test_f_open_lists_each_profile_of_a_series_and_opens_the_chosen_one(self) -> None:
+        """RF-028-09, UI-04: «Abrir perfil…» lista los perfiles del proyecto y de la versión activa y cada perfil de una serie por su PK;
+        el elegido se abre en el alzado con lo guardado."""
+        axis = np.asarray(STRAIGHT, dtype=np.float64) + np.asarray(CENTER)
+        self.store.save_series(self.project, "Serie abrir", [self.store.SurfaceInput(GROUND, GROUND)], step_m=4.0, start_m=0.0,
+                               spacing_m=40.0, left_m=15.0, right_m=15.0, axis=axis)
+        self.scene_versions.set_active(bpy.context, self.project, self.v1.uid, remember=False)
+        self.store.save_profile(self.project, "Perfil de V01", [self.store.SurfaceInput(DESIGN, DESIGN)], step_m=4.0,
+                                trace=axis, version=self.v1.uid)
+        fake = self.fake(OPEN)
+        self.assertEqual(fake._cls.invoke(fake, self.context, None), {"RUNNING_MODAL"}, self.reports)
+        items = fake._cls.__annotations__["choice"].keywords["items"](fake, self.context)
+        labels = [label for _identifier, label, _about in items]
+        for expected in ("Serie abrir · P-0+000", "Serie abrir · P-0+040", "Serie abrir · P-0+160", "Perfil de V01 (V01)"):
+            self.assertIn(expected, labels)
+        fake.choice = next(identifier for identifier, label, _about in items if label == "Serie abrir · P-0+080")
+        self.assertEqual(fake._cls.execute(fake, self.context), {"RUNNING_MODAL"}, self.reports)
+        stored = self.store.read_profile(self.project, "Serie abrir")
+        self.assertEqual(self.drawn.shown().z.tobytes(), stored.sections[2].profile.z.tobytes())
+        self.assertIn("Serie abrir", self.drawn._STATE.note)
+        self.assertIn("P-0+080", self.drawn._STATE.note)
+
+    # --- (g) Activas o en gris -----------------------------------------------------------------------------------------------------
+
+    def test_g_series_is_grey_with_its_cause_and_export_and_open_stay_active(self) -> None:
+        """RF-028-23, UI-13: «Serie de perfiles…» (escribe) está en gris con su causa con el proyecto en solo lectura y con la versión
+        superada; «Exportar perfiles…» y «Abrir perfil…» siguen activas; sin proyecto, todas dicen por qué."""
+        series, export, opener = (self.commands.registered_class(idname) for idname in (SERIES, EXPORT, OPEN))
+
+        def polled(cls: type) -> tuple[bool, list[str]]:
+            messages: list[str] = []
+            with mock.patch.object(cls, "poll_message_set", classmethod(lambda _cls, text: messages.append(text)), create=True):
+                return bool(cls.poll(bpy.context)), messages
+
+        for cls in (series, export, opener):
+            self.assertEqual(polled(cls), (True, []), cls.bl_idname)
+        with mock.patch.object(self.session, "write_unavailable", return_value=READ_ONLY):
+            self.assertEqual(polled(series), (False, [READ_ONLY]))
+            self.assertEqual(polled(export), (True, []))
+            self.assertEqual(polled(opener), (True, []))
+        self.scene_versions.set_active(bpy.context, self.project, self.v1.uid, remember=False)
+        with mock.patch.object(self.scene_versions, "not_editable_text", return_value=NOT_EDITABLE):
+            self.assertEqual(polled(series), (False, [NOT_EDITABLE]))
+            self.assertEqual(polled(export), (True, []))
+            self.assertEqual(polled(opener), (True, []))
+            self.assertEqual(self.commands.not_applicable(None, self.commands.catalog().commands[SERIES]), NOT_EDITABLE)
+        with mock.patch.object(self.ps, "current", return_value=None), mock.patch.object(self.session, "write_unavailable", return_value="Abra un proyecto"):
+            for cls in (series, export, opener):
+                found, messages = polled(cls)
+                self.assertFalse(found, cls.bl_idname)
+                self.assertTrue(messages and messages[0], cls.bl_idname)
+
+    # --- (h) Caben y no se cortan --------------------------------------------------------------------------------------------------
+
+    def test_h_the_dialogs_fit_and_no_label_is_cut_in_spanish_or_english(self) -> None:
+        """UI-01, UI-28, UI-34: los tres diálogos, con lo avanzado desplegado, caben en 1920 × 1001 a 1,0, 1,25 y 1,5556 y ninguna de sus
+        etiquetas se corta (``label_px`` ≤ el ancho del diálogo), en español y en inglés; los textos nuevos están traducidos."""
+        axis = np.asarray(STRAIGHT, dtype=np.float64) + np.asarray(CENTER)
+        self.store.save_series(self.project, "Serie medida", [self.store.SurfaceInput(GROUND, GROUND)], step_m=4.0, start_m=0.0,
+                               spacing_m=40.0, left_m=15.0, right_m=15.0, axis=axis)
+        width = self.labels.dialog_width(self.tool.DIALOG_WIDTH)
+        for language in ("es", "en"):
+            self.i18n.set_language(language)
+            series = self.series(start_m="0", spacing_m="10", left_m="30", right_m="30", show_advanced=True, longitudinal=True)
+            series.axis_line = self.line_id(series, "Eje en codo")
+            exporter, opener = self.fake(EXPORT), self.fake(OPEN)
+            for fake in (exporter, opener):
+                fake._cls.invoke(fake, self.context, None)
+            layouts = {"serie": self.drawn_layout(series), "exportar": self.drawn_layout(exporter), "abrir": self.drawn_layout(opener)}
+            for name, layout in layouts.items():
+                self.assertEqual(dh.misfits(dh.height(layout), self.tool.DIALOG_WIDTH), [], f"{name}: {dh.height(layout)} px")
+            for scale in SCALES:
+                with mock.patch.object(self.labels.compat, "ui_scale", return_value=scale):
+                    layouts = {"serie": self.drawn_layout(series), "exportar": self.drawn_layout(exporter), "abrir": self.drawn_layout(opener)}
+                for name, layout in layouts.items():
+                    for item in layout.items:
+                        if item.kind != "label" or not item.text:
+                            continue
+                        with self.subTest(idioma=language, escala=scale, diálogo=name, texto=item.text[:50]):
+                            self.assertLessEqual(self.labels.label_px(item.text, icon=item.icon != "NONE", scale=scale), width)
+        self.i18n.set_language("es")
+        series_props = self.commands.registered_class(SERIES).__annotations__
+        self.assertEqual((series_props["start_m"].keywords["name"], series_props["left_m"].keywords["name"]),
+                         ("Abscisa inicial (m)", "Semiancho a la izquierda (m)"), "las propiedades, traducidas al registrar")
+        for idname in MENU_ORDERS:
+            command = self.commands.catalog().commands[idname]
+            self.assertTrue(command.label_es and command.description_es, idname)
+
+
+if __name__ == "__main__":
+    unittest.main()

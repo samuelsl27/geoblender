@@ -248,9 +248,13 @@ title.es = "Roca ornamental: fracturación y rendimiento de bloque"
 title.en = "Terrain analysis: derivatives, orthophoto and features"
 title.es = "Análisis del terreno: derivadas, ortofoto y elementos"
 
+# La spec 028 (perfiles, curvas y líneas de rotura) entrega R-31 en su T12 (plan 028 §5.5 y §5.6): las cuatro órdenes de Topografía ▸
+# Perfiles («Perfil de superficies», «Abrir perfil…», «Serie de perfiles…» y «Exportar perfiles…», también en Exportar ▸ Terreno y SIG) y
+# las dos internas («Guardar perfil de superficies…» y «Abrir en el alzado») tienen su clase real; ninguna es ya provisional.
 ["R-31"]
 title.en = "Surface profiles"
 title.es = "Perfiles de superficies"
+delivered = true
 
 ["R-32"]
 title.en = "Legal limits and constraints"

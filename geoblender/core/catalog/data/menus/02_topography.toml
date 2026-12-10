@@ -328,6 +328,18 @@ icon = "gb_qat_profile"
 icon_fallback = "FCURVE"
 aliases = ["perfil", "profile"]
 
+# «Abrir perfil…» (spec 028, T12; decisión menor de la sesión principal, revisable): la lista de los perfiles guardados del proyecto y de
+# la versión activa, cada perfil de una serie por su PK, y el elegido en el alzado.
+[[menu.group.item]]
+key = "geoblender.gis_open_saved_profile"
+label.en = "Open profile…"
+label.es = "Abrir perfil…"
+description.en = "Open a saved profile of the project or of the active version in the elevation of «Design and profile»; each profile of a series, by its chainage"
+description.es = "Abre en el alzado de «Diseño y perfil» un perfil guardado del proyecto o de la versión activa; cada perfil de una serie, por su PK"
+entry = "R-31"
+action = "D"
+frequency = 2
+
 [[menu.group.item]]
 key = "geoblender.gis_create_profile_series"
 label.en = "Profile series…"
