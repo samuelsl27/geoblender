@@ -118,7 +118,7 @@ class OperationTypesTest(unittest.TestCase):
         for older in (*provenance.OPERATION_TYPES, *provenance.QUARRY_OPERATION_TYPES,
                       *provenance.ENTITY_OPERATION_TYPES):
             self.assertIs(provenance.OPERATION_TYPES_BY_NAME[older.op_type], older)
-        self.assertEqual(len(provenance.OPERATION_TYPES_BY_NAME), 2 + 5 + 3 + 5 + 4 + 3 + 3 + 1)  # + los cuatro de la 017 (T03 y T26), los tres de la corta de la 018 (T02 y T03), los tres de la 031 (T02 y T50) y el de la 028 (T14)
+        self.assertEqual(len(provenance.OPERATION_TYPES_BY_NAME), 2 + 5 + 3 + 5 + 4 + 3 + 3 + 2)  # + los cuatro de la 017 (T03 y T26), los tres de la corta de la 018 (T02 y T03), los tres de la 031 (T02 y T50) y los dos de la 028 (T14 y T16)
 
     def test_the_support_figure_is_also_left_by_what_fills_on_a_stockpile(self) -> None:
         """RF-016-14, RF-015-15 (ADR-0031 §4): la retirada y el contrafuerte —lo que rellena sobre una huella—
@@ -184,7 +184,7 @@ class DataFamiliesTest(unittest.TestCase):
                                             *provenance.ENTITY_FAMILIES)}
         self.assertEqual(set(roles) & older, set())
         self.assertNotIn(provenance.DESIGN_SURFACE_ROLE, roles)
-        self.assertEqual(len(provenance.FAMILIES_BY_CODE), 5 + 10 + 5 + 8 + 7 + 8 + 6 + 1)  # 013, 014, 015, 016, 017 (T03 y T26), 018 (T03), 031 (T02 y T50) y 028 (T14)
+        self.assertEqual(len(provenance.FAMILIES_BY_CODE), 5 + 10 + 5 + 8 + 7 + 8 + 6 + 2)  # 013, 014, 015, 016, 017 (T03 y T26), 018 (T03), 031 (T02 y T50) y 028 (T14 y T16)
 
     def test_the_roles_of_what_the_operations_consume(self) -> None:
         """RF-016-02, 11, 17, 20 (plan 016 §5.2.3): los papeles con que se consumen la capa de marcas, el acopio

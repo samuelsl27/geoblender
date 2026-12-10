@@ -132,7 +132,7 @@ class OperationTypesTest(unittest.TestCase):
         for older in (*provenance.OPERATION_TYPES, *provenance.QUARRY_OPERATION_TYPES,
                       *provenance.ENTITY_OPERATION_TYPES, *provenance.SUPPORTED_OPERATION_TYPES):
             self.assertIs(provenance.OPERATION_TYPES_BY_NAME[older.op_type], older)
-        self.assertEqual(len(provenance.OPERATION_TYPES_BY_NAME), 2 + 5 + 3 + 5 + 3 + 1 + 3 + 3 + 1)  # + la capa de ejes de pistas (T26), los tres de la corta de la 018 (T02 y T03), los tres de la 031 (T02 y T50) y las curvas de diseño de la 028 (T14)
+        self.assertEqual(len(provenance.OPERATION_TYPES_BY_NAME), 2 + 5 + 3 + 5 + 3 + 1 + 3 + 3 + 1 + 1)  # + la capa de ejes de pistas (T26), los tres de la corta de la 018 (T02 y T03), los tres de la 031 (T02 y T50) y las curvas y las roturas de diseño de la 028 (T14 y T16)
 
     def test_the_figures_of_each_type_and_what_fills_on_a_road(self) -> None:
         """RF-017-23, 24, 28, RF-015-15 (ADR-0031 §4): las cifras de cada tipo son las de su tabla; la pista deja también
@@ -215,7 +215,7 @@ class DataFamiliesTest(unittest.TestCase):
                                             *provenance.ENTITY_FAMILIES, *provenance.SUPPORTED_FAMILIES)}
         self.assertEqual(set(roles) & older, set())
         self.assertNotIn(provenance.DESIGN_SURFACE_ROLE, roles)
-        self.assertEqual(len(provenance.FAMILIES_BY_CODE), 5 + 10 + 5 + 8 + 7 + 8 + 6 + 1)  # 013, 014, 015, 016, 017, 018, 031 (T02 y T50) y 028 (T14)
+        self.assertEqual(len(provenance.FAMILIES_BY_CODE), 5 + 10 + 5 + 8 + 7 + 8 + 6 + 2)  # 013, 014, 015, 016, 017, 018, 031 (T02 y T50) y 028 (T14 y T16)
 
     def test_the_roles_of_what_the_operations_consume_and_leave(self) -> None:
         """RF-017-01, 24, 25, 28 (plan 017 §5.2.3): el papel del eje por estaciones de otra pista, de la capa propuesta, de

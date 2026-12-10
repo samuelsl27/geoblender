@@ -60,6 +60,7 @@ __all__ = [
     "RampBand",
     "STRETCH_KINDS",
     "SkyLayerRow",
+    "band_edges",
     "band_ring",
     "create_expanded_table",
     "create_pit_layer_table",
@@ -569,10 +570,10 @@ def _headings(xy: np.ndarray) -> np.ndarray:
     return step / np.hypot(*step.T)[:, None]
 
 
-def band_ring(points: object, left_m: object, right_m: object) -> np.ndarray:
-    """El anillo de la banda de una rampa por guía ``(m, 3)`` **sin cerrar** (spec 032, T18; RF-032-23): el borde izquierdo de ida y el derecho de vuelta, cada vértice a su semiancho (``left_m`` o
-    ``right_m``) del eje ``points`` (``(n, 3)``), perpendicular a su dirección (:func:`_headings`) y a la cota de la rasante (horizontal en su anchura); donde una estación se repite con otro semiancho, el
-    escalón; sin vértices seguidos repetidos. ``ValueError`` si el eje no tiene dos estaciones distintas o los semianchos no son uno por estación."""
+def band_edges(points: object, left_m: object, right_m: object) -> tuple[np.ndarray, np.ndarray]:
+    """Los dos bordes de la banda de una rampa ``(n, 3)``, uno por estación del eje ``points`` y en su sentido (spec 028, T16; los de :func:`band_ring`): el izquierdo a ``left_m`` y el derecho a ``right_m``
+    del eje, perpendiculares a su dirección (:func:`_headings`) y con la cota de la rasante; sin quitar las estaciones repetidas. ``ValueError`` como :func:`band_ring`. Lo usan la banda de la capa y las
+    líneas de rotura de una rampa (``design.breaklines``)."""
     axis = _points(points, "el eje de una rampa por guía")
     left = _widths(left_m, len(axis), "los semianchos de la izquierda")
     right = _widths(right_m, len(axis), "los semianchos de la derecha")
@@ -580,6 +581,14 @@ def band_ring(points: object, left_m: object, right_m: object) -> np.ndarray:
     normal = np.column_stack([-heading[:, 1], heading[:, 0]])
     edge_left = np.column_stack([axis[:, :2] + left[:, None] * normal, axis[:, 2]])
     edge_right = np.column_stack([axis[:, :2] - right[:, None] * normal, axis[:, 2]])
+    return edge_left, edge_right
+
+
+def band_ring(points: object, left_m: object, right_m: object) -> np.ndarray:
+    """El anillo de la banda de una rampa por guía ``(m, 3)`` **sin cerrar** (spec 032, T18; RF-032-23): el borde izquierdo de ida y el derecho de vuelta, cada vértice a su semiancho (``left_m`` o
+    ``right_m``) del eje ``points`` (``(n, 3)``), perpendicular a su dirección (:func:`_headings`) y a la cota de la rasante (horizontal en su anchura); donde una estación se repite con otro semiancho, el
+    escalón; sin vértices seguidos repetidos. ``ValueError`` si el eje no tiene dos estaciones distintas o los semianchos no son uno por estación."""
+    edge_left, edge_right = band_edges(points, left_m, right_m)
     ring = np.vstack([edge_left, edge_right[::-1]])
     kept = np.concatenate([[True], np.hypot(*np.diff(ring[:, :2], axis=0).T) > _SAME_M])
     found = ring[kept]

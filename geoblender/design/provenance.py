@@ -311,6 +311,12 @@ __all__ = [
     "BUTTRESS_COMMAND",
     "BUTTRESS_FIGURES",
     "CLASSIFICATION_GRID",
+    "BREAKLINES",
+    "BREAKLINES_ROLE",
+    "BREAKLINES_TABLE",
+    "BREAKLINE_DATA_FAMILIES",
+    "BREAKLINE_OPERATION_TYPES",
+    "BREAKLINE_VERSION_TYPES",
     "CLASSIFICATION_ROLE",
     "COMMAND",
     "CONSERVE_LAYER_ROLE",
@@ -580,6 +586,7 @@ __all__ = [
     "dataset_name",
     "dataset_spec",
     "contour_operation_defs",
+    "breakline_operation_defs",
     "declare_figures",
     "declare_inputs",
     "declare_params",
@@ -909,6 +916,8 @@ BALANCE_ROLE = "balance"
 
 DESIGN_CONTOURS_ROLE = "design_contours"
 """El papel de las curvas de nivel de una superficie de diseño (``des_dcn_<nombre>_<vNN>``, ``des.design_contours``; spec 028, T14)."""
+BREAKLINES_ROLE = "breaklines"
+"""El papel de las líneas de rotura de una superficie de diseño (``des_dbk_<superficie>_<vNN>``, ``des.breaklines``; spec 028, T16)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1196,14 +1205,21 @@ CONTOUR_DATA_FAMILIES: tuple[DatasetFamily, ...] = (
 )
 """La familia de datos de las curvas de diseño (plan 028 §5.2), aparte de las de las specs anteriores: una por operación, no editable a mano en
 QGIS (RF-008-56)."""
+BREAKLINES_TABLE = "dbk"
+"""Las líneas de rotura de una superficie de diseño (``des_dbk_<superficie>_<vNN>``; papel :data:`BREAKLINES_ROLE`): una fila por línea con Z,
+con ``kind``, ``level_m`` (vacía si la cota es variable), ``bench_height_m``, ``bench``, ``length_m`` y ``gradient_pct`` (``design.breaklines``)."""
+BREAKLINE_DATA_FAMILIES: tuple[DatasetFamily, ...] = (
+    DatasetFamily(BREAKLINES_TABLE, "vector", Store.GPKG, GPKG_LAYER.id, BREAKLINES_ROLE, "", "Líneas de rotura del diseño"),
+)
+"""La familia de datos de las líneas de rotura (spec 028, T16; plan 028 §5.2): una por operación, no editable a mano en QGIS (RF-008-56)."""
 FAMILIES_BY_CODE: Mapping[str, DatasetFamily] = MappingProxyType(
     {family.code: family
      for family in (*FAMILIES, *QUARRY_FAMILIES, *ENTITY_FAMILIES, *SUPPORTED_FAMILIES, *ROAD_DATA_FAMILIES,
-                    *PIT_DATA_FAMILIES, *DUMP_DATA_FAMILIES, *CONTOUR_DATA_FAMILIES)})
+                    *PIT_DATA_FAMILIES, *DUMP_DATA_FAMILIES, *CONTOUR_DATA_FAMILIES, *BREAKLINE_DATA_FAMILIES)})
 """Las familias de las siete specs por código (solo lectura)."""
 if len(FAMILIES_BY_CODE) != (len(FAMILIES) + len(QUARRY_FAMILIES) + len(ENTITY_FAMILIES)
                               + len(SUPPORTED_FAMILIES) + len(ROAD_DATA_FAMILIES) + len(PIT_DATA_FAMILIES) + len(DUMP_DATA_FAMILIES)
-                              + len(CONTOUR_DATA_FAMILIES)):
+                              + len(CONTOUR_DATA_FAMILIES) + len(BREAKLINE_DATA_FAMILIES)):
     raise RuntimeError("dos familias de datos del diseño con el mismo código")  # pragma: no cover
 
 
@@ -1943,12 +1959,21 @@ CONTOUR_OPERATION_TYPES: tuple[OperationType, ...] = (
 """El tipo de operación de las curvas de diseño (spec 028, T14; RF-028-15; plan 028 §5.1): de la versión y repetible; **no** se reproduce (al
 reproducir una revisión se toma lo congelado, como los perfiles de la 028); consume la superficie (``Use`` con :data:`SURFACE_ROLE`) y escribe
 ``des_dcn_``. Lo calcula y lo guarda ``design.design_contours``; ``bl`` lo registra con su trabajo (T15)."""
+BREAKLINES = "des.breaklines"
+BREAKLINE_OPERATION_TYPES: tuple[OperationType, ...] = (
+    OperationType(BREAKLINES, "Break lines of a design surface", (BREAKLINES_TABLE,), (), (), (DESIGN_CONTOURS_COMMAND,),
+                  reproducible=False, drops_discarded=True),
+)
+"""El tipo de operación de las líneas de rotura (spec 028, T16; RF-028-16; plan 028 §5.1 y §5.2): de la versión y repetible; **no** se reproduce
+(como las curvas); consume la superficie (``Use`` con :data:`SURFACE_ROLE`) y lo que leen sus fuentes (de la corta, sus polilíneas y sus rampas)
+y escribe ``des_dbk_``; su recálculo reúne él mismo lo vigente (una corta descartada sale de sus entradas). Sin ajustes que enseñar: la superficie
+es su entrada y las fuentes y las cortas son internas. Lo calcula y lo guarda ``design.breaklines``; ``bl`` lo registra con su trabajo (T18)."""
 
 OPERATION_TYPES_BY_NAME: Mapping[str, OperationType] = MappingProxyType(
     {declared.op_type: declared
      for declared in (*OPERATION_TYPES, *QUARRY_OPERATION_TYPES, *ENTITY_OPERATION_TYPES,
                       *SUPPORTED_OPERATION_TYPES, *ROAD_OPERATION_TYPES, *PIT_OPERATION_TYPES, *DUMP_OPERATION_TYPES,
-                      *CONTOUR_OPERATION_TYPES)})
+                      *CONTOUR_OPERATION_TYPES, *BREAKLINE_OPERATION_TYPES)})
 """Los tipos de las siete specs por nombre (solo lectura)."""
 ROAD_PROFILE_OPERATIONS: tuple[OperationDef, ...] = (
     OperationDef(EDIT_ROAD_PROFILES, OP_VERSION, MODULE, "Edition of the road profiles", False,
@@ -1999,6 +2024,8 @@ DUMP_REPRODUCIBLE: tuple[str, ...] = tuple(t.op_type for t in DUMP_OPERATION_TYP
 """Los tipos de la 031 que se reproducen: el destino y su estado por periodo (no las capas de la versión)."""
 CONTOUR_VERSION_TYPES: tuple[str, ...] = tuple(t.op_type for t in CONTOUR_OPERATION_TYPES)
 """Los tipos de versión de la 028 (las curvas de diseño), que se repiten solos y no se reproducen."""
+BREAKLINE_VERSION_TYPES: tuple[str, ...] = tuple(t.op_type for t in BREAKLINE_OPERATION_TYPES)
+"""Los tipos de versión de las líneas de rotura de la 028, que se repiten solos y no se reproducen."""
 
 
 def operation_def(op_type: str, recompute: RecomputeFunction | None = None,
@@ -2100,6 +2127,13 @@ def contour_operation_defs(recompute: Mapping[str, RecomputeFunction]) -> tuple[
     ``ValueError`` si sobra o falta alguna."""
     _check_functions("recálculo", recompute, CONTOUR_VERSION_TYPES)
     return tuple(declared.definition(recompute[declared.op_type]) for declared in CONTOUR_OPERATION_TYPES)
+
+
+def breakline_operation_defs(recompute: Mapping[str, RecomputeFunction]) -> tuple[OperationDef, ...]:
+    """Los ``OperationDef`` de las líneas de rotura de la 028 (spec 028, T16): cada uno con su función de ``recompute`` y sin reproducción.
+    ``ValueError`` si sobra o falta alguna."""
+    _check_functions("recálculo", recompute, BREAKLINE_VERSION_TYPES)
+    return tuple(declared.definition(recompute[declared.op_type]) for declared in BREAKLINE_OPERATION_TYPES)
 
 
 # --- Las cifras: armarlas -----------------------------------------------------------------------
