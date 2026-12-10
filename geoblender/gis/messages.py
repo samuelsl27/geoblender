@@ -728,6 +728,42 @@ CATALOG: tuple[Message, ...] = (
         "«{file}»: un entregable {format} lleva la extensión {expected}, no «{value}»; no se ha "
         "escrito nada.",
     ),
+    # Perfiles (spec 028: RF-028-02 y RF-028-03) ---------------------------------------
+    Message(
+        "gis.profile_trace_too_few_vertices",
+        "Layer «{layer}», line {row}: the trace has {value} distinct vertex(es) and a profile "
+        "needs at least two in different places; no profile has been created.",
+        "Capa «{layer}», línea {row}: la traza tiene {value} vértice(s) distinto(s) y un perfil "
+        "necesita al menos dos en sitios distintos; no se ha creado el perfil.",
+    ),
+    Message(
+        "gis.profile_trace_repeated_vertex",
+        "Layer «{layer}», line {row}: vertex {value} ({xy}) repeats the previous one; remove "
+        "the repeated vertex and ask for the profile again.",
+        "Capa «{layer}», línea {row}: el vértice {value} ({xy}) repite el anterior; quite el "
+        "vértice repetido y vuelva a pedir el perfil.",
+    ),
+    Message(
+        "gis.profile_trace_outside_window",
+        "Layer «{layer}», line {row}: the trace ({value}) lies entirely outside the work "
+        "window ({window}); choose a line inside it.",
+        "Capa «{layer}», línea {row}: la traza ({value}) queda entera fuera de la ventana de "
+        "trabajo ({window}); elija una línea dentro de ella.",
+    ),
+    Message(
+        "gis.profile_crs_mismatch",
+        "Surfaces «{first}» and «{name}» are not in the same CRS or datum ({detail}): a "
+        "profile does not mix them; choose surfaces in the project's references.",
+        "Las superficies «{first}» y «{name}» no están en el mismo CRS o datum ({detail}): un "
+        "perfil no las mezcla; elija superficies en las referencias del proyecto.",
+    ),
+    Message(
+        "gis.profile_surface_crs_undeclared",
+        "Surface «{name}» does not declare its CRS or its vertical datum: the project's is not "
+        "assumed; compute or import it again.",
+        "La superficie «{name}» no declara su CRS o su datum vertical: no se supone el del "
+        "proyecto; vuelva a calcularla o a importarla.",
+    ),
     # Los de un parámetro (gis/params.py) los da core.params (core.param_*; plan §5.6.1).
 )
 

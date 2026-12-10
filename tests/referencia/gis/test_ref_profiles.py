@@ -9,8 +9,8 @@ estas cifras:
 
 | CE | Pieza | Tarea |
 | --- | --- | --- |
-| CE-028-01, plano (también a −81°) | ``gis.profiles.sample_profile`` | T02 |
-| CE-028-02, cono de la 006 | ``gis.profiles.sample_profile`` | T02 (el alzado sin comprimir: T08) |
+| CE-028-01, plano (también a −81°) | ``gis.profiles.sample_profile`` | T02 (hecha: el motor frente al oráculo) |
+| CE-028-02, cono de la 006 | ``gis.profiles.sample_profile`` | T02 (hecha; el alzado sin comprimir: T08) |
 | CE-028-03, serie cada 50 m | ``gis.profiles.series`` | T03 (el CSV reabierto bit a bit: T07) |
 
 El contrato que esperan estas pruebas es el del plan 028 §5.3: ``profiles.stations(trace (k, 2), step_m)`` con ``s``, ``x`` e ``y``;
@@ -28,6 +28,11 @@ import numpy as np
 
 from tests.support import profile_hand as hand
 from tests.support.package import import_geoblender
+
+gis = import_geoblender("gis")
+georef = import_geoblender("core.georef")
+CATALOG = georef.load_catalog()
+CRS, VERTICAL = CATALOG.horizontal(25830), CATALOG.vertical(5782)
 
 TOL_PLANE_M = 1e-9
 """CE-028-01: el perfil de un plano, ≤ 10⁻⁹ m de la cota analítica."""
@@ -75,6 +80,16 @@ def assert_engine_missing(test: unittest.TestCase, module: str, name: str, task:
                                             "con el oráculo a mano (tests/support/profile_hand.py)")
 
 
+def _raster(grid: hand.GridSpec, values: np.ndarray) -> object:
+    values.flags.writeable = False
+    return gis.Raster(gis.Grid(grid.west, grid.north, grid.dx, grid.dy, grid.ncols, grid.nrows), values, CRS, VERTICAL)
+
+
+def _engine_profile(raster: object, trace: list[tuple[float, float]]) -> object:
+    profiles = import_geoblender("gis.profiles")
+    return profiles.sample_profile(profiles.stations(np.asarray(trace), STEP_M), [("Superficie", raster)])
+
+
 def _oracle_profile(grid: hand.GridSpec, values: np.ndarray, trace: list[tuple[float, float]]) -> tuple[hand.Stations, np.ndarray]:
     found = hand.stations(trace, STEP_M)
     return found, hand.bilinear(grid, values, found.x, found.y)
@@ -97,7 +112,20 @@ class Ce01PlaneTest(unittest.TestCase):
         self.assertAlmostEqual(float(stations.s[-1]), 180.0, delta=TOL_PLANE_M)
 
     def test_engine(self) -> None:
-        assert_engine_missing(self, "gis.profiles", "sample_profile", "T02")
+        """El motor (T02): las mismas estaciones que el oráculo, bit a bit, y cotas a ≤ 10⁻⁹ m de las analíticas y de la bilineal
+        del oráculo, con las dos trazas; sin huecos."""
+        values = PLANE.z(*PLANE_GRID.centers())
+        raster = _raster(PLANE_GRID, values)
+        for trace in (PLANE_TRACE, PLANE_SKEWED):
+            with self.subTest(trace=trace):
+                expected, oracle = _oracle_profile(PLANE_GRID, values, trace)
+                found = _engine_profile(raster, trace)
+                for name in ("s", "x", "y"):
+                    self.assertTrue(np.array_equal(getattr(found.stations, name), getattr(expected, name)), name)
+                self.assertLess(float(np.max(np.abs(found.z[0] - PLANE.z(expected.x, expected.y)))), TOL_PLANE_M)
+                self.assertLess(float(np.max(np.abs(found.z[0] - oracle))), TOL_PLANE_M)
+                self.assertEqual(found.holes, ((),))
+        self.assertAlmostEqual(float(_engine_profile(raster, PLANE_SKEWED).stations.s[-1]), 180.0, delta=TOL_PLANE_M)
 
 
 class Ce02ConeTest(unittest.TestCase):
@@ -112,7 +140,16 @@ class Ce02ConeTest(unittest.TestCase):
         self.assertLessEqual(float(np.max(np.abs(z[far] - hand.cone_z(stations.x[far], stations.y[far])))), TOL_CONE_M)
 
     def test_engine(self) -> None:
-        assert_engine_missing(self, "gis.profiles", "sample_profile", "T02")
+        """El motor (T02): a ≤ 0,01 m del cono teórico para radios ≥ 20 m y a ≤ 10⁻⁹ m de la bilineal del oráculo."""
+        values = hand.cone_z(*CONE_GRID.centers())
+        found = _engine_profile(_raster(CONE_GRID, values), CONE_TRACE)
+        stations = found.stations
+        radius = np.hypot(stations.x - hand.CONE_APEX[0], stations.y - hand.CONE_APEX[1])
+        far = radius >= MIN_RADIUS_M
+        self.assertGreater(int(far.sum()), 100)
+        self.assertLessEqual(float(np.max(np.abs(found.z[0][far] - hand.cone_z(stations.x[far], stations.y[far])))), TOL_CONE_M)
+        _, oracle = _oracle_profile(CONE_GRID, values, CONE_TRACE)
+        self.assertLess(float(np.max(np.abs(found.z[0] - oracle))), TOL_PLANE_M)
 
 
 class Ce03SeriesTest(unittest.TestCase):
