@@ -11,7 +11,7 @@ estas cifras:
 | --- | --- | --- |
 | CE-028-01, plano (también a −81°) | ``gis.profiles.sample_profile`` | T02 (hecha: el motor frente al oráculo) |
 | CE-028-02, cono de la 006 | ``gis.profiles.sample_profile`` | T02 (hecha; el alzado sin comprimir: T08) |
-| CE-028-03, serie cada 50 m | ``gis.profiles.series`` | T03 (hecha; el CSV reabierto bit a bit: T07) |
+| CE-028-03, serie cada 50 m | ``gis.profiles.series`` | T03 (hecha); el CSV reabierto bit a bit: T07 (hecha) |
 
 El contrato que esperan estas pruebas es el del plan 028 §5.3: ``profiles.stations(trace (k, 2), step_m)`` con ``s``, ``x`` e ``y``;
 ``profiles.sample_profile(stations, [(nombre, Raster | Tin), …])`` con ``z`` de forma ``(superficies, estaciones)`` y NaN en los
@@ -22,10 +22,12 @@ huecos; y ``profiles.series(axis, start_m, step_m, left_m, right_m)`` con ``prof
 from __future__ import annotations
 
 import math
+import sqlite3
 import unittest
 
 import numpy as np
 
+from tests.support import profile_csv
 from tests.support import profile_hand as hand
 from tests.support.package import import_geoblender
 
@@ -153,7 +155,8 @@ class Ce02ConeTest(unittest.TestCase):
 
 
 class Ce03SeriesTest(unittest.TestCase):
-    """CE-028-03: en un eje en L, la serie cada 50 m da los PK esperados y cada transversal es perpendicular al eje (±0,01°)."""
+    """CE-028-03: en un eje en L, la serie cada 50 m da los PK esperados y cada transversal es perpendicular al eje (±0,01°); su CSV
+    reabierto reproduce las cotas guardadas bit a bit."""
 
     def test_oracle_pks_and_perpendicularity(self) -> None:
         found = hand.series(SERIES_AXIS, 0.0, SERIES_STEP_M, SERIES_SIDE_M, SERIES_SIDE_M)
@@ -179,6 +182,50 @@ class Ce03SeriesTest(unittest.TestCase):
         self.assertEqual(found.crossings, ())
         self.assertEqual(found.warnings, ())
         self.assertTrue(np.array_equal(found.longitudinal, np.asarray(SERIES_AXIS)))
+
+    def test_csv_reopened_gives_the_saved_values_bit_for_bit(self) -> None:
+        """CE-028-03, segunda parte (T07; RF-028-12, RF-028-04): la serie (y su longitudinal) sobre el plano de CE-028-01 y otro con
+        un bloque sin dato, guardada en sus tablas y leída (lo guardado), a CSV y reabierto con ``tests/support/profile_csv.py`` (que no
+        importa el producto): cada perfil con su PK y, en cada estación, la abscisa, X, Y y las dos cotas **bit a bit**; los huecos
+        (el bloque y lo que sale de la rejilla al sur del eje), celdas vacías."""
+        store = import_geoblender("gis.profile_store")
+        profiles = import_geoblender("gis.profiles")
+        gpkg_base = import_geoblender("core.gpkg.base")
+        values = PLANE.z(*PLANE_GRID.centers())
+        holed = values + 5.0
+        holed[100:140, 60:120] = np.nan
+        surfaces = [("Terreno", _raster(PLANE_GRID, values)), ("Explotación", _raster(PLANE_GRID, holed))]
+        axis = np.asarray(SERIES_AXIS)
+        found = profiles.series(axis, 0.0, SERIES_STEP_M, SERIES_SIDE_M, SERIES_SIDE_M, longitudinal=True)
+        traces = [(item.name, item.pk_m, item.trace) for item in found.profiles] + [("Longitudinal", None, found.longitudinal)]
+        sections = [store.Section(index, name, pk, trace, profiles.sample_profile(profiles.stations(trace, STEP_M), surfaces))
+                    for index, (name, pk, trace) in enumerate(traces)]
+        conn = sqlite3.connect(":memory:")
+        self.addCleanup(conn.close)
+        gpkg_base.create_base(conn, CRS)
+        locators = {table.part: store.dataset_locator("Serie", table.part) for table in store.TABLES}
+        rows = {"trace": store.trace_rows(sections, CRS.epsg), "st": store.station_rows(sections),
+                "srf": [(name, name.lower(), "", "", "current", "0" * 64) for name, _raster_ in surfaces]}
+        with conn:
+            for part, locator in locators.items():
+                store.write_table(conn, part, locator, rows[part], srs_id=CRS.epsg, identifier=f"Serie {locator}")
+        saved, stored_surfaces = store.read_tables(conn, locators)
+        stored = store.StoredProfile("Serie", store.KIND_SERIES, "", "", store.PROFILE, {}, saved, stored_surfaces, ())
+        header = store.profile_csv_header(stored, project="Referencia", crs="EPSG:25830", vertical="EPSG:5782")
+        parsed = profile_csv.parse(store.profile_csv_bytes(store.profile_csv_rows(stored, header=header)))
+        self.assertEqual(parsed.surfaces, ["Terreno", "Explotación"])
+        self.assertEqual([item.name for item in parsed.sections],
+                         ["P-0+000", "P-0+050", "P-0+100", "P-0+150", "P-0+200", "P-0+250", "Longitudinal"])
+        holes = 0
+        for section, csv_section in zip(saved, parsed.sections, strict=True):
+            with self.subTest(profile=section.name):
+                s, x, y, z = csv_section.arrays()
+                points = section.profile.stations
+                self.assertEqual((s.tobytes(), x.tobytes(), y.tobytes()), (points.s.tobytes(), points.x.tobytes(), points.y.tobytes()))
+                self.assertTrue(np.array_equal(np.isnan(z), np.isnan(section.profile.z)))
+                self.assertEqual(np.nan_to_num(z).tobytes(), np.nan_to_num(section.profile.z).tobytes())
+                holes += int(np.isnan(z).sum())
+        self.assertGreater(holes, 0, "la serie cruza huecos")
 
 
 if __name__ == "__main__":

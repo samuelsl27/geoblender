@@ -33,20 +33,31 @@ la procedencia, :data:`SETTINGS`. Ninguna cifra (``FigureDef``): las cotas son d
 Guardar (:func:`save_profile`, :func:`save_series`) y recalcular hacen lo mismo con la operación «en curso» (:func:`write_profile`):
 leen cada superficie de su fichero (:func:`load_surface`: la viva o la copia congelada), muestrean con ``gis.profiles`` y escriben las
 tres tablas y ``complete`` en **una** transacción; :func:`read_profile` lo lee bit a bit. Importar este módulo no registra nada:
-:data:`OPERATIONS` lo registra ``bl`` (T11); las pruebas, a mano. Python puro y numpy (nivel 2).
+:data:`OPERATIONS` lo registra ``bl`` (T11); las pruebas, a mano.
+
+**El CSV** (T07; RF-028-12; :func:`export_profile_csv`): lo guardado, con el convenio del CSV de la cubicación de la 011 (RF-011-24):
+UTF-8 con su BOM, «;», filas acabadas en CRLF y los números con **coma decimal**, sin separador de miles ni exponente, el decimal más
+corto que vuelve al mismo float64 (:func:`csv_number`: reabierto, da las cotas guardadas bit a bit). Una cabecera (el perfil o la serie,
+el proyecto, la versión, el CRS y la referencia vertical del proyecto y cada superficie con su dato, su versión, su revisión, su estado y
+su hash), una fila vacía, los títulos y una fila por estación con el perfil, la abscisa, X, Y y la cota de cada superficie (m); el hueco
+de RF-028-04, celda vacía. Exportar **no es una operación** (D-29 de la 011): no modifica nada del proyecto; el destino se comprueba como
+el de los entregables de la 011 (:func:`check_csv_target`) y se escribe por un temporal. Python puro y numpy (nivel 2).
 """
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import math
+import os
 import sqlite3
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 
@@ -56,6 +67,8 @@ from ..core.datasets.model import LIVE_STATUSES, DatasetRecord, DatasetSpec, Sto
 from ..core.gpkg.base import ColumnDef, create_attribute_table, create_feature_table
 from ..core.gpkg.connection import GpkgConnection
 from ..core.gpkg.wkb import decode_geometry, encode_geometry
+from ..core.inputs.guard import GuardProject, check_write_target
+from ..core.paths import ReadOnlyDirs, check_path_length
 from ..core.provenance.contract import OperationDef, SettingDef
 from ..core.provenance.operations import Consumed, OperationHandle, Use
 from ..core.provenance.operations import operation as run_operation
@@ -63,15 +76,18 @@ from ..core.provenance.recompute import RecomputeRequest
 from ..core.versions import read as versions_read
 from ..core.versions.model import version_locator
 from .geotiff.reader import read_geotiff
+from .geotiff.writer import target_locked, temporary_path, write_failed
 from .messages import GisError
 from .profiles import Profile, Stations, sample_profile, series, stations
-from .provenance import dataset_slug
+from .provenance import dataset_slug, export_locator, inside_project
 from .raster import Raster
 from .store import StoreProject, insert_rows, project_references
 from .tin import Tin, load_tin
 
 __all__ = [
     "COMMANDS",
+    "CSV_SUFFIXES",
+    "CSV_TITLES",
     "FAMILY",
     "KIND_PROFILE",
     "KIND_SERIES",
@@ -90,17 +106,24 @@ __all__ = [
     "TABLES_BY_PART",
     "TRACE",
     "TRACE_ROLE",
+    "ExportProject",
     "ProfileTable",
     "Section",
     "StoredProfile",
     "StoredSurface",
     "SurfaceInput",
     "TraceLayer",
+    "check_csv_target",
+    "csv_number",
     "dataset_locator",
     "dataset_name",
     "dataset_spec",
+    "export_profile_csv",
     "load_surface",
     "profile_causes",
+    "profile_csv_bytes",
+    "profile_csv_header",
+    "profile_csv_rows",
     "profile_inputs",
     "profile_settings",
     "read_profile",
@@ -749,6 +772,181 @@ def profile_causes(project: StoreProject, name: str, *, version_uid: str = "") -
         for record in records:
             found.update(item_causes(conn, "dataset", record.uid))
     return frozenset(found)
+
+
+# --- El CSV (spec 028, T07; RF-028-12) --------------------------------------------------------------------------------
+
+CSV_SUFFIXES: tuple[str, ...] = (".csv",)
+"""La extensión del CSV de perfiles."""
+CSV_TITLES: tuple[str, ...] = ("Perfil", "Abscisa (m)", "X (m)", "Y (m)")
+"""Los primeros títulos de la tabla del CSV; detrás, una «Cota de «<superficie>» (m)» por superficie, en su orden."""
+_CSV_ENCODING = "utf-8-sig"
+_CSV_SEPARATOR = ";"
+_CSV_LINE_END = "\r\n"
+_CSV_DECIMAL = ","
+_KIND_LABELS = {KIND_PROFILE: "Perfil", KIND_SERIES: "Serie de perfiles"}
+_STATUS_LABELS = {STATUS_CURRENT: "vigente", STATUS_FROZEN: "congelada", STATUS_STALE: "obsoleta"}
+_IN_PROJECT = "Del proyecto"
+_FIELD_TARGET = "destino"
+_FIELD_EXTENSION = "extensión"
+
+
+class ExportProject(StoreProject, GuardProject, Protocol):
+    """Lo que la exportación a CSV usa del proyecto (``core.project.Project``): lo del almacén, lo de la guarda de las escrituras de
+    la 008, su nombre y si se puede escribir."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def writable(self) -> bool: ...
+
+
+def csv_number(value: float) -> str:
+    """Un número del CSV con **coma decimal**: el decimal más corto que vuelve al mismo float64 (el ``repr`` con coma), sin exponente
+    ni separador de miles; −0, «0»; NaN (un hueco, RF-028-04) o infinito, vacío. Leído con ``float(texto.replace(",", "."))`` vuelve
+    al mismo valor bit a bit (salvo el signo de −0)."""
+    if not math.isfinite(value):
+        return ""
+    text = np.format_float_positional(value, unique=True, trim="-")
+    return ("0" if text == "-0" else text).replace(".", _CSV_DECIMAL)
+
+
+def _surface_title(label: str) -> str:
+    return f"Cota de «{label}» (m)"
+
+
+def profile_csv_header(stored: StoredProfile, *, project: str, crs: str, vertical: str, versions: Mapping[str, str] | None = None,
+                       revisions: Mapping[str, str] | None = None) -> list[tuple[str, ...]]:
+    """La cabecera del CSV de ``stored`` (RF-028-12), una fila por dato con la primera celda que dice cuál: el perfil o la serie, el
+    proyecto ``project``, la versión en que vive el perfil («Del proyecto» si no es de una), el CRS horizontal ``crs`` y la referencia
+    vertical ``vertical`` del proyecto y, por superficie en su orden, su nombre, su dato, su versión, su revisión, su estado («vigente»,
+    «congelada» u «obsoleta») y su hash de contenido (RF-028-02). ``versions`` da el código de cada uid de versión y ``revisions`` la
+    etiqueta («V01.r2») de cada uid de revisión; lo que no tengan se escribe tal cual."""
+    codes = {} if versions is None else versions
+    labels = {} if revisions is None else revisions
+
+    def version(uid: str) -> str:
+        return codes.get(uid, uid) if uid else _IN_PROJECT
+
+    rows: list[tuple[str, ...]] = [
+        (_KIND_LABELS.get(stored.kind, stored.kind), stored.name), ("Proyecto", project), ("Versión", version(stored.version_uid)),
+        ("Sistema de referencia", crs), ("Referencia vertical", vertical)]
+    for item in stored.surfaces:
+        rows.append(("Superficie", item.surface, "Dato", item.ref, "Versión", version(item.version_uid), "Revisión",
+                     labels.get(item.revision, item.revision), "Estado", _STATUS_LABELS.get(item.status, item.status),
+                     "Hash de contenido", item.sha256))
+    return rows
+
+
+def profile_csv_rows(stored: StoredProfile, *, header: Sequence[Sequence[str]] = ()) -> list[tuple[str, ...]]:
+    """Las filas del CSV de ``stored`` como textos: la ``header`` que se dé (:func:`profile_csv_header`) y una fila vacía si no está
+    vacía, los títulos (:data:`CSV_TITLES` y la cota de cada superficie) y **una fila por estación** de cada perfil en su orden, con su
+    nombre, la abscisa, X, Y y la cota de cada superficie en m (:func:`csv_number`; el hueco de RF-028-04, celda vacía). Lo guardado,
+    sin recalcular nada."""
+    rows: list[tuple[str, ...]] = [tuple(str(cell) for cell in line) for line in header]
+    if rows:
+        rows.append(())
+    names = stored.sections[0].profile.names if stored.sections else tuple(item.surface for item in stored.surfaces)
+    rows.append((*CSV_TITLES, *(_surface_title(name) for name in names)))
+    for section in stored.sections:
+        points, z = section.profile.stations, section.profile.z
+        for station in range(len(points)):
+            rows.append((section.name, csv_number(float(points.s[station])), csv_number(float(points.x[station])),
+                         csv_number(float(points.y[station])), *(csv_number(float(value)) for value in z[:, station])))
+    return rows
+
+
+def profile_csv_bytes(rows: Sequence[Sequence[str]]) -> bytes:
+    """``rows`` (de :func:`profile_csv_rows`) como las escribe :func:`export_profile_csv`, con el convenio del CSV de la cubicación de
+    la 011 (RF-011-24): UTF-8 con su BOM, «;» y filas acabadas en CRLF."""
+    stream = io.StringIO(newline="")
+    csv.writer(stream, delimiter=_CSV_SEPARATOR, lineterminator=_CSV_LINE_END).writerows(rows)
+    return stream.getvalue().encode(_CSV_ENCODING)
+
+
+def check_csv_target(path: str | os.PathLike[str], *, project: ExportProject, read_only: ReadOnlyDirs, overwrite: bool) -> Path:
+    """El destino ``path`` del CSV, comprobado sin escribir nada, como el de los entregables de la 011: con la extensión de un CSV
+    (``gis.export_extension_invalid``); dentro del proyecto, solo en ``exports/`` (``gis.export_inside_project``) y nunca con el
+    proyecto en solo lectura (``gis.export_read_only_project``); la guarda de las escrituras de la 008 (``core.write_target_*``,
+    RF-008-15); ``core.path_too_long``; y sobre un fichero que ya existe, solo con ``overwrite`` (``gis.export_target_exists``)."""
+    if not isinstance(overwrite, bool):
+        raise TypeError(f"«overwrite» es verdadero o falso, no {overwrite!r}")
+    target = Path(path)
+    name = target.name
+    if target.suffix.lower() not in CSV_SUFFIXES:
+        raise GisError("gis.export_extension_invalid", obj=name, field=_FIELD_EXTENSION, value=target.suffix or "—", file=name,
+                       format="CSV", expected="/".join(CSV_SUFFIXES))
+    root = Path(project.root)
+    if inside_project(root, target):
+        if not project.writable:
+            raise GisError("gis.export_read_only_project", obj=name, field=_FIELD_TARGET, value=name, project=project.name)
+        if export_locator(root, target) is None:
+            raise GisError("gis.export_inside_project", obj=name, field=_FIELD_TARGET, value=name, file=name, project=project.name)
+    check_write_target(target, project=project, read_only=read_only)
+    check_path_length(temporary_path(target), obj=name)
+    if not overwrite and target.exists():
+        raise GisError("gis.export_target_exists", obj=name, field=_FIELD_TARGET, value=name, file=name)
+    return target
+
+
+def _write_bytes(data: bytes, target: Path) -> None:
+    """``data`` en ``target`` por su temporal (``<destino>.tmp``), ``fsync`` y ``os.replace``: con el destino abierto por otro
+    programa, ``gis.raster_target_locked`` y el anterior intacto; un fallo del disco, ``gis.raster_write_failed``; sin temporal."""
+    temporary = temporary_path(target)
+    try:
+        with temporary.open("wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+    except BaseException as error:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+        if isinstance(error, PermissionError):  # Windows: otro programa lo tiene abierto
+            raise target_locked(target.name) from None
+        if isinstance(error, OSError):
+            raise write_failed(target.name, error) from None
+        raise
+
+
+def _reference_texts(record: Any) -> tuple[str, str]:
+    """El CRS horizontal y la referencia vertical de la fila de ``gb_project``: «EPSG:25830 (nombre)» y «EPSG:5782 (nombre)» o, la
+    local, su nombre y su nota."""
+    crs = f"EPSG:{record.crs_epsg} ({record.crs_name})"
+    if record.vcrs_epsg is not None:
+        return crs, f"EPSG:{record.vcrs_epsg} ({record.vcrs_name})"
+    return crs, f"{record.vcrs_name} ({record.vcrs_note})" if record.vcrs_note else str(record.vcrs_name)
+
+
+def export_profile_csv(project: ExportProject, name: str, path: str | os.PathLike[str], *, version_uid: str = "",
+                       read_only: ReadOnlyDirs, overwrite: bool = False) -> Path:
+    """El perfil o la serie ``name`` guardados en el proyecto (``version_uid`` ``''``) o en esa versión, a CSV en ``path`` (RF-028-12):
+    la cabecera de :func:`profile_csv_header` con el CRS y la referencia vertical del proyecto y una fila por estación
+    (:func:`profile_csv_rows`). Exportar **no es una operación** (D-29 de la 011): se lee lo guardado (:func:`read_profile`,
+    ``gis.profile_unknown``), se comprueba el destino (:func:`check_csv_target`) y se escribe por un temporal; **no modifica nada del
+    proyecto**. Devuelve el destino."""
+    stored = read_profile(project, name, version_uid=version_uid)
+    target = check_csv_target(path, project=project, read_only=read_only, overwrite=overwrite)
+    versions: dict[str, str] = {}
+    revisions: dict[str, str] = {}
+    with project.read() as conn:
+        for uid in {stored.version_uid, *(item.version_uid for item in stored.surfaces)} - {""}:
+            found = versions_read.version(conn, uid)
+            if found is not None:
+                versions[uid] = found.code
+        for uid in {item.revision for item in stored.surfaces} - {""}:
+            revision = versions_read.revision(conn, uid)
+            if revision is None:
+                continue
+            owner = versions_read.version(conn, revision.version_uid)
+            revisions[uid] = revision.label(revision.version_uid if owner is None else owner.code)
+    crs, vertical = _reference_texts(project.record)
+    header = profile_csv_header(stored, project=project.name, crs=crs, vertical=vertical, versions=versions, revisions=revisions)
+    _write_bytes(profile_csv_bytes(profile_csv_rows(stored, header=header)), target)
+    return target
 
 
 SETTINGS: tuple[SettingDef, ...] = (

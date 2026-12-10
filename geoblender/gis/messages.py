@@ -811,6 +811,13 @@ CATALOG: tuple[Message, ...] = (
         "No hay ningún perfil guardado «{value}» en {scope}; guárdelo antes.",
     ),
     Message(
+        "gis.export_read_only_project",
+        "The project «{project}» is open read-only: export «{value}» outside the project; "
+        "nothing has been written.",
+        "El proyecto «{project}» está abierto en solo lectura: exporte «{value}» fuera del "
+        "proyecto; no se ha escrito nada.",
+    ),
+    Message(
         "gis.profile_trace_feature_unusable",
         "Layer «{layer}»: element {value} is not a single line ({found}); choose a line of the "
         "layer as the trace.",
