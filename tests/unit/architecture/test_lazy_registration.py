@@ -146,6 +146,9 @@ HEAVY: frozenset[str] = frozenset({
     # La vista previa de los destinos del estéril y del balance de la 031 (spec 031, T27): los datos que dibuja (puros: ``design.dump_preview`` y ``reserves.balance_preview``) y su dibujo; los pide la orden que
     # la activa y ``bl.draw.unregister`` la quita si está importada, no habilitar.
     "design.dump_preview", "reserves.balance_preview", "bl.draw.dump",
+    # El alzado 2D de un perfil de la 028 (spec 028, T08): lo importa la orden que lo abre y ``bl.draw.unregister`` lo quita si está
+    # importado, no habilitar.
+    "bl.draw.profile",
     # Lo que la 031 (T52) deja para el primer uso al recuperar los 0,57 s (``tests/support/deferred_modules.py``).
     *DEFERRED_T52,
 })

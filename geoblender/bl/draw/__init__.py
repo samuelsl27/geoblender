@@ -23,6 +23,8 @@
   mientras está activa, la importa su orden y :func:`unregister` la quita.
 - ``dump``: la vista previa de los destinos del estéril y del balance de tierras (spec 031, T27): como la anterior, solo
   existe mientras está activa, la importa su orden y :func:`unregister` la quita.
+- ``profile``: el alzado 2D de un perfil de superficies en su área (spec 028, T08): como la anterior, solo existe mientras se
+  ve, la importa su orden y :func:`unregister` la quita.
 """
 
 from __future__ import annotations
@@ -46,6 +48,8 @@ PLAN_MODULE = f"{__name__}.plan"
 """El módulo de la vista previa del plan, de las fases y de los avances (se importa al activarla)."""
 DUMP_MODULE = f"{__name__}.dump"
 """El módulo de la vista previa de los destinos del estéril y del balance de tierras (se importa al activarla)."""
+PROFILE_MODULE = f"{__name__}.profile"
+"""El módulo del alzado de un perfil de superficies (se importa al abrirlo)."""
 
 
 def register() -> None:
@@ -63,10 +67,10 @@ def register() -> None:
 
 
 def unregister() -> None:
-    """Quita las superposiciones (también la de las restricciones, si está activa) y desregistra
+    """Quita las superposiciones (también la de las restricciones y el alzado de un perfil, si están activos) y desregistra
     ``classes``, en orden inverso."""
     try:
-        for name in (DUMP_MODULE, PLAN_MODULE, ENTITY_MODULE, DESIGN_MODULE, CONSTRAINTS_MODULE):
+        for name in (PROFILE_MODULE, DUMP_MODULE, PLAN_MODULE, ENTITY_MODULE, DESIGN_MODULE, CONSTRAINTS_MODULE):
             lazy = sys.modules.get(name)
             if lazy is not None:
                 lazy.unregister()

@@ -16721,3 +16721,16 @@ es = "Semiancho a la derecha"
 
 ["Longitudinal profile"]
 es = "Perfil longitudinal"
+
+# Spec 028, T08: el alzado 2D de un perfil (bl/draw/profile.py).
+["Chainage"]
+es = "Abscisa"
+
+["Elevation"]
+es = "Cota"
+
+["H = V (no vertical exaggeration)"]
+es = "H = V (sin exageración vertical)"
+
+["Vertical exaggeration ×{factor}"]
+es = "Exageración vertical ×{factor}"
