@@ -47,8 +47,14 @@ estaciones con la rasante en la Z y la anchura de su calzada, de sus datos vigen
 en planta ± ``width_m``/2 con la Z de la rasante en cada estación; cada vértice, un **pie** (``ramp_toe``) si la superficie, una celda más
 allá del borde, queda por encima de la rasante, o una **cabeza** (``ramp_crest``) si queda por debajo: una pista que pasa de desmonte a
 terraplén da un trozo de cada uno. Donde el desplazamiento se cruza a sí mismo (radios menores que la mitad de la anchura), el borde se
-recorta en el cruce y se cuenta. Los bordes (T19) y los filtros (T20) son otras fuentes con su función en :func:`breaklines_from`, sus
-entradas y sus motivos de descarte; la operación, la tabla y el recuento no cambian.
+recorta en el cruce y se cuenta. Los filtros (T20) añadirán sus motivos de descarte; la operación, la tabla y el recuento no cambian.
+
+**Los bordes** (T19, :func:`edges`, A8; RF-028-18): donde la superficie se separa **del terreno del que parte** (:func:`terrain_of`: la
+partida de la operación que la escribió, siguiendo la cadena de superficies de diseño y de entidades hasta el terreno), *marching squares*
+sobre diseño − terreno con 1 mm de tolerancia: el límite de lo que baja es ``edge_cut`` y el de lo que sube, ``edge_fill``, con la Z del
+diseño; el paso directo de excavación a relleno no es un borde con el terreno y se cuenta. Y el contorno de cada plataforma de la capa de
+entidades de la 015 (:func:`platform_rings`, ``des_enl``) con la Z de la superficie (``platform``). Se piden aparte (``edges=True``) y
+valen **sin escalonado registrado** (RF-028-17: entonces solo los bordes).
 
 **El cálculo, sin el proyecto** (T18): :func:`read_breakline_sources` lee lo que usan las fuentes (:class:`BreaklineSources`; de una
 cantera, :class:`QuarryTerms`) y :func:`breaklines_from` calcula con eso, la superficie y la rejilla de bermas. Así lo hace el trabajo
@@ -99,9 +105,10 @@ from ..gis.contours import contours_from_raster
 from ..gis.grid import Grid
 from ..gis.masks.store import available_tables, search_sectors
 from ..gis.raster import Raster
+from ..gis.raster import sample as sample_raster
 from ..gis.store import StoreProject, insert_rows, load_features, project_references
 from ..gis.vector import FeatureLayer
-from . import entities, entity_store, pit_layer, provenance, quarry, road_layer
+from . import entities, entity_layer, entity_store, pit_layer, provenance, quarry, road_layer
 from .berms import ANCHOR_TOLERANCE_M, Berms, BermScope, berms_steps
 from .messages import DesignError
 from .model import AnchorMode, QuarryRequest, QuarrySide, Surface
@@ -117,6 +124,7 @@ __all__ = [
     "COLUMNS",
     "COLUMN_NAMES",
     "DISCARD_REASONS",
+    "EDGE_SOURCES",
     "GEOMETRY_TYPE",
     "KINDS",
     "ROAD_CROSSING_WINDOW",
@@ -124,6 +132,8 @@ __all__ = [
     "SOURCES",
     "SOURCE_BERMS",
     "SOURCE_PIT",
+    "SOURCE_EDGES",
+    "SOURCE_PLATFORMS",
     "SOURCE_ROADS",
     "START_SURFACE_ROLE",
     "Breakline",
@@ -144,10 +154,12 @@ __all__ = [
     "breaklines_writer",
     "compute_breaklines",
     "discard_text",
+    "edges",
     "from_berm_grid",
     "from_pit",
     "from_roads",
     "pit_breaklines",
+    "platform_rings",
     "profile_berm_grid",
     "quarry_benching_of",
     "quarry_berm_grid",
@@ -160,6 +172,7 @@ __all__ = [
     "road_rows",
     "save_breaklines",
     "terms_berm_grid",
+    "terrain_of",
     "write_breaklines",
     "write_breaklines_table",
 ]
@@ -175,9 +188,13 @@ LEVEL_TOLERANCE_M = 1e-3
 SOURCE_PIT = "pit"
 SOURCE_BERMS = "berms"
 SOURCE_ROADS = "roads"
-SOURCES: tuple[str, ...] = (SOURCE_PIT, SOURCE_BERMS, SOURCE_ROADS)
-"""Las fuentes de las roturas, en el orden en que se escriben: la corta (T16), la rejilla de bermas (T17) y las pistas (T18); los bordes
-los añade su tarea."""
+SOURCE_EDGES = "edges"
+SOURCE_PLATFORMS = "platforms"
+SOURCES: tuple[str, ...] = (SOURCE_PIT, SOURCE_BERMS, SOURCE_ROADS, SOURCE_EDGES, SOURCE_PLATFORMS)
+"""Las fuentes de las roturas, en el orden en que se escriben: la corta (T16), la rejilla de bermas (T17), las pistas (T18) y los bordes
+con el terreno y los contornos de las plataformas (T19)."""
+EDGE_SOURCES: tuple[str, ...] = (SOURCE_EDGES, SOURCE_PLATFORMS)
+"""Las fuentes de los bordes (T19; RF-028-18): se piden aparte (``edges=True``) y valen sin escalonado registrado (RF-028-17)."""
 DISCARD_REASONS: Mapping[str, str] = MappingProxyType({
     "ramp_without_width": "rampa sin su ancho",
     "ramp_side_unknown": "rampa sin pies ni crestas que digan de qué lado está la pared",
@@ -191,6 +208,12 @@ DISCARD_REASONS: Mapping[str, str] = MappingProxyType({
     "road_edge_point": "borde de pista de un solo punto",
     "road_side_unknown": "tramo de borde de pista donde la superficie no se separa de la rasante",
     "road_not_live": "pista descartada o sin calcular",
+    "edges_without_terrain": "superficie sin terreno de partida del que separarse",
+    "edge_cut_fill": "tramo de paso directo de excavación a relleno, que no es un borde con el terreno",
+    "edge_point": "borde de excavación o de relleno de un solo punto",
+    "platform_discarded": "plataforma descartada",
+    "platform_outside": "tramo del contorno de una plataforma fuera de la superficie",
+    "platforms_not_live": "capa de entidades descartada o sin escribir",
 })
 """Los motivos por los que una fuente no da una rotura, con su texto (plan §5.3); los filtros de D-5 añaden los suyos (T20)."""
 SIDE_PROBES = 64
@@ -824,6 +847,107 @@ def from_roads(rows: Iterable[RoadLayerRow], surface: Raster) -> Breaklines:
     return Breaklines(tuple(found), MappingProxyType(dict(sorted(discarded.items()))))
 
 
+# --- Los bordes (A8) --------------------------------------------------------------------------------------------------------
+
+
+def _gaps(keep: np.ndarray, closed: bool) -> int:
+    """Cuántas rachas de vértices que no se dibujan (0) tiene un borde trazado (en uno cerrado, contadas en círculo)."""
+    if not closed or bool(np.all(keep == 0)):
+        return _zero_runs(keep)
+    return int(np.count_nonzero((keep == 0) & (np.roll(keep, 1) != 0)))
+
+
+def _zone_edges(values: np.ndarray, state: np.ndarray, valid: np.ndarray, grid: Grid, sign: int, kind: str, design: Raster,
+                discarded: Counter[str]) -> list[Breakline]:
+    """El límite de la zona ``state == sign`` con el terreno que no se mueve (``state == 0``): *marching squares* a nivel 0,5 de su
+    indicadora (sin dato donde no lo hay), recortada a su caja más una celda; cada vértice, a medio camino entre una celda de la zona y una de
+    fuera, con la Z del diseño en ese punto (la media de las dos: la interpolación lineal de la rejilla); los tramos cuya celda de fuera es de
+    la otra zona no se dibujan (``edge_cut_fill``)."""
+    rows, cols = np.nonzero(state == sign)
+    if len(rows) == 0:
+        return []
+    nrows, ncols = grid.shape
+    r0, c0 = max(int(rows.min()) - 1, 0), max(int(cols.min()) - 1, 0)
+    r1, c1 = min(int(rows.max()) + 2, nrows), min(int(cols.max()) + 2, ncols)
+    zone = state[r0:r1, c0:c1]
+    indicator = np.where(valid[r0:r1, c0:c1], (zone == sign).astype(np.float64), np.nan)
+    window = Grid(grid.west + c0 * grid.dx, grid.north - r0 * grid.dy, grid.dx, grid.dy, c1 - c0, r1 - r0)
+    traced = contours_from_raster(Raster(window, indicator, design.crs, design.vertical), interval_m=1.0, base_m=_CROSSING,
+                                  index_offset_m=0.0, simplify_m=0.0, min_length_m=0.0)
+    heights = values[r0:r1, c0:c1]
+    found: list[Breakline] = []
+    for line in traced:
+        row_a, col_a, row_b, col_b = _vertex_cells(line.xyz, window)
+        a_in = indicator[row_a, col_a] == 1.0
+        out_row, out_col = np.where(a_in, row_b, row_a), np.where(a_in, col_b, col_a)
+        keep = (zone[out_row, out_col] == 0).astype(np.int8)
+        z = 0.5 * (heights[row_a, col_a] + heights[row_b, col_b])
+        discarded["edge_cut_fill"] += _gaps(keep, line.closed)
+        for _kind, taken in _runs(keep, line.closed):
+            if len(taken) < 2:
+                discarded["edge_point"] += 1
+                continue
+            found.append(Breakline(np.column_stack([line.xyz[taken, :2], z[taken]]), kind))
+    return found
+
+
+def _platform_edges(design: Raster, ring: np.ndarray, discarded: Counter[str]) -> list[Breakline]:
+    """El contorno ``ring`` (un anillo cerrado ``(k, 2)``) con la Z del diseño en cada vértice (la bilineal o, en el borde de los datos, la de
+    su celda); los tramos fuera de la superficie no se dibujan (``platform_outside``)."""
+    points = ring[:-1]
+    z = sample_raster(design, points)
+    missing = np.isnan(z)
+    if missing.any():
+        z[missing] = sample_raster(design, points[missing], method="nearest")
+    keep = np.isfinite(z).astype(np.int8)
+    discarded["platform_outside"] += _gaps(keep, True)
+    found = []
+    for _kind, taken in _runs(keep, True):
+        if len(taken) < 2:
+            discarded["platform_outside"] += 1
+            continue
+        found.append(Breakline(np.column_stack([points[taken], z[taken]]), "platform"))
+    return found
+
+
+def _ring(value: object) -> np.ndarray:
+    ring = np.array(value, dtype=np.float64, copy=True)
+    if ring.ndim != 2 or ring.shape[1] != 2 or ring.shape[0] < 4 or not np.isfinite(ring).all() or not np.array_equal(ring[0], ring[-1]):
+        raise ValueError("el contorno de una plataforma es un anillo cerrado de al menos cuatro vértices (x, y) finitos")
+    return ring
+
+
+def edges(design: Raster, terrain: Raster | None = None, platforms: Iterable[Any] = ()) -> Breaklines:
+    """Los bordes de la superficie de diseño ``design`` (RF-028-18; A8): con el terreno del que parte (``terrain``, de su misma rejilla),
+    **donde se separa de él** —*marching squares* sobre diseño − terreno con una tolerancia de 1 mm (:data:`LEVEL_TOLERANCE_M`): el límite
+    de lo que baja más de 1 mm es ``edge_cut`` y el de lo que sube, ``edge_fill``; cada vértice, a medio camino entre una celda que se mueve
+    y una que no (a ≤ media celda del borde verdadero), con la Z del diseño; el paso directo de excavación a relleno no es un borde con el
+    terreno (``edge_cut_fill``)— y, de cada anillo de ``platforms`` (los contornos de las huellas de las plataformas, ``(k, 2)`` cerrados),
+    un ``platform`` con la Z del diseño en sus vértices (un tramo fuera de la superficie, ``platform_outside``). Todas de cota variable, sin
+    banco y con su longitud en planta; primero los cortes, después los rellenos y después las plataformas, en su orden. ``TypeError`` si
+    ``design`` o ``terrain`` no es un ``Raster``; ``ValueError`` si no son de la misma rejilla o un contorno no es un anillo. Las entradas no
+    se modifican."""
+    if not isinstance(design, Raster) or (terrain is not None and not isinstance(terrain, Raster)):
+        raise TypeError("los bordes salen de la superficie de diseño y de su terreno, dos Raster")
+    rings = [_ring(ring) for ring in platforms]
+    found: list[Breakline] = []
+    discarded: Counter[str] = Counter()
+    if terrain is not None:
+        if not design.grid.same_geometry(terrain.grid):
+            raise ValueError("la superficie de diseño y su terreno de partida no son de la misma rejilla")
+        values = np.asarray(design.values, dtype=np.float64)
+        with np.errstate(invalid="ignore"):
+            difference = values - np.asarray(terrain.values, dtype=np.float64)
+            valid = np.isfinite(difference)
+            state = np.where(difference < -LEVEL_TOLERANCE_M, -1, np.where(difference > LEVEL_TOLERANCE_M, 1, 0)).astype(np.int8)
+        state[~valid] = 0
+        for sign, kind in ((-1, "edge_cut"), (1, "edge_fill")):
+            found.extend(_zone_edges(values, state, valid, design.grid, sign, kind, design, discarded))
+    for ring in rings:
+        found.extend(_platform_edges(design, ring, discarded))
+    return Breaklines(tuple(found), MappingProxyType({reason: count for reason, count in sorted(discarded.items()) if count}))
+
+
 # --- La operación -----------------------------------------------------------------------------------------------------------
 
 
@@ -852,12 +976,15 @@ def breakline_settings(name: str, surface: str, *, sources: Sequence[str] = SOUR
 
 
 def breakline_inputs(surface: str, pits: Iterable[tuple[str, str]] = (), *, berms: str | None = None, benching: Iterable[Use] = (),
-                     roads: Iterable[str] = (), frozen: str | None = None) -> tuple[Use, ...]:
+                     roads: Iterable[str] = (), frozen: str | None = None, terrain: str | None = None,
+                     entity_layer: str | None = None) -> tuple[Use, ...]:
     """Lo que consume ``des.breaklines``: la superficie (el nombre o el uid de su dato) con el papel ``surface`` (con ``frozen``, la de esa
     revisión congelada), de cada corta, el nombre de sus polilíneas (``des_pbl_``) y de sus rampas (``des_prl_``) con sus papeles, si se
     da, la rejilla de cotas de berma ``berms`` (``des_brm_``) con el papel de su familia, de una superficie de una cantera de la 014, lo
-    que define su escalonado (``benching``, :meth:`QuarryBenching.uses`; T36) y, de cada pista por el nombre con que se calculó, su eje
-    por estaciones (``des_rdx_``, papel ``road_axis``: lo escribe su operación con la anchura de su calzada; T18)."""
+    que define su escalonado (``benching``, :meth:`QuarryBenching.uses`; T36), de cada pista por el nombre con que se calculó, su eje
+    por estaciones (``des_rdx_``, papel ``road_axis``: lo escribe su operación con la anchura de su calzada; T18) y, de los bordes (T19), el
+    terreno del que parte la superficie (``terrain``, :func:`terrain_of`; papel :data:`START_SURFACE_ROLE`) y la capa de entidades de la
+    versión con las huellas de las plataformas (``entity_layer``, ``des_enl``; papel ``entity_map``)."""
     found = [Use(surface, provenance.SURFACE_ROLE, frozen=frozen)]
     for polylines, ramps in pits:
         found.append(Use(polylines, provenance.PIT_POLYLINES_ROLE))
@@ -866,6 +993,10 @@ def breakline_inputs(surface: str, pits: Iterable[tuple[str, str]] = (), *, berm
         found.append(Use(berms, provenance.FAMILIES_BY_CODE[provenance.BERMS_GRID].role))
     found.extend(benching)
     found.extend(Use(provenance.dataset_name(provenance.ROAD_AXIS_TABLE, name), provenance.ROAD_AXIS_ROLE) for name in roads)
+    if terrain is not None:
+        found.append(Use(terrain, START_SURFACE_ROLE))
+    if entity_layer is not None:
+        found.append(Use(entity_layer, provenance.ENTITY_MAP_ROLE))
     return tuple(dict.fromkeys(found))
 
 
@@ -1204,13 +1335,73 @@ def berm_breaklines(project: StoreProject, version: Version, surface: str) -> Br
     return from_berm_grid(quarry_berm_grid(project, version, benching, surface=found), found)
 
 
+_START_OF = (
+    "SELECT DISTINCT io.item_uid FROM gb_operation_io AS w JOIN gb_operation AS o ON o.uid = w.operation_uid AND o.status = 'done' "
+    "AND o.superseded_by IS NULL JOIN gb_operation_io AS io ON io.operation_uid = w.operation_uid AND io.direction = 'in' "
+    "AND io.item_kind = 'dataset' AND io.role = ? WHERE w.item_uid = ? AND w.direction = 'out' AND w.item_kind = 'dataset' "
+    "AND w.role IN (?, ?)")
+"""La superficie de la que parte la operación **vigente** que escribió una superficie de diseño o de una entidad (su entrada con el papel
+``surface``)."""
+_START_LIMIT = 256
+"""Las superficies que se siguen hacia atrás como mucho (contra un ciclo roto)."""
+
+
+def terrain_of(project: StoreProject, version: Version, surface: str) -> str | None:
+    """El nombre del **terreno del que parte** la superficie ``surface`` (su nombre o su uid) de la versión ``version`` (T19; RF-028-18):
+    la superficie de partida de la operación vigente que la escribió como superficie de diseño (la 013, la 014…) o de una entidad (la 015 a
+    la 018, la 031), su entrada con el papel ``surface``, y, si esa también es una superficie de diseño o de una entidad, la suya, hasta la
+    primera que no lo es (el terreno: los bordes son donde el diseño se separa de él, no de la superficie intermedia de una cadena).
+    ``None`` si ``surface`` no está viva o no es de diseño ni de una entidad (el terreno, una envolvente, una importada) o su partida no es
+    una sola o no está viva. Solo lee."""
+    with project.read() as conn:
+        record = dataset_registry.get(conn, surface, version_uid=version.uid)
+        if record is None or not record.live:
+            return None
+        found: str | None = None
+        seen = {record.uid}
+        for _ in range(_START_LIMIT):
+            starts = conn.execute(_START_OF, (provenance.SURFACE_ROLE, record.uid, provenance.DESIGN_SURFACE_ROLE,
+                                              provenance.ENTITY_SURFACE_ROLE)).fetchall()
+            if len(starts) != 1:
+                break
+            start = dataset_registry.get(conn, str(starts[0][0]))
+            if start is None or not start.live or start.uid in seen:
+                break
+            found, record = start.name, start
+            seen.add(start.uid)
+    return found
+
+
+def platform_rings(project: StoreProject, version: Version) -> tuple[str | None, tuple[np.ndarray, ...], Mapping[str, int]]:
+    """Los contornos de las plataformas de la versión ``version`` (T19; RF-028-18, RF-015-27): de su capa de entidades viva (``des_enl``),
+    el nombre de su dato y cada anillo (exterior y huecos, ``(k, 2)`` cerrados) de la huella de cada plataforma que no está descartada, por
+    ``fid``; lo que no se dibuja, contado: las descartadas (``platform_discarded``) y, sin capa viva, ``platforms_not_live``. Solo lee."""
+    with project.read() as conn:
+        record = dataset_registry.get(conn, provenance.dataset_name(provenance.ENTITY_MAP_TABLE), version_uid=version.uid)
+        if record is None or not record.live:
+            return None, (), MappingProxyType({"platforms_not_live": 1})
+        rows = entity_layer.read_entity_layer(conn, record.locator)
+    rings: list[np.ndarray] = []
+    discarded = 0
+    for row in rows:
+        if row.kind is not entities.EntityKind.PLATFORM:
+            continue
+        if row.state is entities.EntityState.DISCARDED:
+            discarded += 1
+            continue
+        rings.extend(ring for part in row.parts for ring in part)
+    return record.name, tuple(rings), MappingProxyType({"platform_discarded": discarded} if discarded else {})
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class BreaklineSources:
     """Lo que leen del proyecto las fuentes de unas roturas para calcularlas **sin él** (T18; :func:`read_breakline_sources`, en el hilo de
     Blender; :func:`breaklines_from`, en el trabajo): las fuentes (``sources``, de :data:`SOURCES`), de las cortas sus filas de la capa y el
     ancho de sus rampas (``pit_rows``, ``ramp_sides``), de las pistas sus filas de la capa de ejes (``roads``), de las bermas el nombre de la
     rejilla de cotas de berma (``berms``, ``des_brm_``) o lo leído para calcularla al vuelo (``quarry``, :class:`QuarryTerms`), y lo que ya
-    se sabe que no se dibujará (``discarded``: las cortas y las pistas pedidas que no están vivas, la rejilla de bermas que ya no está)."""
+    se sabe que no se dibujará (``discarded``: las cortas y las pistas pedidas que no están vivas, la rejilla de bermas que ya no está) y, de
+    los bordes (T19), el nombre del terreno del que parte la superficie (``terrain``, :func:`terrain_of`) y los contornos de las plataformas
+    (``platforms``, :func:`platform_rings`)."""
 
     sources: tuple[str, ...]
     pit_rows: tuple[PitLayerRow, ...] = ()
@@ -1219,11 +1410,13 @@ class BreaklineSources:
     berms: str | None = None
     quarry: QuarryTerms | None = None
     discarded: Mapping[str, int] = field(default_factory=lambda: MappingProxyType({}))
+    terrain: str | None = None
+    platforms: tuple[np.ndarray, ...] = ()
 
     @property
     def needs_surface(self) -> bool:
-        """Si el cálculo lee la superficie: las bermas (su rejilla o la de una cantera) y las pistas (de qué lado sube)."""
-        return self.berms is not None or self.quarry is not None or bool(self.roads)
+        """Si el cálculo lee la superficie: las bermas (su rejilla o la de una cantera), las pistas (de qué lado sube) y los bordes (la Z)."""
+        return self.berms is not None or self.quarry is not None or bool(self.roads) or self.terrain is not None or bool(self.platforms)
 
 
 def read_breakline_sources(project: StoreProject, version: Version, settings: Mapping[str, Any]) -> BreaklineSources:
@@ -1251,17 +1444,27 @@ def read_breakline_sources(project: StoreProject, version: Version, settings: Ma
     if SOURCE_ROADS in sources:
         roads, gone = road_rows(project, version, [str(code) for code in settings.get("roads", ())])
         discarded["road_not_live"] += gone
+    terrain: str | None = None
+    if SOURCE_EDGES in sources:
+        terrain = terrain_of(project, version, str(settings["surface"]))
+        if terrain is None:
+            discarded["edges_without_terrain"] += 1
+    rings: tuple[np.ndarray, ...] = ()
+    if SOURCE_PLATFORMS in sources:
+        _layer, rings, counted_rings = platform_rings(project, version)
+        discarded.update(counted_rings)
     counted = {reason: count for reason, count in sorted(discarded.items()) if count}
-    return BreaklineSources(sources, tuple(pit_rows), tuple(sides), roads, berms, terms, MappingProxyType(counted))
+    return BreaklineSources(sources, tuple(pit_rows), tuple(sides), roads, berms, terms, MappingProxyType(counted), terrain, rings)
 
 
-def breaklines_from(sources: BreaklineSources, surface: Raster | None = None, berms: Raster | None = None, *,
-                    progress: Callable[[float, str], None] | None = None) -> Breaklines:
+def breaklines_from(sources: BreaklineSources, surface: Raster | None = None, berms: Raster | None = None,
+                    terrain: Raster | None = None, *, progress: Callable[[float, str], None] | None = None) -> Breaklines:
     """**El cálculo** de las roturas (sin proyecto; lo comparten :func:`compute_breaklines` y el trabajo de la T18): las de cada fuente de
     ``sources`` en el orden de :data:`SOURCES` —la corta (:func:`from_pit`), las bermas (:func:`from_berm_grid` con la rejilla ``berms``
-    o la calculada al vuelo, :func:`terms_berm_grid`) y las pistas (:func:`from_roads`)— con la superficie ``surface`` y sus descartes
-    sumados. ``progress(fracción, texto)`` se llama antes de cada fuente y al terminar (el trabajo para ahí si se cancela).
-    ``ValueError`` si falta la superficie o la rejilla de bermas que el cálculo necesita."""
+    o la calculada al vuelo, :func:`terms_berm_grid`), las pistas (:func:`from_roads`), los bordes con el terreno ``terrain`` y los
+    contornos de las plataformas (:func:`edges`; T19)— con la superficie ``surface`` y sus descartes sumados. ``progress(fracción,
+    texto)`` se llama antes de cada fuente y al terminar (el trabajo para ahí si se cancela). ``ValueError`` si falta la superficie, la
+    rejilla de bermas o el terreno que el cálculo necesita."""
     found = Breaklines((), sources.discarded)
     steps = [source for source in SOURCES if source in sources.sources]
     for index, source in enumerate(steps):
@@ -1282,6 +1485,14 @@ def breaklines_from(sources: BreaklineSources, surface: Raster | None = None, be
             if surface is None:
                 raise ValueError("las roturas de las pistas necesitan la superficie")
             found = found + from_roads(sources.roads, surface)
+        elif source == SOURCE_EDGES and sources.terrain is not None:
+            if surface is None or terrain is None:
+                raise ValueError(f"los bordes necesitan la superficie y su terreno de partida «{sources.terrain}»")
+            found = found + edges(surface, terrain)
+        elif source == SOURCE_PLATFORMS and sources.platforms:
+            if surface is None:
+                raise ValueError("los contornos de las plataformas necesitan la superficie")
+            found = found + edges(surface, None, sources.platforms)
     if progress is not None:
         progress(1.0, _SOURCE_TEXTS[""])
     return found
@@ -1289,7 +1500,8 @@ def breaklines_from(sources: BreaklineSources, surface: Raster | None = None, be
 
 _SOURCE_TEXTS: Mapping[str, str] = MappingProxyType({
     SOURCE_PIT: "Líneas de rotura de las cortas…", SOURCE_BERMS: "Líneas de rotura de las bermas…",
-    SOURCE_ROADS: "Líneas de rotura de las pistas…", "": "Líneas de rotura calculadas"})
+    SOURCE_ROADS: "Líneas de rotura de las pistas…", SOURCE_EDGES: "Bordes de excavación y de relleno…",
+    SOURCE_PLATFORMS: "Contornos de las plataformas…", "": "Líneas de rotura calculadas"})
 """El texto del avance de cada fuente (y el del final)."""
 
 
@@ -1300,7 +1512,8 @@ def compute_breaklines(project: StoreProject, version: Version, settings: Mappin
     sources = read_breakline_sources(project, version, settings)
     berms = None if sources.berms is None else read_surface(project, sources.berms, version_uid=version.uid)
     surface = read_surface(project, str(settings["surface"]), version_uid=version.uid) if sources.needs_surface else None
-    return breaklines_from(sources, surface, berms)
+    terrain = None if sources.terrain is None else read_surface(project, sources.terrain, version_uid=version.uid)
+    return breaklines_from(sources, surface, berms, terrain)
 
 
 def breaklines_message(name: str, found: Breaklines) -> str:
@@ -1365,22 +1578,29 @@ def write_breaklines(project: StoreProject, handle: OperationHandle) -> tuple[Da
 
 
 def breakline_request(project: StoreProject, surface: str, *, version: str, name: str | None = None, pits: Iterable[str] = (),
-                      roads: Iterable[str] = (), frozen: str | None = None) -> tuple[Version, dict[str, Any], tuple[Use, ...]]:
+                      roads: Iterable[str] = (), frozen: str | None = None,
+                      edges: bool = False) -> tuple[Version, dict[str, Any], tuple[Use, ...]]:
     """Lo que anota ``des.breaklines`` de las roturas de la superficie ``surface`` (el nombre de su dato; congelada si se da ``frozen``) en
     la versión ``version`` (uid o código; editable), con el nombre ``name`` (por defecto, el de la superficie): la versión, sus ajustes y
     sus entradas. Las fuentes son las que hay: las cortas ``pits`` y las pistas ``roads`` (por código; ninguna: todas las calculadas y vivas
     de la versión, T18) y la rejilla de cotas de berma de la superficie (:func:`berm_grid_of`), si la tiene, o su escalonado registrado de
-    cantera de la 014 (:func:`quarry_benching_of`, T36). Lo comparten guardar (:func:`save_breaklines`) y el trabajo de ``bl`` (T18). Rechazos
-    sin escribir nada: los de ``design.store.require_version`` (RF-009-21), ``ValueError`` si se pide una corta o una pista que no está o el
-    nombre no vale, y ``des.breaklines_no_benching`` si no hay de qué (ni cortas, ni pistas, ni rejilla de bermas, ni cantera con su
-    perfil; RF-028-17). Solo lee."""
+    cantera de la 014 (:func:`quarry_benching_of`, T36) y, con ``edges`` (T19; RF-028-18), los bordes con el terreno del que parte la
+    superficie (:func:`terrain_of`, si lo tiene) y los contornos de las plataformas de la capa de entidades de la versión
+    (:func:`platform_rings`, si tiene alguna): **sin escalonado registrado, con ``edges`` se dan solo los bordes** (RF-028-17). Lo
+    comparten guardar (:func:`save_breaklines`) y el trabajo de ``bl`` (T18). Rechazos sin escribir nada: los de
+    ``design.store.require_version`` (RF-009-21), ``ValueError`` si se pide una corta o una pista que no está o el nombre no vale, y
+    ``des.breaklines_no_benching`` si no hay de qué (ni cortas, ni pistas, ni rejilla de bermas, ni cantera con su perfil, ni, con
+    ``edges``, terreno ni plataformas; RF-028-17). Solo lee."""
     found_version = require_version(project, version, provenance.BREAKLINES)
     codes, names = _pit_inputs(project, found_version, list(pits))
     road_codes, road_names = _road_inputs(project, found_version, list(roads))
     berms = berm_grid_of(project, found_version, surface)
     benching = None if berms is not None else quarry_benching_of(project, found_version, surface)
     stepped = berms is not None or benching is not None
-    sources = [source for source, present in ((SOURCE_PIT, bool(codes)), (SOURCE_BERMS, stepped), (SOURCE_ROADS, bool(road_codes)))
+    terrain = terrain_of(project, found_version, surface) if edges else None
+    layer, rings, _counted = platform_rings(project, found_version) if edges else (None, (), {})
+    sources = [source for source, present in ((SOURCE_PIT, bool(codes)), (SOURCE_BERMS, stepped), (SOURCE_ROADS, bool(road_codes)),
+                                              (SOURCE_EDGES, terrain is not None), (SOURCE_PLATFORMS, bool(rings)))
                if present]
     shown = surface if name is None else name
     if not sources:
@@ -1388,16 +1608,17 @@ def breakline_request(project: StoreProject, surface: str, *, version: str, name
     settings = breakline_settings(shown, surface, sources=sources, pits=codes, roads=road_codes)
     provenance.dataset_name(provenance.BREAKLINES_TABLE, settings["name"])  # un nombre sin letras ni cifras no vale
     inputs = breakline_inputs(surface, names, berms=berms, benching=() if benching is None else benching.uses(available_tables(project)),
-                              roads=road_names, frozen=frozen)
+                              roads=road_names, frozen=frozen, terrain=terrain, entity_layer=layer if rings else None)
     return found_version, settings, inputs
 
 
 def save_breaklines(project: StoreProject, surface: str, *, version: str, name: str | None = None, pits: Iterable[str] = (),
-                    roads: Iterable[str] = (), frozen: str | None = None) -> tuple[DatasetRecord, ...]:
-    """Las roturas de la superficie ``surface`` en la versión ``version`` (:func:`breakline_request`), calculadas y guardadas en el hilo
-    que llama (:func:`write_breaklines`). Con el mismo nombre en la misma versión, sustituye su contenido. Rechazos sin escribir nada: los
-    de :func:`breakline_request` y los de la procedencia."""
-    found_version, settings, inputs = breakline_request(project, surface, version=version, name=name, pits=pits, roads=roads, frozen=frozen)
+                    roads: Iterable[str] = (), frozen: str | None = None, edges: bool = False) -> tuple[DatasetRecord, ...]:
+    """Las roturas de la superficie ``surface`` en la versión ``version`` (:func:`breakline_request`; con ``edges``, también los bordes),
+    calculadas y guardadas en el hilo que llama (:func:`write_breaklines`). Con el mismo nombre en la misma versión, sustituye su
+    contenido. Rechazos sin escribir nada: los de :func:`breakline_request` y los de la procedencia."""
+    found_version, settings, inputs = breakline_request(project, surface, version=version, name=name, pits=pits, roads=roads, frozen=frozen,
+                                                        edges=edges)
     with run_operation(project, provenance.BREAKLINES, settings=settings, inputs=inputs, version=found_version.uid) as handle:
         return write_breaklines(project, handle)
 

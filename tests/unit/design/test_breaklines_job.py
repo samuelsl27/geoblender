@@ -31,6 +31,7 @@ from tests.support import design_fixtures as dfx
 from tests.support.package import import_geoblender
 from tests.support.repo import EXTENSION_DIR
 from tests.unit.design import test_breaklines_berms as berm_cases
+from tests.unit.design import test_breaklines_edges as edge_cases
 from tests.unit.design import test_breaklines_pit as pit_cases
 
 breaklines = import_geoblender("design.breaklines")
@@ -136,6 +137,23 @@ class BreaklinesJobTest(unittest.TestCase):
         found, _summary = self.run_job(folder)
         same(self, found, breaklines.breaklines_from(sources, surface))
         self.assertEqual({line.level_m for line in found.lines}, {1287.4, 1295.4})
+
+    def test_the_edges_and_the_platforms_in_out_bit_for_bit(self) -> None:
+        """RF-028-18 (T19) en el trabajo: con el terreno copiado a ``in/terrain`` y los contornos de las plataformas como arrays de ``in/``,
+        los bordes y los contornos de ``out/`` son los del cálculo directo bit a bit, con lo descartado; sin rejilla de bermas."""
+        design, terrain = edge_cases.surfaces(edge_cases.cut_and_fill)
+        design_file, terrain_file = self.base / "diseno.tif", self.base / "terreno.tif"
+        writer.write_geotiff(design, design_file, profile="project")
+        writer.write_geotiff(terrain, terrain_file, profile="project")
+        ring = np.array([(10.0, 10.0), (25.0, 10.0), (25.0, 18.0), (10.0, 18.0), (10.0, 10.0)]) + (edge_cases.X0, edge_cases.Y0)
+        beyond = np.array([(90.0, 20.0), (110.0, 20.0), (110.0, 30.0), (90.0, 30.0), (90.0, 20.0)]) + (edge_cases.X0, edge_cases.Y0)
+        sources = breaklines.BreaklineSources(("edges", "platforms"), discarded=MappingProxyType({"platform_discarded": 1}),
+                                              terrain="gis_dtm_terreno", platforms=(ring, beyond))
+        folder = self.prepare(sources, files={design_jobs.INPUT_SURFACE: design_file, design_jobs.INPUT_TERRAIN: terrain_file})
+        found, _summary = self.run_job(folder)
+        same(self, found, breaklines.breaklines_from(sources, design, None, terrain))
+        self.assertEqual([line.kind for line in found.lines], ["edge_cut", "edge_fill", "platform", "platform"])
+        self.assertEqual(dict(found.discarded), {"platform_discarded": 1, "platform_outside": 1})
 
     def test_cancel_midway_or_at_the_end_leaves_out_empty(self) -> None:
         """RF-028-24: cancelar a mitad del cálculo o con todo escrito (el último aviso, 100 %) para el trabajo y deja ``out/`` vacía."""

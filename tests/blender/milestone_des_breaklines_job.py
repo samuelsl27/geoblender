@@ -17,6 +17,8 @@ hilo de Blender escribe** lo que deja en ``out/``.
 - RF-008-26 (c): cambiadas la superficie y su rejilla de bermas, «Recalcular lo obsoleto» relanza el trabajo y deja las roturas nuevas en
   una operación que sustituye a la anterior.
 - RF-028-17 (d): una superficie sin escalonado registrado (ni cortas ni pistas en la versión) se rechaza sin empezar ninguna operación.
+- RF-028-18 (e; T19): con los bordes, el terreno del que parte una superficie de diseño se copia también a ``in/`` y los bordes escritos
+  son los del cálculo directo bit a bit.
 
 Se ejecuta con ``tools/run_blender_tests.py``.
 """
@@ -46,6 +48,8 @@ WEST, NORTH = 514_000.0, 4_302_000.0
 COLS, ROWS, STEP_M = 32, 12, 1.0
 VERSION_OP = "core.test_breaklines_job"
 SURFACE, BERMS, FLAT = "des_srf_bancos", "des_brm_bancos", "des_srf_llano"
+CUT = "des_srf_corte"
+"""Una superficie de diseño con un hoyo en el terreno llano (T19)."""
 WORKER = "des_breaklines"
 OP_TYPE = "des.breaklines"
 PROFILE = (731.4,) * 8 + (734.0, 736.7) + (739.4,) * 8 + (742.0, 742.0) + (747.4,) * 6 + (749.0, 751.0, 753.0, 755.0, 757.0, 759.0)
@@ -316,6 +320,36 @@ class BreaklinesJobTest(unittest.TestCase):
         self.assertTrue(job_uid)
         self.assertSame(self.breaklines.read_breaklines(self.project, "Recalculada", version_uid=self.v1.uid),
                         self.breaklines.from_berm_grid(berms, surface))
+
+    def test_e_the_edges_with_their_terrain_copied_to_the_job(self) -> None:
+        """RF-028-18, RF-028-24 (T19): una superficie de diseño (papel ``design_surface``) con un hoyo de 2 m en el terreno llano del que
+        parte (la entrada ``surface`` de su operación): con los bordes, el hilo de Blender copia también el terreno a ``in/`` y lo escrito
+        son los bordes del cálculo directo bit a bit, con el terreno como entrada ``start_surface``."""
+        gis_store, datasets = _module("gis.store"), _module("core.datasets.model")
+        grid = _module("gis.grid").Grid(WEST, NORTH, STEP_M, STEP_M, COLS, ROWS)
+        crs, vertical = gis_store.project_references(self.project)
+        values = np.full((ROWS, COLS), 735.0)
+        values[3:8, 4:10] -= 2.0
+        design = _module("gis.raster").Raster(grid, values, crs, vertical)
+        terrain = _module("gis.raster").Raster(grid, np.full((ROWS, COLS), 735.0), crs, vertical)
+        locator = _module("core.versions.model").version_locator(f"rasters/{CUT}.tif", self.v1.code)
+        _module("gis.geotiff.writer").write_geotiff(design, Path(self.project.root, *locator.split("/")), profile="project")
+        spec = datasets.DatasetSpec(CUT, "des", "raster", datasets.Store.RASTERS, locator, reader=_module("gis.content").GEOTIFF.id,
+                                    role=self.provenance.DESIGN_SURFACE_ROLE, crs_epsg=crs.epsg)
+        operations = _module("core.provenance.operations")
+        made = operations.begin_operation(self.project, VERSION_OP, settings={"name": CUT}, inputs=[operations.Use(FLAT, "surface")],
+                                          executor="blender", version=self.v1.uid)
+        with self.project.write_transaction() as conn:
+            made.complete(conn, outputs=[spec])
+        handle, _job = self.des_breaklines.start_breaklines(self.project, CUT, version=self.v1.uid, name="Corte", edges=True)
+        self.settle()
+        self.assertEqual(self.operation(handle.uid)[1], "done")
+        inputs = self.rows("SELECT d.name, io.role FROM gb_operation_io AS io JOIN gb_dataset AS d ON d.uid = io.item_uid "
+                           "WHERE io.operation_uid = ? AND io.direction = 'in' ORDER BY io.fid", handle.uid)
+        self.assertEqual(inputs, [(CUT, "surface"), (FLAT, self.breaklines.START_SURFACE_ROLE)])
+        found = self.breaklines.read_breaklines(self.project, "Corte", version_uid=self.v1.uid)
+        self.assertSame(found, self.breaklines.edges(design, terrain))
+        self.assertEqual([line.kind for line in found], ["edge_cut"])
 
     def test_d_without_benching_it_is_refused_before_starting(self) -> None:
         """RF-028-17: las roturas de una superficie sin escalonado registrado (y sin cortas ni pistas en la versión) se rechazan diciendo

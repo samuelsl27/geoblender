@@ -3,7 +3,8 @@
 §5.3 «Trabajos»; principio 7).
 
 - :func:`start_breaklines` empieza la operación ``des.breaklines`` («en curso», de la versión; sus ajustes y sus entradas, los de
-  ``design.breaklines.breakline_request``: las cortas, las bermas —también las de una cantera de la 014, al vuelo— y las pistas) y lanza
+  ``design.breaklines.breakline_request``: las cortas, las bermas —también las de una cantera de la 014, al vuelo—, las pistas y, si se
+  piden, los bordes, T19) y lanza
   su trabajo ``des_breaklines`` (``design.jobs``) por el monitor de los trabajos (barra de estado, cancelable). **El hilo de Blender lee**
   lo que usan las fuentes (``design.breaklines.read_breakline_sources``: va en la petición y como arrays de ``in/``) y copia a ``in/`` la
   superficie que consume (viva o congelada) y su rejilla de bermas; **el trabajo calcula** sin abrir el proyecto. Al terminar, **el hilo de
@@ -41,18 +42,19 @@ __all__ = ["recompute_breaklines", "start_breaklines"]
 
 
 def start_breaklines(project: Any, surface: str, *, version: str, name: str | None = None, pits: Iterable[str] = (),
-                     roads: Iterable[str] = (), frozen: str | None = None,
+                     roads: Iterable[str] = (), frozen: str | None = None, edges: bool = False,
                      launch: Callable[..., Any] | None = None) -> tuple[OperationHandle, Any]:
     """Las roturas de la superficie de diseño ``surface`` (el nombre de su dato; congelada si se da ``frozen``) en la versión ``version``
     (uid o código), con el nombre ``name`` (por defecto, el de la superficie), de las cortas ``pits`` y las pistas ``roads`` (por código;
-    ninguna: todas las calculadas y vivas) y de su escalonado registrado: empieza la operación y lanza su trabajo con ``launch`` (por
+    ninguna: todas las calculadas y vivas), de su escalonado registrado y, con ``edges``, sus bordes con el terreno del que parte y los
+    contornos de las plataformas (T19): empieza la operación y lanza su trabajo con ``launch`` (por
     defecto, ``core_provenance.launch_job``). Devuelve la operación «en curso» y el trabajo. Los rechazos de
     ``design.breaklines.breakline_request`` (RF-028-17 incluido) y de la procedencia, sin escribir nada; si no se puede lanzar, la
     operación queda fallida con su motivo y el error sigue."""
     from ...design import breaklines  # al usarlo (RNF-001-03)
 
     found, settings, inputs = breaklines.breakline_request(project, surface, version=version, name=name, pits=pits, roads=roads,
-                                                           frozen=frozen)
+                                                           frozen=frozen, edges=edges)
     handle = begin_operation(project, provenance.BREAKLINES, settings=settings, inputs=inputs, executor="job_thread", version=found.uid)
     return handle, _launch(handle, launch or core_provenance.launch_job)
 
@@ -90,6 +92,11 @@ def _launch(handle: OperationHandle, launch: Callable[..., Any]) -> Any:
         if sources.berms is not None:
             path, _record = surface_file(project, _consumed(handle, provenance.FAMILIES_BY_CODE[provenance.BERMS_GRID].role))
             files[jobs.INPUT_BERMS] = path
+        if sources.terrain is not None:
+            path, record = surface_file(project, _consumed(handle, breaklines.START_SURFACE_ROLE))
+            if record.kind != "raster":
+                raise ValueError(f"«{record.name}» es un TIN: los bordes se miden con una rejilla")
+            files[jobs.INPUT_TERRAIN] = path
         crs, vertical = project_references(project)
         params.update({"name": str(handle.settings["surface"]), "crs": gis_jobs.crs_json(crs), "vertical": gis_jobs.vertical_json(vertical),
                        "count": count})

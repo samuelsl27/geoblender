@@ -190,7 +190,7 @@ class SourceTest(unittest.TestCase):
         """Plan §5.3: las pistas son la tercera fuente (tras la corta y las bermas) con sus motivos de descarte y su texto; los ajustes
         llevan sus pistas por código (ordenadas; una que no es una pista o está dos veces no vale) y las entradas, el eje por estaciones de
         cada una (``des_rdx_``, papel ``road_axis``)."""
-        self.assertEqual(breaklines.SOURCES, ("pit", "berms", "roads"))
+        self.assertEqual(breaklines.SOURCES[:3], ("pit", "berms", "roads"))  # los bordes, detrás (T19)
         reasons = {"road_without_width", "road_degenerate", "road_edge_crossed", "road_edge_point", "road_side_unknown", "road_not_live"}
         self.assertLessEqual(reasons, set(breaklines.DISCARD_REASONS))
         for reason in reasons:

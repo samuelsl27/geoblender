@@ -14,8 +14,9 @@ con ``ingest_job``). Cancelar a mitad, o un fallo, deja ``out/`` vacía; un erro
 y su texto (RF-004-12), y una petición que no vale, ``request_invalid``.
 
 - ``des_breaklines`` (T18; RF-028-16): ``name``, ``crs``, ``vertical``, ``count`` (las celdas, para estimar) y lo que leyeron las
-  fuentes de las roturas en el hilo de Blender (:func:`breakline_job_payload`: las cortas, sus rampas, las pistas y la cantera, con sus
-  vértices y rejillas como arrays de ``in/``); ``surface`` y, si la tiene, ``berms`` (las rejillas, ``.tif``) → ``breaklines.npz``
+  fuentes de las roturas en el hilo de Blender (:func:`breakline_job_payload`: las cortas, sus rampas, las pistas, la cantera y los
+  contornos de las plataformas, con sus vértices y rejillas como arrays de ``in/``); ``surface`` y, si la tiene, ``berms`` y, con los
+  bordes (T19), ``terrain`` (las rejillas, ``.tif``) → ``breaklines.npz``
   (:func:`write_breaklines_npz`): las roturas de ``design.breaklines.breaklines_from``, que escribe el hilo de Blender con
   ``design.breaklines.breaklines_writer``.
 - ``des_design_contours`` (T15; RF-028-15): ``name``, ``crs`` y ``vertical`` (los del proyecto, en JSON: ``gis.jobs.crs_json``),
@@ -54,6 +55,7 @@ __all__ = [
     "DESIGN_CONTOURS",
     "INPUT_BERMS",
     "INPUT_SURFACE",
+    "INPUT_TERRAIN",
     "OUT_BREAKLINES",
     "OUT_CONTOURS",
     "OWNER",
@@ -87,6 +89,8 @@ DESIGN_BREAKLINES = "des_breaklines"
 """Las líneas de rotura de una superficie de diseño (spec 028, T18)."""
 INPUT_BERMS = "berms"
 """La entrada de ``in/`` con la rejilla de cotas de berma (``des_brm_``) de la superficie, si la tiene."""
+INPUT_TERRAIN = "terrain"
+"""La entrada de ``in/`` con el terreno del que parte la superficie, si se piden sus bordes (T19)."""
 OUT_BREAKLINES = JobOutput("breaklines.npz", "breaklines")
 """Las roturas en ``out/`` (:func:`write_breaklines_npz`) y su papel."""
 BREAKLINE_CELL_S = 2 * GRID_CELL_S + CONTOUR_CELL_S
@@ -230,7 +234,8 @@ def breakline_job_payload(sources: Any) -> tuple[dict[str, Any], dict[str, np.nd
     la cantera; ``launch_job(arrays=…)``). La superficie y la rejilla de bermas no van aquí: se copian a ``in/`` (:data:`INPUT_SURFACE`,
     :data:`INPUT_BERMS`). :func:`breakline_sources_of` lo deshace bit a bit."""
     params: dict[str, Any] = {"sources": list(sources.sources), "discarded": dict(sources.discarded), "berms": sources.berms is not None,
-                              "pits": [], "ramps": [], "roads": [], "quarry": None}
+                              "pits": [], "ramps": [], "roads": [], "quarry": None, "terrain": sources.terrain is not None,
+                              "platforms": [len(ring) for ring in sources.platforms]}
     arrays: dict[str, np.ndarray] = {}
     for row in sources.pit_rows:
         params["pits"].append({"code": row.code, "name": row.name, "state": str(row.state), "bench": row.bench, "kind": row.kind,
@@ -247,6 +252,8 @@ def breakline_job_payload(sources: Any) -> tuple[dict[str, Any], dict[str, np.nd
                                 "n": len(road.points)})
     if sources.roads:
         arrays["road_points"] = _packed([road.points for road in sources.roads])
+    if sources.platforms:
+        arrays["platform_rings"] = _packed(list(sources.platforms))
     terms = sources.quarry
     if terms is not None:
         grid = terms.grid
@@ -307,9 +314,12 @@ def breakline_sources_of(ctx: Any) -> Any:
                                 _array(ctx, "quarry_anchor_grid") if quarry["anchor_grid"] else None,
                                 _array(ctx, "quarry_floors") if quarry["floors"] else None, str(quarry["floors_layer"]),
                                 float(quarry["min_thickness_m"]))
+        counts = [int(item) for item in params.get("platforms") or []]
+        rings = tuple(_split(_array(ctx, "platform_rings"), counts, "los contornos de las plataformas")) if counts else ()
         discarded = {str(key): int(value) for key, value in dict(params.get("discarded") or {}).items()}
         return BreaklineSources(tuple(str(item) for item in params["sources"]), rows, sides, roads,
-                                INPUT_BERMS if params.get("berms") else None, terms, MappingProxyType(discarded))
+                                INPUT_BERMS if params.get("berms") else None, terms, MappingProxyType(discarded),
+                                INPUT_TERRAIN if params.get("terrain") else None, rings)
     except JobError:
         raise
     except (KeyError, TypeError, ValueError, OSError) as error:
@@ -361,8 +371,8 @@ def read_breaklines_npz(path: Any) -> Any:
 
 def run_breaklines(ctx: Any) -> dict[str, Any]:
     """``des_breaklines`` (T18): las líneas de rotura de lo que leyeron sus fuentes (:func:`breakline_sources_of`), con la superficie de
-    ``in/surface`` y la rejilla de bermas de ``in/berms`` si las necesitan (``design.breaklines.breaklines_from``: la corta, las bermas
-    —también las de una cantera, al vuelo— y las pistas), en ``breaklines.npz``, con su avance y su cancelación (RF-028-24); el resumen dice
+    ``in/surface``, la rejilla de bermas de ``in/berms`` y el terreno de ``in/terrain`` si las necesitan
+    (``design.breaklines.breaklines_from``: la corta, las bermas —también las de una cantera, al vuelo—, las pistas y los bordes), en ``breaklines.npz``, con su avance y su cancelación (RF-028-24); el resumen dice
     cuántas y lo descartado. Si se cancela o falla, ``out/`` vacía."""
     try:
         return _run_breaklines(ctx)
@@ -397,8 +407,9 @@ def _run_breaklines(ctx: Any) -> dict[str, Any]:
     sources = breakline_sources_of(ctx)
     ctx.progress(0.0, BREAKLINES_READING_TEXT)
     surface = _grid_input(ctx, INPUT_SURFACE, crs, vertical, _span(ctx, 0.0, 0.1)) if sources.needs_surface else None
-    berms = _grid_input(ctx, INPUT_BERMS, crs, vertical, _span(ctx, 0.1, 0.2)) if sources.berms is not None else None
-    found = breaklines_from(sources, surface, berms, progress=_span(ctx, 0.2, 0.9))
+    berms = _grid_input(ctx, INPUT_BERMS, crs, vertical, _span(ctx, 0.1, 0.15)) if sources.berms is not None else None
+    terrain = _grid_input(ctx, INPUT_TERRAIN, crs, vertical, _span(ctx, 0.15, 0.2)) if sources.terrain is not None else None
+    found = breaklines_from(sources, surface, berms, terrain, progress=_span(ctx, 0.2, 0.9))
     ctx.progress(0.9, BREAKLINES_WRITING_TEXT)
     write_breaklines_npz(ctx.output_path(OUT_BREAKLINES.file), found)
     summary = {"lines": len(found.lines), "vertices": sum(len(line.xyz) for line in found.lines), "discarded": dict(found.discarded),
