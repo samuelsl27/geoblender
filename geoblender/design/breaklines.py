@@ -20,12 +20,31 @@ exacto**, así que no se muestrea nada:
   del de la pared (por mayoría en hasta :data:`SIDE_PROBES` estaciones). La banda, las revueltas y los rellanos de la capa son la misma
   rampa: no dan roturas aparte.
 
-Las bermas (T17), las pistas (T18), los bordes (T19) y los filtros (T20) son **otras fuentes** que se añaden a :data:`SOURCES` y a
-``_SOURCE_LINES`` con su función, sus entradas y sus motivos de descarte; la operación, la tabla y el recuento no cambian.
+**Las bermas** (T17, :func:`from_berm_grid`, A6): la rejilla de cotas de berma de la 013 (``des_brm_``, RF-013-28: la cota real en las
+celdas de berma y ``NaN`` fuera) y la superficie de la que se midió. Por cada **región conexa** de celdas de berma a una misma cota real *zb*
+(la de la tabla ``des_bmt_``: redondeada a 10⁻⁶ m, como allí), su borde se traza con *marching squares* (``gis.contours`` a nivel 0,5 sobre
+la indicadora de la región: cada vértice, en el punto medio entre una celda de la región y una de fuera) y cada vértice se clasifica por la
+celda de fuera: **más baja**, la cabeza del banco de debajo (``crest``); **más alta**, el pie del banco de encima (``toe``); sin dato o fuera
+de la rejilla, ninguna (donde la berma acaba contra la ladera, su borde también es un cambio de pendiente: cabeza si la ladera queda más
+baja, pie si más alta; trozos cortos que limpiarán los filtros de D-5, T20). Las rachas de vértices de un mismo tipo son las líneas, **con Z = zb en todos sus vértices** (nunca una cota supuesta
+en un múltiplo de nada: RF-028-16); una racha de un solo vértice se cuenta (``berm_edge_point``). **La altura de banco** es la
+diferencia con **la berma contigua**: desde cada vértice se cruza la cara en línea recta (de la celda de dentro a la de fuera) hasta la
+primera celda de berma de otra cota —hacia abajo desde una cabeza, hacia arriba desde un pie; si antes la superficie se da la vuelta, sale de
+la rejilla o no tiene dato, ninguna— y la de la línea es la mediana baja de sus vértices (una diferencia real, redondeada a 10⁻⁹ m como la
+tabla de bermas). Se mide en la propia rejilla porque es lo que se construyó: ni la tabla (sus cotas son por sector, y una región no dice de
+qué sector es) ni el perfil (la berma de encima puede faltar o estar anclada a otra cota) dan la cara real. **El banco** cuenta las cotas de
+berma de la rejilla desde abajo, desde 0: el pie a la *i*-ésima es del banco *i* y su cabeza, del *i* − 1 (la de la más baja, de ninguno).
+
+Las pistas (T18), los bordes (T19) y los filtros (T20) son **otras fuentes** que se añaden a :data:`SOURCES` y a ``_SOURCE_LINES`` con su
+función, sus entradas y sus motivos de descarte; la operación, la tabla y el recuento no cambian.
 
 **La operación** ``des.breaklines`` (de versión; ``design.provenance``): sus ajustes (:func:`breakline_settings`: el nombre, la
-superficie, las fuentes y las cortas por código), lo que consume (:func:`breakline_inputs`: la superficie con el papel ``surface`` y, de
-cada corta, sus polilíneas y sus rampas) y nada de parámetros (los filtros de D-5 son de la T20). Guardar (:func:`save_breaklines`) y
+superficie, las fuentes y las cortas por código), lo que consume (:func:`breakline_inputs`: la superficie con el papel ``surface``, de
+cada corta, sus polilíneas y sus rampas, y la rejilla de cotas de berma del escalonado que hizo la superficie, :func:`berm_grid_of`) y nada
+de parámetros (los filtros de D-5 son de la T20). Las fuentes salen de lo que tiene la versión: la corta, si hay cortas; las bermas, si la
+superficie tiene su rejilla. **Sin escalonado registrado** (ni lo uno ni lo otro), se rechaza (RF-028-17, ``des.breaklines_no_benching``):
+dice por qué y qué superficies de la versión lo tienen (:func:`benched_surfaces`), y no deduce bermas de las curvas; las curvas y los
+bordes se siguen pidiendo aparte. Guardar (:func:`save_breaklines`) y
 recalcular (:func:`recompute_breaklines`) hacen lo mismo con la operación «en curso» (:func:`write_breaklines`): leen las fuentes,
 calculan y escriben ``des_dbk_<superficie>_<vNN>`` y completan en **una** transacción (:func:`breaklines_writer`, que usará el trabajo de
 la T18 desde el hilo de Blender).
@@ -46,6 +65,7 @@ from typing import Any
 
 import numpy as np
 
+from ..core.datasets import registry as dataset_registry
 from ..core.datasets.model import DatasetRecord, DatasetSpec
 from ..core.gpkg.base import ColumnDef, create_feature_table
 from ..core.gpkg.wkb import decode_geometry, encode_geometry
@@ -54,10 +74,16 @@ from ..core.provenance.operations import operation as run_operation
 from ..core.provenance.recompute import RecomputeRequest
 from ..core.versions import read as versions_read
 from ..core.versions.model import Version
+from ..gis.contours import contours_from_raster
+from ..gis.grid import Grid
+from ..gis.raster import Raster
 from ..gis.store import StoreProject, insert_rows, project_references
 from . import entities, entity_store, pit_layer, provenance
+from .berms import ANCHOR_TOLERANCE_M
+from .messages import DesignError
 from .pit_layer import PitLayerRow
 from .store import require_version
+from .surfaces import read_surface
 
 __all__ = [
     "COLUMNS",
@@ -67,10 +93,14 @@ __all__ = [
     "KINDS",
     "SIDE_PROBES",
     "SOURCES",
+    "SOURCE_BERMS",
     "SOURCE_PIT",
     "Breakline",
     "Breaklines",
     "RampSides",
+    "benched_surfaces",
+    "berm_breaklines",
+    "berm_grid_of",
     "breakline_inputs",
     "breakline_rows",
     "breakline_settings",
@@ -78,6 +108,7 @@ __all__ = [
     "breaklines_writer",
     "compute_breaklines",
     "discard_text",
+    "from_berm_grid",
     "from_pit",
     "pit_breaklines",
     "read_breaklines",
@@ -98,13 +129,17 @@ RAMP_KINDS: tuple[str, ...] = ("ramp_crest", "ramp_toe")
 LEVEL_TOLERANCE_M = 1e-3
 """Una rotura de cota fija tiene todos sus vértices a su cota a ±1 mm (RF-028-16, CE-028-04)."""
 SOURCE_PIT = "pit"
-SOURCES: tuple[str, ...] = (SOURCE_PIT,)
-"""Las fuentes de las roturas, en el orden en que se escriben: hoy la corta (T16); las bermas, las pistas y los bordes las añaden sus tareas."""
+SOURCE_BERMS = "berms"
+SOURCES: tuple[str, ...] = (SOURCE_PIT, SOURCE_BERMS)
+"""Las fuentes de las roturas, en el orden en que se escriben: la corta (T16) y la rejilla de bermas (T17); las pistas y los bordes las
+añaden sus tareas."""
 DISCARD_REASONS: Mapping[str, str] = MappingProxyType({
     "ramp_without_width": "rampa sin su ancho",
     "ramp_side_unknown": "rampa sin pies ni crestas que digan de qué lado está la pared",
     "ramp_degenerate": "rampa sin dos estaciones distintas",
     "pit_not_live": "corta descartada o sin calcular",
+    "berm_edge_point": "borde de berma de un solo punto",
+    "berms_not_live": "rejilla de cotas de berma descartada o sin calcular",
 })
 """Los motivos por los que una fuente no da una rotura, con su texto (plan §5.3); los filtros de D-5 añaden los suyos (T20)."""
 SIDE_PROBES = 64
@@ -378,6 +413,180 @@ def read_ramp_sides(conn: sqlite3.Connection, table: str, code: str) -> tuple[Ra
     return tuple(RampSides(code, ramp, bench, [item[0] for item in widths], [item[1] for item in widths]) for (ramp, bench), widths in grouped.items())
 
 
+# --- La rejilla de bermas (A6) ----------------------------------------------------------------------------------------------
+
+_UNITS_PER_M = 1_000_000
+"""La cota de una berma, en micras: la de la tabla ``des_bmt_`` (``design.berms`` agrupa así)."""
+_HEIGHT_DECIMALS = 9
+"""La altura de banco se redondea a 10⁻⁹ m, como las cifras de la tabla de bermas."""
+_CROSSING = 0.5
+"""El nivel de la indicadora de una región que traza su borde: el punto medio entre una celda de dentro y una de fuera."""
+
+
+def _regions(units: np.ndarray, berm: np.ndarray) -> np.ndarray:
+    """La región conexa (vecinas de fila o de columna a la misma cota en micras) de cada celda de berma, ``-1`` fuera: su número es el
+    índice, entre las celdas de berma en el orden de la rejilla, de su primera celda. Uniones y saltos de puntero vectorizados."""
+    nrows, ncols = berm.shape
+    cells = np.flatnonzero(berm)
+    index = np.full(berm.size, -1, dtype=np.int64)
+    index[cells] = np.arange(len(cells), dtype=np.int64)
+    flat = units.ravel()
+    pairs = []
+    for step, joined in ((1, berm[:, :-1] & berm[:, 1:]), (ncols, berm[:-1, :] & berm[1:, :])):
+        rows, cols = np.nonzero(joined)
+        first = rows * ncols + cols
+        same = flat[first] == flat[first + step]
+        pairs.append((index[first[same]], index[first[same] + step]))
+    left = np.concatenate([item[0] for item in pairs])
+    right = np.concatenate([item[1] for item in pairs])
+    parent = np.arange(len(cells), dtype=np.int64)
+    while True:
+        a, b = parent[left], parent[right]
+        differ = a != b
+        if not differ.any():
+            break
+        np.minimum.at(parent, np.maximum(a[differ], b[differ]), np.minimum(a[differ], b[differ]))
+        while True:
+            jumped = parent[parent]
+            if np.array_equal(jumped, parent):
+                break
+            parent = jumped
+    found = np.full(berm.size, -1, dtype=np.int64)
+    found[cells] = parent
+    return found.reshape(berm.shape)
+
+
+def _vertex_cells(xy: np.ndarray, grid: Grid) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Las dos celdas (fila y columna en ``grid``; pueden caer fuera) entre cuyos centros está cada vértice de un borde trazado: una
+    coordenada está en un centro y la otra, a medio camino entre dos."""
+    col = (xy[:, 0] - grid.west) / grid.dx - 0.5
+    row = (grid.north - xy[:, 1]) / grid.dy - 0.5
+    across = np.abs(col - np.round(col)) > 0.25  # a medio camino entre dos columnas
+    row_a = np.where(across, np.round(row), np.floor(row)).astype(np.int64)
+    col_a = np.where(across, np.floor(col), np.round(col)).astype(np.int64)
+    return row_a, col_a, row_a + (~across), col_a + across
+
+
+def _contiguous(units: np.ndarray, berm: np.ndarray, surface: np.ndarray, rows: np.ndarray, cols: np.ndarray, d_row: np.ndarray,
+                d_col: np.ndarray, level: int, up: np.ndarray) -> np.ndarray:
+    """La altura (m) hasta la berma contigua desde cada vértice: de su celda de fuera (``rows``, ``cols``) en línea recta (``d_row``,
+    ``d_col``) hasta la primera celda de berma de otra cota, más alta si ``up`` y más baja si no; ``NaN`` si antes la superficie se da la
+    vuelta (baja de la berma subiendo, sube bajando), no tiene dato o se sale de la rejilla."""
+    nrows, ncols = surface.shape
+    found = np.full(len(rows), np.nan)
+    r, c = rows.copy(), cols.copy()
+    active = np.ones(len(rows), dtype=bool)
+    zb = level / _UNITS_PER_M
+    while active.any():
+        inside = (r >= 0) & (r < nrows) & (c >= 0) & (c < ncols)
+        active &= inside
+        at = np.flatnonzero(active)
+        if len(at) == 0:
+            break
+        rr, cc = r[at], c[at]
+        value = surface[rr, cc]
+        hit = berm[rr, cc] & (units[rr, cc] != level)
+        diff = units[rr, cc] - level
+        right_way = np.where(up[at], diff > 0, diff < 0)
+        good = hit & right_way
+        found[at[good]] = np.round(np.abs(diff[good]) / _UNITS_PER_M, _HEIGHT_DECIMALS)
+        with np.errstate(invalid="ignore"):
+            turned = ~np.isfinite(value) | np.where(up[at], value < zb - ANCHOR_TOLERANCE_M, value > zb + ANCHOR_TOLERANCE_M)
+        active[at[hit | turned]] = False
+        r += d_row
+        c += d_col
+    return found
+
+
+def _runs(kinds: np.ndarray, closed: bool) -> list[tuple[int, np.ndarray]]:
+    """Las rachas de vértices seguidos del mismo tipo (``kinds``: 1 cabeza, 2 pie, 0 ninguno) de un borde: ``(tipo, índices)``; en uno
+    cerrado, la racha que cruza el principio va entera y, si todo es del mismo tipo, es un anillo (su primer índice repetido al final)."""
+    n = len(kinds)
+    if closed and n and bool(np.all(kinds == kinds[0])):
+        return [] if kinds[0] == 0 else [(int(kinds[0]), np.append(np.arange(n), 0))]
+    order = np.arange(n)
+    if closed:
+        starts = np.flatnonzero(kinds != np.roll(kinds, 1))
+        order = np.roll(order, -int(starts[0]))
+    ordered = kinds[order]
+    breaks = np.flatnonzero(np.diff(ordered) != 0) + 1
+    return [(int(ordered[part[0]]), order[part]) for part in np.split(np.arange(n), breaks) if ordered[part[0]] != 0]
+
+
+def _lower_median(values: np.ndarray) -> float | None:
+    finite = np.sort(values[np.isfinite(values)])
+    return None if len(finite) == 0 else float(finite[(len(finite) - 1) // 2])
+
+
+def from_berm_grid(berms: Raster, surface: Raster) -> Breaklines:
+    """Las roturas de la rejilla de cotas de berma ``berms`` (``des_brm_``: la cota real en las celdas de berma, ``NaN`` fuera) de la
+    superficie ``surface`` (de la que se midió, en la misma rejilla) (RF-028-16; A6; ver el módulo): por cada región conexa de bermas a una
+    cota, sus cabezas (``crest``) y sus pies (``toe``) con **Z = la cota real de la berma**, la altura de banco (la diferencia con la berma
+    contigua) y el banco; las regiones por cota y por su primera celda, y en cada una sus líneas en el orden de su borde. Un borde de un solo
+    vértice se cuenta (``berm_edge_point``). ``TypeError`` si no son ``Raster``; ``ValueError`` si no son de la misma rejilla o una berma no
+    está a la cota de la superficie en su celda (no es su rejilla de bermas). Las entradas no se modifican."""
+    if not isinstance(berms, Raster) or not isinstance(surface, Raster):
+        raise TypeError("las roturas de las bermas salen de dos Raster: la rejilla de cotas de berma y su superficie")
+    if not berms.grid.same_geometry(surface.grid):
+        raise ValueError("la rejilla de cotas de berma y la superficie no son de la misma rejilla")
+    grid = berms.grid
+    values = np.asarray(surface.values, dtype=np.float64)
+    berm = np.isfinite(berms.values)
+    if not berm.any():
+        return Breaklines()
+    with np.errstate(invalid="ignore"):
+        if not bool(np.all(np.abs(values[berm] - berms.values[berm]) <= ANCHOR_TOLERANCE_M)):
+            raise ValueError("una berma no está a la cota de la superficie en su celda: no es la rejilla de bermas de esa superficie")
+    units = np.zeros(berm.shape, dtype=np.int64)
+    units[berm] = np.rint(berms.values[berm] * _UNITS_PER_M).astype(np.int64)
+    levels = np.unique(units[berm])
+    regions = _regions(units, berm)
+    nrows, ncols = grid.shape
+    flat = regions.ravel()
+    cells = np.flatnonzero(berm.ravel())
+    labels, first = np.unique(flat[cells], return_index=True)
+    order = sorted(range(len(labels)), key=lambda k: (int(units.ravel()[cells[first[k]]]), int(cells[first[k]])))
+    by_label = np.argsort(flat[cells], kind="stable")
+    bounds = np.searchsorted(flat[cells][by_label], labels)
+    bounds = np.append(bounds, len(cells))
+    found: list[Breakline] = []
+    discarded: Counter[str] = Counter()
+    for k in order:
+        members = cells[by_label[bounds[k]:bounds[k + 1]]]
+        member_rows, member_cols = members // ncols, members % ncols
+        level = int(units.ravel()[members[0]])
+        zb = level / _UNITS_PER_M
+        r0, c0 = int(member_rows.min()) - 1, int(member_cols.min()) - 1
+        height, width = int(member_rows.max()) - r0 + 2, int(member_cols.max()) - c0 + 2
+        indicator = np.zeros((height, width), dtype=np.float64)
+        indicator[member_rows - r0, member_cols - c0] = 1.0
+        window = Grid(grid.west + c0 * grid.dx, grid.north - r0 * grid.dy, grid.dx, grid.dy, width, height)
+        traced = contours_from_raster(Raster(window, indicator, berms.crs, berms.vertical), interval_m=1.0, base_m=_CROSSING,
+                                      index_offset_m=0.0, simplify_m=0.0, min_length_m=0.0)
+        index = int(np.searchsorted(levels, level))
+        for edge in traced:
+            row_a, col_a, row_b, col_b = _vertex_cells(edge.xyz, window)
+            a_in = indicator[row_a, col_a] == 1.0
+            in_row, in_col = np.where(a_in, row_a, row_b) + r0, np.where(a_in, col_a, col_b) + c0
+            out_row, out_col = np.where(a_in, row_b, row_a) + r0, np.where(a_in, col_b, col_a) + c0
+            on_grid = (out_row >= 0) & (out_row < nrows) & (out_col >= 0) & (out_col < ncols)
+            outside = np.full(len(edge.xyz), np.nan)
+            outside[on_grid] = values[out_row[on_grid], out_col[on_grid]]
+            with np.errstate(invalid="ignore"):
+                kinds = np.where(outside < zb - ANCHOR_TOLERANCE_M, 1, np.where(outside > zb + ANCHOR_TOLERANCE_M, 2, 0))
+            for kind, taken in _runs(kinds, edge.closed):
+                if len(taken) < 2:
+                    discarded["berm_edge_point"] += 1
+                    continue
+                up = np.full(len(taken), kind == 2)
+                heights = _contiguous(units, berm, values, out_row[taken], out_col[taken], out_row[taken] - in_row[taken],
+                                      out_col[taken] - in_col[taken], level, up)
+                xyz = np.column_stack([edge.xyz[taken, :2], np.full(len(taken), zb)])
+                bench = index if kind == 2 else (index - 1 if index > 0 else None)
+                found.append(Breakline(xyz, "toe" if kind == 2 else "crest", zb, _lower_median(heights), bench))
+    return Breaklines(tuple(found), MappingProxyType(dict(sorted(discarded.items()))))
+
+
 # --- La operación -----------------------------------------------------------------------------------------------------------
 
 
@@ -398,14 +607,68 @@ def breakline_settings(name: str, surface: str, *, sources: Sequence[str] = SOUR
             "pits": sorted(codes, key=entities.code_order)}
 
 
-def breakline_inputs(surface: str, pits: Iterable[tuple[str, str]] = (), *, frozen: str | None = None) -> tuple[Use, ...]:
+def breakline_inputs(surface: str, pits: Iterable[tuple[str, str]] = (), *, berms: str | None = None, frozen: str | None = None) -> tuple[Use, ...]:
     """Lo que consume ``des.breaklines``: la superficie (el nombre o el uid de su dato) con el papel ``surface`` (con ``frozen``, la de esa
-    revisión congelada) y, de cada corta, el nombre de sus polilíneas (``des_pbl_``) y de sus rampas (``des_prl_``) con sus papeles."""
+    revisión congelada), de cada corta, el nombre de sus polilíneas (``des_pbl_``) y de sus rampas (``des_prl_``) con sus papeles y, si se
+    da, la rejilla de cotas de berma ``berms`` (``des_brm_``) con el papel de su familia."""
     found = [Use(surface, provenance.SURFACE_ROLE, frozen=frozen)]
     for polylines, ramps in pits:
         found.append(Use(polylines, provenance.PIT_POLYLINES_ROLE))
         found.append(Use(ramps, provenance.PIT_RAMPS_ROLE))
+    if berms is not None:
+        found.append(Use(berms, provenance.FAMILIES_BY_CODE[provenance.BERMS_GRID].role))
     return tuple(found)
+
+
+def _berm_names(conn: sqlite3.Connection, version: Version) -> dict[str, list[str]]:
+    """Las rejillas de cotas de berma vivas de la versión por la operación que las escribió: uid de la operación → sus nombres."""
+    prefix = provenance.FAMILIES_BY_CODE[provenance.BERMS_GRID].prefix
+    found: dict[str, list[str]] = {}
+    for name, in conn.execute("SELECT DISTINCT name FROM gb_dataset WHERE version_uid = ? ORDER BY name", (version.uid,)).fetchall():
+        if not str(name).startswith(prefix):
+            continue
+        record = dataset_registry.get(conn, str(name), version_uid=version.uid)
+        if record is not None and record.live:
+            found.setdefault(record.operation_uid, []).append(record.name)
+    return found
+
+
+def berm_grid_of(project: StoreProject, version: Version, surface: str) -> str | None:
+    """El nombre de la rejilla de cotas de berma (``des_brm_``) viva de la versión ``version`` que escribió **la misma operación** que la
+    superficie ``surface`` (su nombre o su uid; la de un escalonado de la 013), o ``None`` si no la tiene (la superficie no es de la versión,
+    no está viva o su operación no midió bermas). Solo lee."""
+    with project.read() as conn:
+        record = dataset_registry.get(conn, surface, version_uid=version.uid)
+        if record is None or not record.live:
+            return None
+        names = _berm_names(conn, version).get(record.operation_uid, [])
+    return names[0] if names else None
+
+
+def benched_surfaces(project: StoreProject, version: Version) -> tuple[str, ...]:
+    """Las superficies de la versión ``version`` con escalonado registrado por una rejilla de cotas de berma (las rejillas vivas que escribió
+    la operación de una rejilla de bermas viva, sin ella), por nombre: las que se nombran al rechazar las roturas de una que no lo tiene
+    (RF-028-17). Solo lee."""
+    prefix = provenance.FAMILIES_BY_CODE[provenance.BERMS_GRID].prefix
+    found: list[str] = []
+    with project.read() as conn:
+        operations = _berm_names(conn, version)
+        for name, in conn.execute("SELECT DISTINCT name FROM gb_dataset WHERE version_uid = ? AND kind = 'raster' ORDER BY name",
+                                  (version.uid,)).fetchall():
+            if str(name).startswith(prefix):
+                continue
+            record = dataset_registry.get(conn, str(name), version_uid=version.uid)
+            if record is not None and record.live and record.operation_uid in operations:
+                found.append(record.name)
+    return tuple(found)
+
+
+def _no_benching(project: StoreProject, version: Version, name: str, surface: str) -> DesignError:
+    """El rechazo de RF-028-17: la superficie ``surface`` no tiene escalonado registrado (ni rejilla de bermas ni cortas en la versión)."""
+    others = benched_surfaces(project, version)
+    shown = {"others": ", ".join(others), "others_en": ", ".join(others)} if others else {"others": "ninguna", "others_en": "none"}
+    return DesignError("des.breaklines_no_benching", obj=f"Líneas de rotura «{name}»", field="superficie", value=surface, version=version.code,
+                       **shown)
 
 
 def _pit_inputs(project: StoreProject, version: Version, pits: Sequence[str]) -> tuple[list[str], list[tuple[str, str]]]:
@@ -452,7 +715,22 @@ def _pit_source(project: StoreProject, version: Version, settings: Mapping[str, 
     return pit_breaklines(project, version, [str(code) for code in settings.get("pits", ())])
 
 
-_SOURCE_LINES: Mapping[str, Callable[[StoreProject, Version, Mapping[str, Any]], Breaklines]] = MappingProxyType({SOURCE_PIT: _pit_source})
+def berm_breaklines(project: StoreProject, version: Version, surface: str) -> Breaklines:
+    """Las roturas de la superficie ``surface`` de la versión ``version`` desde su rejilla de cotas de berma (la fuente
+    :data:`SOURCE_BERMS`): la de :func:`berm_grid_of` y la propia superficie, leídas, por :func:`from_berm_grid`; si ya no la tiene viva (se
+    descartó el escalonado), nada, contado (``berms_not_live``). Solo lee."""
+    grid = berm_grid_of(project, version, surface)
+    if grid is None:
+        return Breaklines((), MappingProxyType({"berms_not_live": 1}))
+    return from_berm_grid(read_surface(project, grid, version_uid=version.uid), read_surface(project, surface, version_uid=version.uid))
+
+
+def _berm_source(project: StoreProject, version: Version, settings: Mapping[str, Any]) -> Breaklines:
+    return berm_breaklines(project, version, str(settings["surface"]))
+
+
+_SOURCE_LINES: Mapping[str, Callable[[StoreProject, Version, Mapping[str, Any]], Breaklines]] = MappingProxyType(
+    {SOURCE_PIT: _pit_source, SOURCE_BERMS: _berm_source})
 """La función de cada fuente: de lo que lee hoy el proyecto y los ajustes, sus roturas."""
 
 
@@ -530,13 +808,20 @@ def save_breaklines(project: StoreProject, surface: str, *, version: str, name: 
                     frozen: str | None = None) -> tuple[DatasetRecord, ...]:
     """Las roturas de la superficie ``surface`` (el nombre de su dato; congelada si se da ``frozen``) en la versión ``version`` (uid o
     código; editable), con el nombre ``name`` (por defecto, el de la superficie), de las cortas ``pits`` (por código; ninguna: todas las
-    calculadas y vivas de la versión). Con el mismo nombre en la misma versión, sustituye su contenido. Rechazos sin escribir nada: los de
-    ``design.store.require_version`` (RF-009-21), ``ValueError`` si se pide una corta que no está, y los de la procedencia."""
+    calculadas y vivas de la versión) y de la rejilla de cotas de berma de la superficie (:func:`berm_grid_of`), si la tiene: las fuentes
+    son las que hay. Con el mismo nombre en la misma versión, sustituye su contenido. Rechazos sin escribir nada: los de
+    ``design.store.require_version`` (RF-009-21), ``ValueError`` si se pide una corta que no está, ``des.breaklines_no_benching`` si no hay
+    escalonado registrado (ni cortas ni rejilla de bermas; RF-028-17) y los de la procedencia."""
     found_version = require_version(project, version, provenance.BREAKLINES)
     codes, names = _pit_inputs(project, found_version, list(pits))
-    settings = breakline_settings(surface if name is None else name, surface, pits=codes)
+    berms = berm_grid_of(project, found_version, surface)
+    sources = [source for source, present in ((SOURCE_PIT, bool(codes)), (SOURCE_BERMS, berms is not None)) if present]
+    shown = surface if name is None else name
+    if not sources:
+        raise _no_benching(project, found_version, shown, surface)
+    settings = breakline_settings(shown, surface, sources=sources, pits=codes)
     provenance.dataset_name(provenance.BREAKLINES_TABLE, settings["name"])  # un nombre sin letras ni cifras no vale
-    with run_operation(project, provenance.BREAKLINES, settings=settings, inputs=breakline_inputs(surface, names, frozen=frozen),
+    with run_operation(project, provenance.BREAKLINES, settings=settings, inputs=breakline_inputs(surface, names, berms=berms, frozen=frozen),
                        version=found_version.uid) as handle:
         return write_breaklines(project, handle)
 

@@ -4812,6 +4812,16 @@ CATALOG: tuple[Message, ...] = (
         "«{name}» is not a pit calculated in {version}: calculate it first or give the code or the name of one.",
         "«{name}» no es una corta calculada en {version}: calcúlela antes o dé el código o el nombre de una.",
     ),
+    # Spec 028, T17 (RF-028-17): las roturas de berma de una superficie sin escalonado registrado no se deducen de las curvas.
+    Message(
+        "des.breaklines_no_benching",
+        "Surface «{value}»: it has no registered benching (neither a berm elevation grid of a benched design nor a pit in {version}), so it "
+        "has no berm break lines: they are never deduced from the contours. Surfaces of {version} with registered benching: {others}. Its "
+        "contours and its edges can still be exported; nothing is created.",
+        "Superficie «{value}»: no tiene escalonado registrado (ni rejilla de cotas de berma de un escalonado ni corta en {version}), así que "
+        "no tiene roturas de berma: nunca se deducen de las curvas. Superficies de {version} con escalonado registrado: {others}. Sus curvas "
+        "y sus bordes sí se pueden exportar; no se crea nada.",
+    ),
 )
 
 MESSAGES: Mapping[str, Message] = MappingProxyType({m.code: m for m in CATALOG})

@@ -155,17 +155,17 @@ class DeclarationsTest(unittest.TestCase):
         self.assertNotIn(family.role, {item.role for item in others})
 
     def test_settings_and_inputs_are_ready_for_the_other_sources(self) -> None:
-        """Plan §5.3 (T16 a T20): los ajustes llevan el nombre, la superficie, **las fuentes** (hoy solo la corta: las bermas, las
-        pistas y los bordes las añaden sus tareas) y las cortas por código; las entradas, la superficie (papel ``surface``, congelada si
-        se pide) y, de cada corta, sus polilíneas y sus rampas con sus papeles."""
-        self.assertEqual(breaklines.SOURCES, ("pit",))
-        settings = breaklines.breakline_settings("Corta Norte", "des_psf_corta_norte", pits=["PIT-002", "PIT-001"])
+        """Plan §5.3 (T16 a T20): los ajustes llevan el nombre, la superficie, **las fuentes** (la corta, la primera; las bermas, de la
+        T17, en ``test_breaklines_berms``; las pistas y los bordes las añaden sus tareas) y las cortas por código; las entradas, la
+        superficie (papel ``surface``, congelada si se pide) y, de cada corta, sus polilíneas y sus rampas con sus papeles."""
+        self.assertEqual(breaklines.SOURCES[0], "pit")
+        settings = breaklines.breakline_settings("Corta Norte", "des_psf_corta_norte", sources=["pit"], pits=["PIT-002", "PIT-001"])
         self.assertEqual(settings, {"name": "Corta Norte", "surface": "des_psf_corta_norte", "sources": ["pit"], "pits": ["PIT-001", "PIT-002"]})
         uses = breaklines.breakline_inputs("des_psf_corta_norte", [("des_pbl_corta_norte", "des_prl_corta_norte")], frozen="r1")
         self.assertEqual([(use.item, use.role, use.frozen) for use in uses],
                          [("des_psf_corta_norte", "surface", "r1"), ("des_pbl_corta_norte", "pit_polylines", None),
                           ("des_prl_corta_norte", "pit_ramps", None)])
-        for wrong in ({"sources": ["berms"]}, {"sources": []}, {"pits": ["PLT-001"]}, {"pits": ["PIT-001", "PIT-001"]}):
+        for wrong in ({"sources": ["pistas"]}, {"sources": []}, {"pits": ["PLT-001"]}, {"pits": ["PIT-001", "PIT-001"]}):
             with self.subTest(wrong=wrong), self.assertRaises(ValueError):
                 breaklines.breakline_settings("Corta", "des_psf_corta", **wrong)
 
@@ -275,7 +275,7 @@ class FromPitTest(unittest.TestCase):
         alone = [row for row in pit_rows() if row.kind == "ramp"]
         unknown = breaklines.from_pit(alone, [ramp_sides()])
         self.assertEqual((unknown.lines, dict(unknown.discarded)), ((), {"ramp_side_unknown": 1}))
-        self.assertEqual(set(breaklines.DISCARD_REASONS), {"ramp_without_width", "ramp_side_unknown", "ramp_degenerate", "pit_not_live"})
+        self.assertLessEqual({"ramp_without_width", "ramp_side_unknown", "ramp_degenerate", "pit_not_live"}, set(breaklines.DISCARD_REASONS))
         for reason in breaklines.DISCARD_REASONS:
             self.assertTrue(breaklines.discard_text(reason))
 
