@@ -4824,6 +4824,12 @@ CATALOG: tuple[Message, ...] = (
         "no tiene roturas de berma: nunca se deducen de las curvas. Superficies de {version} con escalonado registrado: {others}. Sus curvas "
         "y sus bordes sí se pueden exportar; no se crea nada.",
     ),
+    # Spec 028, T23 (RF-028-20): exportar las curvas y las roturas de un diseño sin ninguna línea de lo pedido.
+    Message(
+        "des.breakline_export_empty",
+        "Nothing to export: there are no lines of the layers {value} in {version}; no file has been written.",
+        "Nada que exportar: no hay ninguna línea de las capas {value} en {version}; no se ha escrito ningún fichero.",
+    ),
 )
 
 MESSAGES: Mapping[str, Message] = MappingProxyType({m.code: m for m in CATALOG})

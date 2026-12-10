@@ -379,9 +379,12 @@ title.es = "Informes y datos para la memoria"
 title.en = "IMGA palette and styles"
 title.es = "Paleta y estilos IMGA"
 
+# La spec 028 entrega R-61 en su T23 (plan 028 §5.5): «Curvas y líneas de rotura del diseño…» (Exportar ▸ Terreno y SIG) tiene su clase real
+# y exporta a GeoPackage, una capa por tipo con el catálogo de capas de D-6; el DXF llega con la T27 (spec 023).
 ["R-61"]
 title.en = "Contour lines and breaklines of the designs"
 title.es = "Curvas y líneas de rotura de los diseños"
+delivered = true
 
 ["R-62"]
 title.en = "Version and revision comparator"

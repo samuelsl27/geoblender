@@ -16,6 +16,10 @@ Los textos que ve la persona en QGIS (las reglas de la leyenda, el nombre y la d
 estilo) van en español, como el identificador y la descripción de las capas entregables
 (``gis.store``).
 
+:func:`line_style` (spec 028, T23; plan 028 §5.7 P-4): el de una capa de un solo tipo de línea —las curvas y las roturas del diseño,
+una capa por tipo—, un símbolo único (``singleSymbol``) de un color (el ACI del catálogo de capas, ``gis.layer_catalog``, en RGB) y un
+grosor.
+
 Solo los GeoPackage **entregables** llevan estilo. El del proyecto no: la comprobación de
 apertura de la 008 avisa de toda tabla que no es del estándar, de SQLite, interna ni de un dato
 (RF-008-62: ``layer_styles`` sería una «tabla sin registrar»), y los estilos del proyecto con la
@@ -34,6 +38,9 @@ __all__ = [
     "INTERMEDIATE_WIDTH_MM",
     "LayerStyle",
     "contour_qml",
+    "line_qml",
+    "line_style",
+    "rgba",
 ]
 
 INDEX_WIDTH_MM = 0.5
@@ -116,3 +123,33 @@ CONTOUR_STYLE = LayerStyle(
     "Geoblender: curvas maestras (is_index) con trazo más grueso que las intermedias",
 )
 """El estilo por defecto de las curvas de nivel en un GeoPackage entregable (T55)."""
+
+
+def rgba(rgb: tuple[int, int, int]) -> str:
+    """El color ``(r, g, b)`` (de 0 a 255) opaco como lo escribe QGIS: «r,g,b,255». ``ValueError`` si no es un color."""
+    values = tuple(rgb)
+    if len(values) != 3 or any(isinstance(item, bool) or not isinstance(item, int) or not 0 <= item <= 255 for item in values):
+        raise ValueError(f"un color es (r, g, b) con enteros de 0 a 255, no {rgb!r}")
+    return f"{values[0]},{values[1]},{values[2]},255"
+
+
+def line_qml(rgb: tuple[int, int, int], width_mm: float) -> str:
+    """El QML de :func:`line_style`: un símbolo de línea único del color ``rgb`` y el grosor ``width_mm`` (mm)."""
+    if not width_mm > 0:
+        raise ValueError(f"el grosor de una línea es positivo, no {width_mm!r}")
+    return (
+        "<!DOCTYPE qgis PUBLIC 'http://mrcc.com/qgis.dtd' 'SYSTEM'>\n"
+        f'<qgis version="{QGIS_VERSION}" styleCategories="Symbology">\n'
+        ' <renderer-v2 type="singleSymbol" symbollevels="0" enableorderby="0" forceraster="0" referencescale="-1">\n'
+        "  <symbols>\n"
+        f"{_line_symbol('0', rgba(rgb), width_mm)}\n"
+        "  </symbols>\n"
+        " </renderer-v2>\n"
+        "</qgis>\n"
+    )
+
+
+def line_style(name: str, rgb: tuple[int, int, int], width_mm: float, description: str = "") -> LayerStyle:
+    """El estilo por defecto de una capa de un solo tipo de línea (spec 028, T23): ``name`` (el de la capa del catálogo), el color ``rgb`` y
+    el grosor ``width_mm`` (:func:`line_qml`); el mismo texto cada vez."""
+    return LayerStyle(name, line_qml(rgb, width_mm), description)

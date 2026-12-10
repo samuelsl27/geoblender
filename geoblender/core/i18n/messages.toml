@@ -17216,3 +17216,145 @@ es = "Contornos de los avances"
 
 ["Guide ramps of the advances"]
 es = "Rampas por guía de los avances"
+
+# Spec 028, T23: «Curvas y líneas de rotura del diseño…» (R-61).
+["There are no design surfaces in the active version: create one in Design"]
+es = "No hay superficies de diseño en la versión activa: cree una en Diseño"
+
+["Before exporting, {what} will be computed in the background (it can be cancelled): about {seconds} s for a grid of {cells} cells"]
+es = "Antes de exportar se calcularán en segundo plano {what} (se puede cancelar): unos {seconds} s para una rejilla de {cells} celdas"
+
+["Contour lines and break lines of «{name}» exported to «{file}»: {layers}"]
+es = "Curvas y líneas de rotura de «{name}» exportadas a «{file}»: {layers}"
+
+["{first} and {second}"]
+es = "{first} y {second}"
+
+["{text}; without lines: {empty}"]
+es = "{text}; sin líneas: {empty}"
+
+["Design surface of the active version whose lines are exported"]
+es = "Superficie de diseño de la versión activa cuyas líneas se exportan"
+
+["Surface name"]
+es = "Nombre de la superficie"
+
+["Name of the dataset of the surface (from a script; empty: the one chosen in the list)"]
+es = "Nombre del dato de la superficie (desde un guion; vacío: la elegida en la lista)"
+
+["Layer of the contour lines"]
+es = "Capa de las curvas de nivel"
+
+["Index contour lines"]
+es = "Curvas maestras"
+
+["Layer of the index contour lines"]
+es = "Capa de las curvas maestras"
+
+["Bench crests"]
+es = "Cabezas de banco"
+
+["Layer of the crests of the benches"]
+es = "Capa de las cabezas de los bancos"
+
+["Bench toes"]
+es = "Pies de banco"
+
+["Layer of the toes of the benches"]
+es = "Capa de los pies de los bancos"
+
+["Ramp edges"]
+es = "Bordes de rampa"
+
+["Layer of the edges of the ramps and the haul roads"]
+es = "Capa de los bordes de las rampas y de las pistas"
+
+["Platform outlines"]
+es = "Contornos de plataforma"
+
+["Layer of the outlines of the platforms of the version"]
+es = "Capa de los contornos de las plataformas de la versión"
+
+["Excavation edges"]
+es = "Bordes de excavación"
+
+["Layer of the edges where the design goes below the terrain"]
+es = "Capa de los bordes donde el diseño baja del terreno"
+
+["Fill edges"]
+es = "Bordes de relleno"
+
+["Layer of the edges where the design goes above the terrain"]
+es = "Capa de los bordes donde el diseño sube del terreno"
+
+["Recompute even if up to date"]
+es = "Recalcular aunque esté al día"
+
+["Compute the contour lines and the break lines again before exporting"]
+es = "Volver a calcular las curvas y las líneas de rotura antes de exportar"
+
+["Show the advanced options"]
+es = "Mostrar las opciones avanzadas"
+
+["the contour lines"]
+es = "las curvas"
+
+["the break lines"]
+es = "las líneas de rotura"
+
+["they are not computed"]
+es = "no están calculadas"
+
+["they are not up to date"]
+es = "no están al día"
+
+["{what} ({why})"]
+es = "{what} ({why})"
+
+["the computation of the contour lines did not finish"]
+es = "el cálculo de las curvas no terminó"
+
+["the computation of the break lines did not finish"]
+es = "el cálculo de las líneas de rotura no terminó"
+
+["The contour lines and break lines of «{name}» have not been exported: {reason}"]
+es = "Las curvas y líneas de rotura de «{name}» no se han exportado: {reason}"
+
+["There is no active version: the design surfaces are those of a version"]
+es = "No hay versión activa: las superficies de diseño son las de una versión"
+
+["Mark at least one layer to export"]
+es = "Marque al menos una capa que exportar"
+
+["Export the lines"]
+es = "Exportar las líneas"
+
+["Computing the lines of «{name}»: they will be exported to «{file}» when they finish"]
+es = "Calculando las líneas de «{name}»: se exportarán a «{file}» al terminar"
+
+["Choose the design surface"]
+es = "Elija la superficie de diseño"
+
+["The lines have to be computed first and they cannot: {reason}"]
+es = "Primero hay que calcular las líneas y no se puede: {reason}"
+
+["a computation could not be started"]
+es = "no se pudo empezar un cálculo"
+
+["{kind}: layer {layer}, ACI colour {aci}"]
+es = "{kind}: capa {layer}, color ACI {aci}"
+
+["1 layer will be exported"]
+es = "Se exportará 1 capa"
+
+["{count} layers will be exported"]
+es = "Se exportarán {count} capas"
+
+["GeoPackage"]
+es = "GeoPackage"
+
+["One layer per type with Z, the CRS of the project, its fields and its QGIS style"]
+es = "Una capa por tipo con Z, el CRS del proyecto, sus campos y su estilo de QGIS"
+
+["One layer per type with its ACI colour, as 3D polylines, for CAD (available with spec 023)"]
+es = "Una capa por tipo con su color ACI, como polilíneas 3D, para CAD (disponible con la spec 023)"
