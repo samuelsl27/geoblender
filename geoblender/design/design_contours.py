@@ -15,7 +15,8 @@ superficie, la cota base y lo tecleado, comprobado con su parámetro), lo que co
 papel ``surface``, viva o congelada) y los parámetros que lee (:func:`contour_params`: los que no se teclean, D18 de la 006). Guardar
 (:func:`save_design_contours`) y recalcular (:func:`recompute_design_contours`) hacen lo mismo con la operación «en curso»
 (:func:`write_design_contours`): leen la superficie, calculan y escriben ``des_dcn_<nombre>_<vNN>`` y completan en **una**
-transacción. El trabajo en segundo plano, con su avance y su cancelación, es de la T15.
+transacción. **El trabajo** en segundo plano (T15; ``design.jobs``, ``des_design_contours``) calcula lo mismo con su avance y su
+cancelación y deja las curvas en su ``out/``; las escribe el hilo de Blender con :func:`contours_writer` al incorporarlo.
 
 **La tabla** (plan §5.2): una capa de líneas con Z del GeoPackage del proyecto, una fila por curva (la cerrada, con su primer vértice
 repetido) con ``elevation_m``, ``is_index`` (0 o 1) y ``length_m`` (en planta; :func:`contour_rows`, :func:`write_contours_table`);
@@ -27,13 +28,13 @@ from __future__ import annotations
 import math
 import numbers
 import sqlite3
-from collections.abc import Generator, Iterable, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from types import MappingProxyType
 from typing import Any
 
 import numpy as np
 
-from ..core.datasets.model import DatasetRecord
+from ..core.datasets.model import DatasetRecord, DatasetSpec
 from ..core.gpkg.base import ColumnDef, create_feature_table
 from ..core.gpkg.wkb import decode_geometry, encode_geometry
 from ..core.provenance.operations import OperationHandle, Use
@@ -57,6 +58,9 @@ __all__ = [
     "contour_params",
     "contour_rows",
     "contour_settings",
+    "contour_values",
+    "contours_message",
+    "contours_writer",
     "design_contours",
     "design_contours_steps",
     "nominal_levels",
@@ -211,8 +215,34 @@ def write_design_contours(project: StoreProject, handle: OperationHandle) -> tup
     raster = load_surface(project, surface)
     if not isinstance(raster, Raster):
         raise ValueError(f"«{surface.name}» es un TIN: las curvas de diseño son de una rejilla")
-    values = _values(handle)
-    lines = design_contours(raster, name=surface.name, **values)
+    lines = design_contours(raster, name=surface.name, **contour_values(handle))
+    write = contours_writer(project, handle, lines)
+    with project.write_transaction() as conn:
+        return handle.complete(conn, outputs=write(conn), message=contours_message(name, lines))
+
+
+def contour_values(handle: OperationHandle) -> dict[str, float]:
+    """Los valores con que se calculan las curvas de la operación ``handle``: la cota base y cada regla de :data:`RULES`, tecleada (en sus
+    ajustes) o leída al empezar (sus parámetros). ``ValueError`` si a una le falta. Lo que lleva su trabajo (spec 028, T15)."""
+    return _values(handle)
+
+
+def contours_message(name: str, lines: Sequence[ContourLine]) -> str:
+    """El mensaje de la operación que guardó las curvas ``name``: cuántas y cuántas maestras."""
+    index = sum(1 for line in lines if line.is_index)
+    return f"Curvas de diseño «{name}»: {len(lines)} curvas, {index} maestras"
+
+
+def contours_writer(project: StoreProject, handle: OperationHandle,
+                    lines: Sequence[ContourLine]) -> Callable[[sqlite3.Connection], tuple[DatasetSpec, ...]]:
+    """La escritura de las curvas ``lines`` de la operación «en curso» ``handle`` (de ``des.design_contours``): prepara sus filas (lee la
+    versión y el CRS del proyecto) y devuelve ``write(conn)``, que en la transacción de escritura ``conn`` comprueba que su sitio está
+    libre o es suyo, escribe ``des_dcn_<nombre>_<vNN>`` y devuelve su salida para ``OperationHandle.complete``. La usan guardar y
+    recalcular en el hilo de Blender y, al incorporar su trabajo, ``bl`` (``ingest_job``; spec 028, T15: el worker nunca escribe).
+    ``ValueError`` si la operación no es de una versión."""
+    if handle.op_type != provenance.DESIGN_CONTOURS:
+        raise ValueError(f"contours_writer es de {provenance.DESIGN_CONTOURS}, no de «{handle.op_type}»")
+    name = str(handle.settings["name"])
     crs, _vertical = project_references(project)
     with project.read() as conn:
         version = versions_read.version(conn, handle.version_uid)
@@ -220,12 +250,14 @@ def write_design_contours(project: StoreProject, handle: OperationHandle) -> tup
         raise ValueError(f"la operación {handle.uid} no es de una versión")
     spec = provenance.dataset_spec(provenance.DESIGN_CONTOURS_TABLE, name, version.code, crs_epsg=crs.epsg)
     rows = contour_rows(lines, crs.epsg)
-    index = sum(1 for line in lines if line.is_index)
-    with project.write_transaction() as conn:
+
+    def write(conn: sqlite3.Connection) -> tuple[DatasetSpec, ...]:
         _check_place(conn, spec.name, spec.locator)
         write_contours_table(conn, spec.locator, rows, srs_id=crs.epsg, identifier=f"Curvas de diseño {name} {version.code}",
                              description=f"Curvas de nivel «{name}» de la versión {version.code}, de Geoblender; no editable a mano")
-        return handle.complete(conn, outputs=[spec], message=f"Curvas de diseño «{name}»: {len(lines)} curvas, {index} maestras")
+        return (spec,)
+
+    return write
 
 
 def save_design_contours(project: StoreProject, surface: str, *, version: str, name: str | None = None, base_m: float = 0.0,

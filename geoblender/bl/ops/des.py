@@ -536,7 +536,7 @@ from ..ui import constraint_panels, des_panels, labels
 from ..ui import provenance as ui_provenance
 from ..ui.commands import catalog, command_idname, with_note
 from ..ui.commands import text as command_text
-from . import incorporation, surface_proposal
+from . import des_contours, incorporation, surface_proposal
 from .core import _StepsModal
 from .core_provenance import (
     KIND_ITEMS,
@@ -997,6 +997,10 @@ DUMP_REPRODUCE: Mapping[str, Callable[[ReproduceRequest], Iterator[Progress]]] =
     provenance.DUMP: reproduce_dump, provenance.DUMP_STAGE: reproduce_dump_stage})
 """La función de reproducción de cada tipo de la 031 que se reproduce (el destino y su estado, no las capas de los destinos, como la de las cortas; RF-009-11): la del destino tiene su cálculo desde la T20 y
 la del estado por periodo, desde la T23."""
+CONTOUR_RECOMPUTE: Mapping[str, Callable[[RecomputeRequest], OperationHandle]] = MappingProxyType({
+    provenance.DESIGN_CONTOURS: des_contours.recompute_design_contours})
+"""La función de recálculo de las curvas de diseño de la 028 (T15; RF-008-26): relanza su trabajo (``bl.ops.des_contours``); no se
+reproduce."""
 OPERATION_DEFS: tuple[contract.OperationDef, ...] = (
     *provenance.operation_defs(RECOMPUTE, REPRODUCE), *design_profiles.OPERATIONS,
     *provenance.quarry_operation_defs(QUARRY_RECOMPUTE, QUARRY_REPRODUCE),
@@ -1004,7 +1008,7 @@ OPERATION_DEFS: tuple[contract.OperationDef, ...] = (
     *provenance.supported_operation_defs(SUPPORTED_RECOMPUTE, SUPPORTED_REPRODUCE),
     *provenance.road_operation_defs(ROAD_RECOMPUTE, ROAD_REPRODUCE), *provenance.ROAD_PROFILE_OPERATIONS,
     *provenance.pit_operation_defs(PIT_RECOMPUTE, PIT_REPRODUCE), *provenance.PIT_PROJECT_OPERATIONS,
-    *provenance.dump_operation_defs(DUMP_RECOMPUTE, DUMP_REPRODUCE))
+    *provenance.dump_operation_defs(DUMP_RECOMPUTE, DUMP_REPRODUCE), *provenance.contour_operation_defs(CONTOUR_RECOMPUTE))
 """Los ``OperationDef`` de los tipos de ``des``: de la 013, la envolvente y el escalonado, de
 la versión y repetibles, y la edición de los perfiles de banco, del proyecto; de la 014, el recinto,
 la cantera con dos superficies, la transición, «solo relleno» y el ajuste, de la versión y
@@ -1014,11 +1018,12 @@ detección de acopios, su retirada, el contrafuerte y el cuerpo apoyado, de la v
 reproducibles, sin comportamiento todavía; de la 017 (T03), la pista, la accesibilidad de las pistas y «Proponer el trazado», de la
 versión, repetibles y reproducibles (la accesibilidad, con su cálculo desde la T17b; la pista, desde la T22; la propuesta, desde la T27), y la edición de los
 perfiles de pista, del proyecto y sin repetición; de la 018 (T02), la corta, de la versión, repetible y reproducible, sin comportamiento todavía; de la 031 (T02), el destino del estéril (T20) y su
-estado por periodo (T23), de la versión, repetibles y reproducibles, y las capas de los destinos para QGIS (``des.dump_layer``, T50), de la versión, repetible y no reproducible."""
+estado por periodo (T23), de la versión, repetibles y reproducibles, y las capas de los destinos para QGIS (``des.dump_layer``, T50), de la versión, repetible y no reproducible; de la 028 (T15), las curvas de diseño (``des.design_contours``), de la versión, repetible por su trabajo y no
+reproducible."""
 DEFINITIONS: tuple[core_params.ParamDef, ...] = (
-    *design_params.DEFINITIONS, *design_params.QUARRY_DEFINITIONS)
-"""Las definiciones de parámetros de ``des``: las dos del proyecto de la 013 y las siete de la 014
-(plan 014 §5.2.2)."""
+    *design_params.DEFINITIONS, *design_params.QUARRY_DEFINITIONS, *design_params.CONTOUR_DEFINITIONS)
+"""Las definiciones de parámetros de ``des``: las dos del proyecto de la 013, las siete de la 014
+(plan 014 §5.2.2) y el desfase de las maestras de las curvas de diseño de la 028 (``des.contours.index_offset_m``, T15)."""
 FAMILIES: tuple[core_params.ParamFamily, ...] = (*design_params.FAMILIES,
                                                 *design_params.ENTITY_FAMILIES,
                                                 *design_params.SUPPORTED_FAMILIES,
@@ -1195,7 +1200,7 @@ def _layers_after_recompute(project: Any) -> Iterator[Progress] | None:
 def register() -> None:
     """Instala los textos del diseño en ``core.i18n`` y registra sus definiciones de parámetros
     (:data:`DEFINITIONS`), sus familias, sus tipos de operación (:data:`OPERATION_DEFS`) y sus
-    cifras (:data:`FIGURES`) que aún no están, **el gancho de la declaración de las restricciones de las entidades**
+    cifras (:data:`FIGURES`) que aún no están, sus tipos de trabajo (``bl.ops.des_contours``, spec 028, T15), **el gancho de la declaración de las restricciones de las entidades**
     (:data:`DECLARATION_HOOK`, T38), **la comprobación de las reglas entre entidades al cambiar un parámetro de una**
     (:func:`_check_entity_parameter`, T39) y se apunta a los cambios de proyecto de la sesión
     (:func:`project_changed`); idempotente."""
@@ -1219,6 +1224,8 @@ def register() -> None:
             contract.register_figure(figure)
             _UNDO.append(_unregister_if(contract.FIGURES, figure.key, figure,
                                         contract.unregister_figure))
+    des_contours.register()  # los tipos de trabajo del diseño (spec 028, T15: des_design_contours)
+    _UNDO.append(des_contours.unregister)
     if declaring.current() is not DECLARATION_HOOK:
         declaring.register(DECLARATION_HOOK)
         _UNDO.append(functools.partial(declaring.unregister, DECLARATION_HOOK))

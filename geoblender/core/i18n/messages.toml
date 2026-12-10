@@ -17144,3 +17144,15 @@ es = "Desfase de las curvas maestras del diseño"
 
 ["Contour lines of a design surface"]
 es = "Curvas de nivel de una superficie de diseño"
+
+["Compute the contour lines of a design"]
+es = "Cálculo de las curvas de nivel del diseño"
+
+["Design contour lines «{name}»"]
+es = "Curvas de nivel del diseño «{name}»"
+
+["Design contour lines «{name}»: {count} lines, {index} index"]
+es = "Curvas de nivel del diseño «{name}»: {count} curvas, {index} maestras"
+
+["The design contour lines «{name}» have not been computed: {reason}"]
+es = "No se han calculado las curvas de nivel del diseño «{name}»: {reason}"

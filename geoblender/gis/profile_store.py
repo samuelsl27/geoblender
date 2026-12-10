@@ -156,6 +156,7 @@ __all__ = [
     "scope_for",
     "series_settings",
     "station_rows",
+    "surface_file",
     "surface_role",
     "trace_points",
     "trace_rows",
@@ -404,10 +405,10 @@ def _location(conn: sqlite3.Connection, consumed: Consumed, record: DatasetRecor
     return location.layer or location.locator, location.path
 
 
-def load_surface(project: StoreProject, consumed: Consumed) -> Raster | Tin:
-    """La superficie que consumió la operación (``Consumed``, de ``OperationHandle.inputs``): el GeoTIFF de una rejilla (con el CRS y la
-    referencia vertical que declara su fichero, o las del proyecto) o el npz de un TIN, vivos o, congelados, su copia
-    (``core.versions.read.frozen_location``). ``gis.dataset_file_missing`` si falta el fichero; ``ValueError`` si no es una superficie."""
+def surface_file(project: StoreProject, consumed: Consumed) -> tuple[Path, DatasetRecord]:
+    """El fichero de la superficie que consumió la operación (``Consumed``, de ``OperationHandle.inputs``), vivo o, congelado, su copia
+    (``core.versions.read.frozen_location``), y su registro; solo lee. Lo copia a ``in/`` el trabajo que la lee (spec 028, T15).
+    ``gis.dataset_unknown`` si no está registrada; ``gis.dataset_file_missing`` si falta el fichero."""
     with project.read() as conn:
         record = _record(conn, consumed)
         locator, path = _location(conn, consumed, record)
@@ -416,6 +417,14 @@ def load_surface(project: StoreProject, consumed: Consumed) -> Raster | Tin:
     if not file.is_file():
         raise GisError("gis.dataset_file_missing", obj=f"{_OBJ}: «{record.name}»", field="ubicación", value=relative,
                        file=file.name, name=record.name)
+    return file, record
+
+
+def load_surface(project: StoreProject, consumed: Consumed) -> Raster | Tin:
+    """La superficie que consumió la operación (``Consumed``, de ``OperationHandle.inputs``): el GeoTIFF de una rejilla (con el CRS y la
+    referencia vertical que declara su fichero, o las del proyecto) o el npz de un TIN, vivos o, congelados, su copia
+    (:func:`surface_file`). ``gis.dataset_file_missing`` si falta el fichero; ``ValueError`` si no es una superficie."""
+    file, record = surface_file(project, consumed)
     if record.kind == "mesh":
         return load_tin(file)
     if record.kind != "raster":
