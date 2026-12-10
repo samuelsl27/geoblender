@@ -80,6 +80,11 @@ rejilla de bermas, a no más de una distancia de una celda de berma de su cota y
 trazadas en la rejilla, con un mínimo de vértices; todas, con una longitud mínima; y se simplifican con una tolerancia. Lo que se quita se
 cuenta por motivo, y el mensaje de la operación dice cuántas se descartaron y por qué (:func:`breaklines_message`).
 
+**Lo que heredan los MDT de los avances** (T24; D-16): el escalonado registrado **propio** de una superficie (:func:`own_benching_settings`:
+las cortas cuya superficie es ella, su rejilla de bermas o su escalonado de cantera, y las pistas de la versión; :func:`pit_surfaces`) y los
+umbrales de la versión sin abrir una operación (:func:`filters_in`). El recorte con el área avanzada es de ``reserves.advance_breaklines``:
+``design`` no sabe nada de los avances.
+
 **La tabla** (plan §5.2): una capa de líneas con Z del GeoPackage del proyecto, una fila por rotura, con :data:`COLUMN_NAMES`; no editable a
 mano (RF-008-56). Este módulo es **perezoso** (``design.provenance`` declara la operación). Python puro y numpy (nivel 8).
 """
@@ -177,11 +182,14 @@ __all__ = [
     "discard_text",
     "edges",
     "filter_breaklines",
+    "filters_in",
     "filters_of",
     "from_berm_grid",
     "from_pit",
     "from_roads",
+    "own_benching_settings",
     "pit_breaklines",
+    "pit_surfaces",
     "platform_rings",
     "profile_berm_grid",
     "quarry_benching_of",
@@ -241,9 +249,10 @@ DISCARD_REASONS: Mapping[str, str] = MappingProxyType({
     "far_from_face": "tramo de cabeza o pie más lejos de una cara que la distancia máxima",
     "too_few_vertices": "rotura o trozo con menos vértices que el mínimo",
     "too_short": "rotura o trozo más corto que la longitud mínima",
+    "advance_without_benching": "frente de un avance cuya superficie de partida no tiene escalonado registrado propio",
 })
-"""Los motivos por los que una fuente no da una rotura, con su texto (plan §5.3); los cuatro últimos, los de los filtros de D-5 (T20;
-RF-028-19)."""
+"""Los motivos por los que una fuente no da una rotura, con su texto (plan §5.3); los cuatro penúltimos, los de los filtros de D-5 (T20;
+RF-028-19); el último, el de un frente de un avance sin herencia trazable (T24, D-16: lo cuenta ``reserves.advance_breaklines``)."""
 SIDE_PROBES = 64
 ROAD_CROSSING_WINDOW = 4.0
 """Hasta dónde se busca, a lo largo del eje (en semianchos de la pista, antes y después), el cruce que cierra el lazo de un borde que se
@@ -1495,6 +1504,51 @@ def _no_benching(project: StoreProject, version: Version, name: str, surface: st
     shown = {"others": ", ".join(others), "others_en": ", ".join(others)} if others else {"others": "ninguna", "others_en": "none"}
     return DesignError("des.breaklines_no_benching", obj=f"Líneas de rotura «{name}»", field="superficie", value=surface, version=version.code,
                        **shown)
+
+
+def pit_surfaces(project: StoreProject, version: Version) -> dict[str, str]:
+    """La superficie de cada corta calculada y viva de la versión ``version`` (T24; D-16): código → el nombre del dato que su operación escribió
+    con el papel ``entity_surface`` (``des_psf_``), por orden de código; una corta sin esa salida, o con más de una, no sale. Solo lee."""
+    found: dict[str, str] = {}
+    with entity_store._consistent(project) as conn:
+        for head in pit_layer.pit_heads(project, conn, version):
+            if not head.live:
+                continue
+            rows = conn.execute(entity_store._ENTITY_DATA, (head.operation_uid, "dataset", provenance.ENTITY_SURFACE_ROLE)).fetchall()
+            if len(rows) == 1:
+                found[head.code] = str(rows[0][1])
+    return found
+
+
+def own_benching_settings(project: StoreProject, version: Version, surface: str, *, name: str | None = None) -> dict[str, Any] | None:
+    """Los ajustes (:func:`breakline_settings`) de las roturas del **escalonado registrado propio** de la superficie ``surface`` (su nombre o su
+    uid) en la versión ``version`` (T24; D-16: el que heredan los MDT de los avances cuyo frente sale de ella): las cortas cuya superficie es
+    ella (:func:`pit_surfaces`), su rejilla de cotas de berma (:func:`berm_grid_of`) o su escalonado de cantera de la 014
+    (:func:`quarry_benching_of`) y, si tiene alguno de esos, las pistas calculadas y vivas de la versión (como :func:`breakline_request`).
+    A diferencia de :func:`breakline_request`, **las cortas de la versión cuya superficie es otra no cuentan** (no son su escalonado) y la
+    versión no tiene que ser editable (no se escribe nada). ``None`` si no tiene escalonado propio (RF-028-17: quien llama lo rechaza) o no
+    está viva en la versión. Solo lee."""
+    with project.read() as conn:
+        record = dataset_registry.get(conn, surface, version_uid=version.uid)
+    if record is None or not record.live:
+        return None
+    pits = [code for code, name_of in pit_surfaces(project, version).items() if name_of == record.name]
+    stepped = berm_grid_of(project, version, record.name) is not None or quarry_benching_of(project, version, record.name) is not None
+    if not pits and not stepped:
+        return None
+    road_codes, _names = _road_inputs(project, version, [])
+    sources = [source for source, present in ((SOURCE_PIT, bool(pits)), (SOURCE_BERMS, stepped), (SOURCE_ROADS, bool(road_codes))) if present]
+    return breakline_settings(record.name if name is None else name, record.name, sources=sources, pits=pits, roads=road_codes)
+
+
+def filters_in(project: StoreProject, version: Version) -> BreaklineFilters:
+    """Los umbrales de D-5 (:data:`FILTER_PARAMS`) como los leería una operación de la versión ``version`` que empezara ahora (versión →
+    proyecto; los que ningún ámbito tiene, los de D-5): los de unas roturas que se calculan sin guardarlas (T24). No crea ninguna fila."""
+    from ..core.params import PROJECT_SCOPE, VERSION_SCOPE, ParameterStore
+
+    with project.read() as conn:
+        found = ParameterStore(project).resolve_many(conn, list(FILTER_PARAMS), (VERSION_SCOPE, PROJECT_SCOPE), version=version.uid)  # type: ignore[arg-type]
+    return BreaklineFilters.from_params({key: item.value for key, item in found.items()})
 
 
 def _pit_inputs(project: StoreProject, version: Version, pits: Sequence[str]) -> tuple[list[str], list[tuple[str, str]]]:

@@ -1252,6 +1252,18 @@ CATALOG: tuple[Message, ...] = (
         "El K de «{unit}» es el del proyecto",
         "note",
     ),
+    # Spec 028, T24 (RF-028-17, D-16): las roturas del MDT de un avance sin herencia trazable.
+    Message(
+        "res.advance_breaklines_no_benching",
+        "MDT «{value}» of an advance: the surfaces its fronts come from ({surfaces}) have no registered benching of their own (neither a pit of "
+        "theirs, nor a berm elevation grid of a benching, nor the bench profile of a quarry), so it has no berm break lines: they are never "
+        "deduced from the contours. Surfaces of {version} with registered benching: {names}. Its contours and its edges can still be exported; "
+        "nothing is created.",
+        "MDT «{value}» de un avance: las superficies de las que salen sus frentes ({surfaces}) no tienen escalonado registrado propio (ni una "
+        "corta suya, ni rejilla de cotas de berma de un escalonado, ni perfil de banco de una cantera), así que no tiene roturas de berma: "
+        "nunca se deducen de las curvas. Superficies de {version} con escalonado registrado: {names}. Sus curvas y sus bordes sí se pueden "
+        "exportar; no se crea nada.",
+    ),
 )
 
 MESSAGES: Mapping[str, Message] = MappingProxyType({m.code: m for m in CATALOG})

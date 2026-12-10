@@ -16,6 +16,10 @@ operaciones de las pistas dejan **por su papel** (``design.provenance``: las con
   ``design.pit_guide_front`` (la rampa por guía en el frente de un avance: la cadena de la 032 sobre una superficie de la rejilla, que encierra la guía, el eje, la banda, la
   inserción y las cifras). **Por nombre y cerrada**: :data:`GUIDE_MODULES`, con su control positivo (``test_the_032_list_is_closed_by_name``); el resto de la cadena
   (``pit_guide``, ``pit_guide_axis``, ``pit_guide_report``, ``pit_guide_store``) sigue prohibido.
+- **Permitido por la spec 028 (T24; plan 028 §5.1, A9; D-16):** ``design.breaklines`` (las líneas de rotura del MDT de un avance son las del escalonado registrado de la
+  superficie de la que sale su frente, recortadas con su área avanzada: ``reserves.advance_breaklines`` lee esas roturas y no las vuelve a calcular). **Por nombre y
+  cerrada**: :data:`BREAKLINE_MODULES`, con su control positivo (``test_the_028_list_is_closed_by_name``); el resto de lo que usa (``breakline_export``, ``jobs``,
+  ``pit_layer``, ``road_layer``) sigue prohibido.
 - **Prohibido:** ``design.road_*`` (las pistas y su cálculo), cualquier otro nombre de ``design.entities`` y cualquier otro módulo de ``design`` (también ``design.benching``: la
   escalera de la 013 la usa ``design.advance_surface``, no ``reserves``); también ``import design`` entero
   (no se sabría qué usa) y el import absoluto. La verificación **no** acopla las entidades (el texto aprobado de la T18, «``reserves`` no importa ``design.entities``»,
@@ -40,7 +44,9 @@ PLAN_MODULES = frozenset({"advance_surface", "advance_distance", "advance_check"
 """Los módulos de ``design`` que la spec 022 deja importar a ``reserves`` (plan 022 P-2, S-5): **esta lista y no otra**."""
 GUIDE_MODULES = frozenset({"pit_guide_insert", "pit_guide_front"})
 """Los módulos de ``design`` que la spec 032 deja importar a ``reserves`` (plan 032 S-5, T20): **esta lista y no otra**."""
-ALLOWED_MODULES = frozenset({"access_store", "stockpile_store", "provenance"}) | PLAN_MODULES | GUIDE_MODULES
+BREAKLINE_MODULES = frozenset({"breaklines"})
+"""El módulo de ``design`` que la spec 028 deja importar a ``reserves`` (plan 028 §5.1, A9, T24): **este y no otro**."""
+ALLOWED_MODULES = frozenset({"access_store", "stockpile_store", "provenance"}) | PLAN_MODULES | GUIDE_MODULES | BREAKLINE_MODULES
 """Los módulos de ``design`` que ``reserves`` puede importar enteros."""
 ALLOWED_NAMES = {"entities": frozenset({"chain_tail_surfaces"})}
 """De los demás módulos de ``design``, solo estos nombres."""
@@ -142,7 +148,7 @@ class ReservesImportsTest(unittest.TestCase):
         ``morphology`` y ``grids`` además de lo de la 012 y la 017. Control positivo: la comprobación ve cada uno de los cinco, por módulo, por nombre, dentro de una función, y los deja
         pasar; y sigue viendo lo que no está en la lista (la escalera de la 013, las pistas, los frentes de la 014, un nombre parecido) y el paquete entero."""
         self.assertEqual(PLAN_MODULES, frozenset({"advance_surface", "advance_distance", "advance_check", "morphology", "grids"}))
-        self.assertEqual(ALLOWED_MODULES, frozenset({"access_store", "stockpile_store", "provenance"}) | PLAN_MODULES | GUIDE_MODULES)
+        self.assertEqual(ALLOWED_MODULES, frozenset({"access_store", "stockpile_store", "provenance"}) | PLAN_MODULES | GUIDE_MODULES | BREAKLINE_MODULES)
         for module in ("morphology", "grids"):  # los dos que ya existen; los tres advance_* llegan con T12, T13 y T19
             with self.subTest(existe=module):
                 self.assertTrue((DESIGN_DIR / f"{module}.py").is_file())
@@ -198,6 +204,30 @@ class ReservesImportsTest(unittest.TestCase):
         self.assertEqual([line for line, _what in forbidden(bad)], [1, 2, 3, 4, 5])
         used = {module for path in RESERVES_DIR.rglob("*.py") for _line, module, _name in design_imports(path.read_text(encoding="utf-8"))}
         self.assertIn("pit_guide_front", used)
+
+    def test_the_028_list_is_closed_by_name(self) -> None:
+        """RF-028-16, RF-028-17 (spec 028, T24; plan 028 §5.1, A9; D-16): ``reserves`` puede importar de ``design`` también ``breaklines`` (las roturas de la superficie de
+        la que sale el frente de un avance), y nada más de lo de las roturas. Control positivo: la comprobación lo deja pasar (por módulo, por nombre, dentro de una función) y
+        sigue viendo la exportación, los trabajos y las capas de las cortas y las pistas; los avances de verdad importan ``breaklines``."""
+        self.assertEqual(BREAKLINE_MODULES, frozenset({"breaklines"}))
+        self.assertTrue((DESIGN_DIR / "breaklines.py").is_file())
+        good = (
+            "from ..design.breaklines import Breaklines, compute_breaklines\n"
+            "from ..design import breaklines\n"
+            "def f():\n"
+            "    from ..design.breaklines import own_benching_settings\n"
+        )
+        self.assertEqual(forbidden(good), [])
+        bad = (
+            "from ..design.breakline_export import export_state\n"  # 1: la exportación, no
+            "from ..design import jobs\n"  # 2: los trabajos
+            "from ..design.pit_layer import pit_heads\n"  # 3: las capas de las cortas
+            "from ..design.road_layer import road_sources\n"  # 4: las pistas
+            "from ..design.breaklines_extra import clip\n"  # 5: un nombre parecido
+        )
+        self.assertEqual([line for line, _what in forbidden(bad)], [1, 2, 3, 4, 5])
+        used = {module for path in RESERVES_DIR.rglob("*.py") for _line, module, _name in design_imports(path.read_text(encoding="utf-8"))}
+        self.assertIn("breaklines", used)
 
     def test_design_still_imports_neither_reserves_nor_bl_nor_external_libraries(self) -> None:
         """Principios 3 y 4, ADR-0004 (RF-017-24, RF-017-25): los módulos de ``design`` que la 017 añade o toca (las pistas, la accesibilidad, las entidades, los papeles y los

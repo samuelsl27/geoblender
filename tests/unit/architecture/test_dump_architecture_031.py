@@ -33,8 +33,10 @@ LIST_OF_THE_022 = frozenset({"access_store", "stockpile_store", "provenance", "a
 """Los módulos de ``design`` que ``reserves`` puede importar: **los de la 022 y ninguno más**. Está escrita aquí, aparte de la prueba de la 022, para que ampliar aquella lista rompa esta."""
 LIST_OF_THE_032 = frozenset({"pit_guide_insert", "pit_guide_front"})
 """Lo que la spec 032 (T20; plan 032 S-5) añade a esa lista: la rampa por guía en el frente de un avance. Escrita también aquí, aparte: ampliar más la lista rompe esta prueba."""
-ALLOWED_HERE = LIST_OF_THE_022 | LIST_OF_THE_032
-"""Los módulos de ``design`` que ``reserves`` puede importar: los de la 022 y los de la 032, y ninguno de la 031."""
+LIST_OF_THE_028 = frozenset({"breaklines"})
+"""Lo que la spec 028 (T24; plan 028 §5.1, A9; D-16) añade a esa lista: las roturas de la superficie de la que sale el frente de un avance. Escrita también aquí, aparte."""
+ALLOWED_HERE = LIST_OF_THE_022 | LIST_OF_THE_032 | LIST_OF_THE_028
+"""Los módulos de ``design`` que ``reserves`` puede importar: los de la 022, los de la 032 y el de la 028, y ninguno de la 031."""
 NAMES_OF_THE_022 = {"entities": frozenset({"chain_tail_surfaces"})}
 """De los demás módulos de ``design``, solo estos nombres."""
 FORBIDDEN_FOR_THE_BALANCE = ("dump_model", "dump_domain", "dump_surface", "dump_hole", "dump_store", "dump_stage_store", "dump_layer", "dump_card", "hydrology")
@@ -85,11 +87,11 @@ def dump_domain_problems(source: str) -> list[tuple[int, str]]:
 class ListOfTheReservesIsNotExtendedTest(unittest.TestCase):
     def test_the_list_is_the_one_of_the_022(self) -> None:
         """RF-031-09 (P-2, ADR-0035): la lista de ``reserves → design`` de la prueba de la 022 es **exactamente** la de la 022 con lo que añade la 032 (S-5: ``pit_guide_insert`` y
-        ``pit_guide_front``, RF-032-22), sin un módulo de la 031: ni ``dump_*`` ni ``hydrology``."""
+        ``pit_guide_front``, RF-032-22) y la 028 (``breaklines``, T24, RF-028-16), sin un módulo de la 031: ni ``dump_*`` ni ``hydrology``."""
         self.assertEqual(ALLOWED_MODULES, ALLOWED_HERE)
         self.assertEqual(ALLOWED_NAMES, NAMES_OF_THE_022)
         self.assertEqual(len(LIST_OF_THE_022), 8)
-        self.assertEqual(len(ALLOWED_HERE), 10)
+        self.assertEqual(len(ALLOWED_HERE), 11)
         self.assertFalse(ALLOWED_HERE & set(FORBIDDEN_FOR_THE_BALANCE))
 
     def test_no_module_of_reserves_imports_anything_of_the_031_from_design(self) -> None:
