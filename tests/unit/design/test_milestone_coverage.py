@@ -22,10 +22,10 @@ REQUIREMENTS = range(1, 30)
 VERDE_FOLDERS = ("tests/unit", "tests/blender", "tests/referencia")
 """Donde el «verde» busca sus pruebas (con ``test*.py``)."""
 CITATION = re.compile(r"\bRF-015-(\d\d)\b")
-MILESTONE_CITATION = re.compile(r"\bRF-0(?:1[56789]|2[0-2]|3[12])-(\d\d)\b")
+MILESTONE_CITATION = re.compile(r"\bRF-0(?:1[56789]|2[0-28]|3[12])-(\d\d)\b")
 """Lo que cita una prueba de hito: un requisito de la 015, de la 016 o de la 017 (spec 016, T10, y spec 017, T04: los
 ``milestone_*.py`` de la 016 y de la 017 usan este mismo paso; la cobertura del «verde» de la 015, arriba, no cambia;
-spec 018, T01: la 018 también; spec 022, T21: la 022, hasta la 022 incluida; spec 031, T17: la 031 también, RF-015 a RF-031; spec 032, T02: la 032 también)."""
+spec 018, T01: la 018 también; spec 022, T21: la 022, hasta la 022 incluida; spec 031, T17: la 031 también, RF-015 a RF-031; spec 032, T02: la 032 también; spec 028, T05: la 028 también)."""
 
 
 def _files(pattern: str) -> list[Path]:
@@ -83,7 +83,7 @@ class MilestoneCoverageTest(unittest.TestCase):
 
     def test_every_milestone_is_a_real_test_module(self) -> None:
         """RNF-015-07: cada ``milestone_*.py`` tiene pruebas y cita algún requisito de la 015, de la
-        016, de la 017, de la 018, de la 022, de la 031 o de la 032 (si no, el paso «hito» no le serviría a ninguno)."""
+        016, de la 017, de la 018, de la 022, de la 028, de la 031 o de la 032 (si no, el paso «hito» no le serviría a ninguno)."""
         for path in _files("milestone_*.py"):
             with self.subTest(hito=path.name):
                 tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
@@ -92,7 +92,7 @@ class MilestoneCoverageTest(unittest.TestCase):
                 cited = set(MILESTONE_CITATION.findall(ast.get_docstring(tree) or ""))
                 for docstring in found.values():
                     cited.update(MILESTONE_CITATION.findall(docstring))
-                self.assertTrue(cited, "no cita ningún RF-015 a RF-019, RF-020 a RF-022, RF-031 ni RF-032")
+                self.assertTrue(cited, "no cita ningún RF-015 a RF-019, RF-020 a RF-022, RF-028, RF-031 ni RF-032")
 
 
 if __name__ == "__main__":

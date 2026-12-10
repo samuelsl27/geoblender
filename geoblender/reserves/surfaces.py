@@ -32,8 +32,14 @@
 - :func:`surface_choices` (RF-011-02; T21): las superficies que ofrece la orden de una
   cubicación (:class:`SurfaceChoice`): las rejillas vivas del proyecto y de la versión activa y
   las de versión congeladas en la revisión de la que parte.
+- :func:`profile_surfaces` (spec 028, T05; RF-028-01, RF-028-02): las superficies que puede usar un
+  perfil (:class:`ProfileSurface`): las de :func:`surface_choices` (que ya da los estados de los
+  destinos de la versión, ``des_dst_``) más el MDT de cada avance de la versión (``res_mdt_``, de la
+  022), con su hash, su versión, su revisión, su estado y el CRS horizontal y vertical de su
+  fichero; :func:`check_profile_references` rechaza mezclar CRS o datum en un perfil.
 
-Python puro (nivel 9).
+Python puro (nivel 9); de ``design``, solo ``design.provenance`` (el prefijo de los estados de los
+destinos).
 """
 
 from __future__ import annotations
@@ -44,16 +50,18 @@ import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from enum import StrEnum
 from pathlib import Path
 from typing import BinaryIO
 
 import numpy as np
 
 from ..core.datasets import registry as dataset_registry
-from ..core.datasets.model import LIVE_STATUSES, DatasetRecord
+from ..core.datasets.model import LIVE_STATUSES, DatasetRecord, DatasetStatus
 from ..core.georef import CrsCatalog, CrsRef, VerticalRef
 from ..core.versions import read as versions_read
 from ..core.versions.model import RevisionState, VersionError
+from ..design import provenance as design_provenance
 from ..gis.geotiff.reader import GeoTiffHeader, read_header, read_rows
 from ..gis.grid import Grid, geometry_mismatch
 from ..gis.messages import GisError
@@ -65,17 +73,24 @@ from .messages import ResError
 __all__ = [
     "BAND_ROWS",
     "FINAL",
+    "ORIGIN_ADVANCE",
+    "ORIGIN_DUMP",
+    "ORIGIN_SURFACE",
     "SAMPLE_EVERY",
     "START",
+    "ProfileSurface",
     "SurfaceChoice",
     "SurfaceHeader",
     "SurfaceRef",
     "SurfaceSource",
+    "SurfaceStatus",
     "band_reader",
     "check_pair",
+    "check_profile_references",
     "constant_source",
     "grid_source",
     "lockstep_bands",
+    "profile_surfaces",
     "propose_order",
     "surface_choices",
     "surface_source",
@@ -397,6 +412,210 @@ def surface_choices(project: StoreProject, *, version_uid: str = "") -> tuple[Su
                                                 str(name), revision=label,
                                                 revision_uid=parent.uid))
     return (*found.values(), *frozen)
+
+
+# --- Las superficies de un perfil (spec 028, T05) -------------------------------------------
+
+
+ORIGIN_SURFACE = "surface"
+"""Una superficie de :func:`surface_choices` que no es el estado de un destino."""
+ORIGIN_ADVANCE = "advance"
+"""El MDT de un avance de la versión (``res_mdt_<plan>_<periodo>``, spec 022)."""
+ORIGIN_DUMP = "dump"
+"""El estado de un destino del estéril al final de un periodo (``des_dst_``, spec 031)."""
+_PROFILE_OBJ = "Perfil"  # el objeto de los rechazos de ``gis.profiles`` (RF-028-02)
+
+
+class SurfaceStatus(StrEnum):
+    """El estado de una superficie de un perfil (RF-028-02)."""
+
+    CURRENT = "current"  # vigente
+    FROZEN = "frozen"  # congelada en la revisión de la que parte la versión
+    STALE = "stale"  # obsoleta según la caché de la 008 (``gb_stale``)
+    MISSING = "missing"  # el estado del dato (RF-008-57)
+    BLOCKED = "blocked"  # el estado del dato (RF-008-56)
+    DAMAGED = "damaged"  # el estado del dato (ADR-0025 §4)
+
+
+@dataclass(frozen=True, slots=True)
+class ProfileSurface:
+    """Una superficie que puede usar un perfil (RF-028-01, RF-028-02): su referencia para leerla
+    (``ref``, la de :func:`surface_source`), el uid y el nombre de su dato, el hash de su contenido
+    (``content_sha256``: el de lo congelado, el de su revisión), su estado, el CRS horizontal y
+    vertical de su fichero (``None`` si no se puede leer: no se supone), la versión del dato
+    (``version_uid`` y su código, ``version``: ``''`` del proyecto), la revisión (la abierta de su
+    versión o la congelada; ``None`` del proyecto), de dónde sale (``origin``: :data:`ORIGIN_SURFACE`,
+    :data:`ORIGIN_ADVANCE` o :data:`ORIGIN_DUMP`) y su nombre legible (``label``; ``''`` si el
+    dominio no lo sabe: lo pone ``bl`` con los lectores de títulos)."""
+
+    ref: SurfaceRef
+    uid: str
+    name: str
+    content_sha256: str
+    status: SurfaceStatus
+    crs: CrsRef | None
+    vertical: VerticalRef | None
+    version_uid: str = ""
+    version: str = ""
+    revision: str | None = None
+    revision_uid: str | None = None
+    origin: str = ORIGIN_SURFACE
+    label: str = ""
+
+    @property
+    def shown(self) -> str:
+        """El nombre para una persona: ``label`` o, sin él, el del dato."""
+        return self.label or self.name
+
+
+def _stale_uids(conn: sqlite3.Connection, uids: Sequence[str]) -> frozenset[str]:
+    """Los de ``uids`` que la caché de la obsolescencia de la 008 (``gb_stale``) da por
+    obsoletos; ninguno sin la tabla."""
+    if not uids or conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' "
+                                "AND name = 'gb_stale'").fetchone() is None:
+        return frozenset()
+    marks = ", ".join("?" for _ in uids)
+    return frozenset(str(uid) for (uid,) in conn.execute(
+        "SELECT DISTINCT item_uid FROM gb_stale WHERE item_kind = 'dataset' "
+        f"AND item_uid IN ({marks})", list(uids)))
+
+
+def _references(project: StoreProject, relative: str | None, name: str, crs: CrsRef,
+                vertical: VerticalRef, catalog: CrsCatalog | None
+                ) -> tuple[CrsRef | None, VerticalRef | None]:
+    """El CRS y la referencia vertical del GeoTIFF ``relative`` del proyecto (los que declara o,
+    si no los declara, los del proyecto, como :func:`grid_source`); ``(None, None)`` si no está o
+    no se puede leer (no se supone ninguno)."""
+    if relative is None:
+        return None, None
+    path = Path(project.root, *relative.split("/"))
+    if not path.is_file():
+        return None, None
+    try:
+        header = grid_source(path, name=name, crs=crs, vertical=vertical, catalog=catalog).header
+    except (GisError, OSError):
+        return None, None
+    return header.crs, header.vertical
+
+
+def _origin(name: str) -> str:
+    prefix = design_provenance.FAMILIES_BY_CODE[design_provenance.DUMP_STAGE_GRID].prefix
+    return ORIGIN_DUMP if name.startswith(prefix) else ORIGIN_SURFACE
+
+
+def profile_surfaces(project: StoreProject, version_uid: str = "", *,
+                     catalog: CrsCatalog | None = None) -> tuple[ProfileSurface, ...]:
+    """Las superficies que puede usar un perfil con la versión activa ``version_uid`` (``''``: sin
+    versión) (RF-028-01, RF-028-02; spec 028, T05): las de :func:`surface_choices`, en su orden
+    (las rejillas vivas del proyecto y de la versión, con los estados de los destinos del estéril
+    de la versión, ``des_dst_``, y las de versión congeladas en la revisión de la que parte), y
+    después el MDT de cada avance de **esa** versión (``reserves.plan_names.advance_surfaces``, con
+    su nombre legible). Lo de otra versión, las excavaciones y las diferencias de ``res`` y los
+    TIN no aparecen. Cada una con su hash, su versión, su revisión, su estado (:class:`SurfaceStatus`)
+    y el CRS horizontal y vertical de su fichero (lee solo la cabecera). Solo lee."""
+    from . import plan_names  # aquí: plan_names → provenance → surfaces
+
+    choices = surface_choices(project, version_uid=version_uid)
+    crs, vertical = project_references(project, catalog=catalog)
+    found: list[ProfileSurface] = []
+    with project.read() as conn:
+        codes: dict[str, str] = {}
+        opened: dict[str, tuple[str | None, str | None]] = {}
+
+        def code(owner: str) -> str:
+            if owner not in codes:
+                codes[owner] = "" if not owner else _code(conn, owner)
+            return codes[owner]
+
+        def open_revision(owner: str) -> tuple[str | None, str | None]:
+            if owner not in opened:
+                found_open = versions_read.open_revision(conn, owner) if owner else None
+                opened[owner] = ((None, None) if found_open is None
+                                 else (found_open.label(code(owner)), found_open.uid))
+            return opened[owner]
+
+        # en el orden de ``surface_choices`` y después los avances: lo congelado, por su
+        # ``SurfaceChoice``; lo vivo, con su dato, su versión, de dónde sale y su nombre legible
+        listed: list[SurfaceChoice | tuple[SurfaceRef, DatasetRecord, str, str, str]] = []
+        for choice in choices:
+            if choice.revision_uid is not None:
+                listed.append(choice)
+                continue
+            record = dataset_registry.get(conn, choice.uid)
+            if record is not None:
+                listed.append((choice.ref, record, choice.version_uid, _origin(choice.name), ""))
+        for name, label in plan_names.advance_surfaces(conn, version_uid):
+            record = dataset_registry.get(conn, name, version_uid=version_uid)
+            if record is not None and record.live:
+                listed.append((SurfaceRef(dataset=name), record, version_uid, ORIGIN_ADVANCE,
+                               label))
+        stale = _stale_uids(conn, [entry[1].uid for entry in listed
+                                   if not isinstance(entry, SurfaceChoice)])
+        for entry in listed:
+            if isinstance(entry, SurfaceChoice):
+                choice = entry
+                assert choice.revision_uid is not None
+                parent = versions_read.revision(conn, choice.revision_uid)
+                location = versions_read.frozen_location(conn, choice.revision_uid, choice.uid)
+                owner = "" if parent is None else parent.version_uid
+                relative = (None if location is None else
+                            location.locator if location.path is None else location.path)
+                found.append(ProfileSurface(
+                    choice.ref, choice.uid, choice.name,
+                    "" if location is None else location.content_sha256, SurfaceStatus.FROZEN,
+                    *_references(project, relative, choice.name, crs, vertical, catalog),
+                    version_uid=owner, version=code(owner), revision=choice.revision,
+                    revision_uid=choice.revision_uid, origin=_origin(choice.name)))
+                continue
+            ref, record, owner, origin, label = entry
+            if record.status != DatasetStatus.CURRENT:
+                status = SurfaceStatus(str(record.status))
+            else:
+                status = SurfaceStatus.STALE if record.uid in stale else SurfaceStatus.CURRENT
+            revision, revision_uid = open_revision(owner)
+            found.append(ProfileSurface(
+                ref, record.uid, record.name, record.content_sha256, status,
+                *_references(project, record.locator, record.name, crs, vertical, catalog),
+                version_uid=owner, version=code(owner), revision=revision,
+                revision_uid=revision_uid, origin=origin, label=label))
+    return tuple(found)
+
+
+def _vertical_label(vertical: VerticalRef) -> str:
+    """La referencia vertical como la comparan y la escriben los rechazos de ``gis.profiles``."""
+    if vertical.epsg is not None:
+        return f"EPSG:{vertical.epsg}"
+    return f"{vertical.name} ({vertical.note})" if vertical.note else vertical.name
+
+
+def check_profile_references(chosen: Sequence[ProfileSurface]) -> None:
+    """RF-028-02 antes de leer celdas: las superficies elegidas para un perfil van en el mismo
+    CRS y la misma referencia vertical (la primera manda); si no, ``GisError``
+    ``gis.profile_crs_mismatch`` con las dos y la diferencia (campo ``crs`` o ``vertical``); una
+    sin CRS legible (falta su fichero o no se puede leer), ``gis.profile_surface_crs_undeclared``:
+    no se supone el del proyecto. Lo que no es una :class:`ProfileSurface`, ``TypeError``."""
+    items = list(chosen)
+    for item in items:
+        if not isinstance(item, ProfileSurface):
+            raise TypeError(f"se esperaba una ProfileSurface, no {type(item).__name__}")
+    first: tuple[ProfileSurface, str, str] | None = None
+    for item in items:
+        if item.crs is None or item.vertical is None:
+            raise GisError("gis.profile_surface_crs_undeclared", obj=_PROFILE_OBJ, field="crs",
+                           value=None, name=item.shown)
+        horizontal, height = f"EPSG:{item.crs.epsg}", _vertical_label(item.vertical)
+        if first is None:
+            first = (item, horizontal, height)
+            continue
+        head, first_crs, first_vertical = first
+        if horizontal != first_crs:
+            raise GisError("gis.profile_crs_mismatch", obj=_PROFILE_OBJ, field="crs",
+                           value=horizontal, first=head.shown, name=item.shown,
+                           detail=f"CRS {first_crs} frente a {horizontal}")
+        if height != first_vertical:
+            raise GisError("gis.profile_crs_mismatch", obj=_PROFILE_OBJ, field="vertical",
+                           value=height, first=head.shown, name=item.shown,
+                           detail=f"referencia vertical {first_vertical} frente a {height}")
 
 
 # --- Comprobar ------------------------------------------------------------------------------
