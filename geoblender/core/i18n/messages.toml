@@ -17189,3 +17189,30 @@ es = "Número mínimo de vértices de una línea de rotura"
 
 ["Simplification tolerance of the break lines"]
 es = "Tolerancia de simplificación de las líneas de rotura"
+
+["Pit polylines"]
+es = "Polilíneas de las cortas"
+
+["Pit skylines"]
+es = "Líneas de cielo de las cortas"
+
+["Haul road axes"]
+es = "Ejes de las pistas"
+
+["Design contour lines"]
+es = "Curvas de nivel del diseño"
+
+["Design break lines"]
+es = "Líneas de rotura del diseño"
+
+["Dump and backfill perimeters"]
+es = "Perímetros de escombreras y rellenos"
+
+["Phase contours"]
+es = "Contornos de las fases"
+
+["Advance contours"]
+es = "Contornos de los avances"
+
+["Guide ramps of the advances"]
+es = "Rampas por guía de los avances"

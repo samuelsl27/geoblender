@@ -365,8 +365,9 @@ def _read(conn: sqlite3.Connection, info: LayerInfo) -> FeatureSet:
 
 # --- Entregables (T31; RF-006-25; plan A18) ----------------------------------------------------
 
-EXPORT_TYPES: tuple[str, ...] = ("POINT", "LINESTRING", "POLYGON", "MULTIPOLYGON")
-"""Los tipos de geometría de una capa entregable (nombre base de GeoPackage 1.4, D15)."""
+EXPORT_TYPES: tuple[str, ...] = ("POINT", "LINESTRING", "POLYGON", "MULTILINESTRING", "MULTIPOLYGON")
+"""Los tipos de geometría de una capa entregable (nombre base de GeoPackage 1.4, D15); ``MULTILINESTRING``, desde la spec 028 (T21): los
+contornos de los avances de la 022 (``res_pad_``), que se exportan con el registro de capas exportables (``gis.export_registry``)."""
 BATCH_ROWS = 5_000
 """Filas que se insertan de una vez (entre dos lotes, el avance y la cancelación)."""
 TEMPORARY_SUFFIX = ".tmp"
@@ -436,7 +437,7 @@ def _structure(geometry_type: str, coords: Any) -> Any:
     numpy; los anillos y los polígonos, en listas), sin copiar lo que ya es un array."""
     if geometry_type in ("POINT", "LINESTRING"):
         return np.asarray(coords)
-    if geometry_type == "POLYGON":
+    if geometry_type in ("POLYGON", "MULTILINESTRING"):
         return [np.asarray(ring) for ring in coords]
     return [[np.asarray(ring) for ring in polygon] for polygon in coords]
 
@@ -445,7 +446,7 @@ def _vertices(geometry_type: str, coords: Any) -> np.ndarray:
     """Todos los vértices de una geometría de :func:`_structure`, en filas."""
     if geometry_type in ("POINT", "LINESTRING"):
         return coords.reshape(-1, coords.shape[-1])
-    if geometry_type == "POLYGON":
+    if geometry_type in ("POLYGON", "MULTILINESTRING"):
         return np.vstack(coords)
     return np.vstack([ring for polygon in coords for ring in polygon])
 

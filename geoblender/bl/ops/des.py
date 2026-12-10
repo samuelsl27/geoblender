@@ -523,8 +523,10 @@ from ...design import messages as design_messages
 from ...design import params as design_params
 from ...design import profiles as design_profiles
 from ...design import model as design_model
+from ...design import export_layers
 from ...design import provenance
 from ...design.model import PERIMETER_SEGMENT
+from ...gis import export_registry
 from ...gis import provenance as gis_provenance
 from ...gis.masks import declaring
 from ...gis.messages import GisError
@@ -1209,7 +1211,7 @@ def register() -> None:
     (:data:`DEFINITIONS`), sus familias, sus tipos de operación (:data:`OPERATION_DEFS`) y sus
     cifras (:data:`FIGURES`) que aún no están, sus tipos de trabajo (``bl.ops.des_contours``, spec 028, T15), **el gancho de la declaración de las restricciones de las entidades**
     (:data:`DECLARATION_HOOK`, T38), **la comprobación de las reglas entre entidades al cambiar un parámetro de una**
-    (:func:`_check_entity_parameter`, T39) y se apunta a los cambios de proyecto de la sesión
+    (:func:`_check_entity_parameter`, T39), sus capas exportables (``design.export_layers`` en ``gis.export_registry``, spec 028, T21) y se apunta a los cambios de proyecto de la sesión
     (:func:`project_changed`); idempotente."""
     i18n.install(design_messages.CATALOG_ES)
     missing = tuple(defn for defn in DEFINITIONS if defn.key not in core_params.DEFINITIONS)
@@ -1233,6 +1235,10 @@ def register() -> None:
                                         contract.unregister_figure))
     des_contours.register()  # los tipos de trabajo del diseño (spec 028: des_design_contours, T15, y des_breaklines, T18)
     _UNDO.append(des_contours.unregister)
+    for family in export_layers.EXPORT_FAMILIES:  # sus capas para «Capas a GeoPackage…» (spec 028, T21; S-3): las quita unregister()
+        if export_registry.family(family.code) is None:
+            export_registry.register(family.code, family.label_msgid, family.lister, family.reader)
+            _UNDO.append(functools.partial(export_registry.unregister, family.code, family.lister))
     if declaring.current() is not DECLARATION_HOOK:
         declaring.register(DECLARATION_HOOK)
         _UNDO.append(functools.partial(declaring.unregister, DECLARATION_HOOK))

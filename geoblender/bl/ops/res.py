@@ -186,12 +186,13 @@ from ...core.provenance import contract
 from ...core.provenance.operations import failure_reason
 from ...core.provenance.undo import UndoKind
 from ...core.units import UnitError, convert, parse_quantity
+from ...gis import export_registry
 from ...gis import provenance as gis_provenance
 from ...gis import store as gis_store
 from ...gis.crs import crs_service_status, reference_label
 from ...gis.masks import provenance as masks_provenance
 from ...gis.messages import GisError
-from ...reserves import materials
+from ...reserves import export_layers, materials
 from ...reserves import messages as res_messages
 from ...reserves import params as res_params
 from ...reserves import provenance
@@ -482,7 +483,8 @@ def register() -> None:
     """Instala los textos de la cubicación en ``core.i18n`` y registra sus definiciones de
     parámetros (:data:`DEFINITIONS`), sus familias, sus tipos de operación
     (:data:`OPERATION_DEFS` y :data:`VERIFY_OPERATION_DEF`) y sus cifras (:data:`FIGURES`) que
-    aún no están; idempotente."""
+    aún no están y sus capas exportables (``reserves.export_layers`` en ``gis.export_registry``, spec 028, T21);
+    idempotente."""
     i18n.install(res_messages.CATALOG_ES)
     missing = tuple(defn for defn in DEFINITIONS if defn.key not in core_params.DEFINITIONS)
     if missing:
@@ -505,6 +507,10 @@ def register() -> None:
                                         contract.unregister_figure))
     register_parameter_notice(NOTICE_PREFIX, _parameter_notice)  # el K que cierra el balance, en «Cambiar parámetro…» (spec 031, T32)
     _UNDO.append(functools.partial(unregister_parameter_notice, NOTICE_PREFIX, _parameter_notice))
+    for family in export_layers.EXPORT_FAMILIES:  # sus capas para «Capas a GeoPackage…» (spec 028, T21; S-3): las quita unregister()
+        if export_registry.family(family.code) is None:
+            export_registry.register(family.code, family.label_msgid, family.lister, family.reader)
+            _UNDO.append(functools.partial(export_registry.unregister, family.code, family.lister))
 
 
 def unregister() -> None:
