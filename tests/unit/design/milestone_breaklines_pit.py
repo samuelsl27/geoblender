@@ -144,7 +144,7 @@ class BreaklinesOperationTest(LayerCase):
         self.assertEqual(status, "done")
         self.assertEqual(sorted(self.inputs(uid)), sorted([(self.surface, "surface"), (provenance.dataset_name("pbl", NAME), "pit_polylines"),
                                                            (provenance.dataset_name("prl", NAME), "pit_ramps")]))
-        self.assertEqual(self.settings_of(uid), {"name": "Rotura corta", "surface": self.surface, "sources": ["pit"], "pits": [CODE]})
+        self.assertEqual(self.settings_of(uid), {"name": "Rotura corta", "surface": self.surface, "sources": ["pit"], "pits": [CODE], "roads": []})
         self.assertEqual(self.query("SELECT qgis_editable FROM gb_dataset WHERE name = 'des_dbk_rotura_corta' AND status = 'current'"), [(0,)])
 
     def test_c_repeating_it_gives_the_same_rows_and_one_current_datum(self) -> None:

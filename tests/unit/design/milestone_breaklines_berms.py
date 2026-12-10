@@ -134,7 +134,7 @@ class BermBreaklinesOperationTest(dfx.DesignProjectCase):
         self.assertEqual(status, "done")
         self.assertEqual(self.inputs(uid), [(SURFACE, "surface"), (BERMS, "berms")])
         settings = dict(json.loads(self.query("SELECT settings FROM gb_operation WHERE uid = ?", uid)[0][0]))
-        self.assertEqual(settings, {"name": NAME, "surface": SURFACE, "sources": ["berms"], "pits": []})
+        self.assertEqual(settings, {"name": NAME, "surface": SURFACE, "sources": ["berms"], "pits": [], "roads": []})
         self.assertEqual(self.query("SELECT qgis_editable FROM gb_dataset WHERE name = 'des_dbk_rotura_hoyo' AND status = 'current'"), [(0,)])
         self.assertEqual(breaklines.berm_grid_of(self.project, self.v1, SURFACE), BERMS)
         self.assertEqual(breaklines.benched_surfaces(self.project, self.v1), (SURFACE,))

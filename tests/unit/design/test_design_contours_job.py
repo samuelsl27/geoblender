@@ -68,8 +68,8 @@ class DesignContoursJobTest(unittest.TestCase):
     def test_worker_info_and_its_wrapper(self) -> None:
         """RF-028-24 (plan 004 §5.3.1): un tipo, en el entorno de Blender y automático, con su ``run`` de ``design/jobs.py``, su nombre
         visible traducido, su envoltorio ``workers/des_design_contours.py`` y su estimación por celdas (sin ``count``, ninguna)."""
-        (info,) = design_jobs.WORKER_INFOS
-        self.assertEqual(design_jobs.WORKER_NAMES, (design_jobs.DESIGN_CONTOURS,))
+        info = design_jobs.WORKER_INFOS[0]
+        self.assertEqual(design_jobs.WORKER_NAMES, (design_jobs.DESIGN_CONTOURS, design_jobs.DESIGN_BREAKLINES))  # y las roturas (T18)
         self.assertIs(design_jobs.WORKER_INFOS_BY_NAME[info.name], info)
         self.assertIsInstance(info, catalog.WorkerInfo)
         self.assertEqual((info.name, info.environment, info.policy), ("des_design_contours", "blender", "auto"))

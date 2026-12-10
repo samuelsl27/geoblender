@@ -17159,3 +17159,15 @@ es = "No se han calculado las curvas de nivel del diseño «{name}»: {reason}"
 
 ["Break lines of a design surface"]
 es = "Líneas de rotura de una superficie de diseño"
+
+["Compute the break lines of a design"]
+es = "Cálculo de las líneas de rotura del diseño"
+
+["Design break lines «{name}»"]
+es = "Líneas de rotura del diseño «{name}»"
+
+["Design break lines «{name}»: {count} lines, {discarded} discarded"]
+es = "Líneas de rotura del diseño «{name}»: {count} líneas, {discarded} descartadas"
+
+["The design break lines «{name}» have not been computed: {reason}"]
+es = "No se han calculado las líneas de rotura del diseño «{name}»: {reason}"

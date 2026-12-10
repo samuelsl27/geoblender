@@ -160,7 +160,7 @@ class DeclarationsTest(unittest.TestCase):
         superficie (papel ``surface``, congelada si se pide) y, de cada corta, sus polilíneas y sus rampas con sus papeles."""
         self.assertEqual(breaklines.SOURCES[0], "pit")
         settings = breaklines.breakline_settings("Corta Norte", "des_psf_corta_norte", sources=["pit"], pits=["PIT-002", "PIT-001"])
-        self.assertEqual(settings, {"name": "Corta Norte", "surface": "des_psf_corta_norte", "sources": ["pit"], "pits": ["PIT-001", "PIT-002"]})
+        self.assertEqual(settings, {"name": "Corta Norte", "surface": "des_psf_corta_norte", "sources": ["pit"], "pits": ["PIT-001", "PIT-002"], "roads": []})
         uses = breaklines.breakline_inputs("des_psf_corta_norte", [("des_pbl_corta_norte", "des_prl_corta_norte")], frozen="r1")
         self.assertEqual([(use.item, use.role, use.frozen) for use in uses],
                          [("des_psf_corta_norte", "surface", "r1"), ("des_pbl_corta_norte", "pit_polylines", None),

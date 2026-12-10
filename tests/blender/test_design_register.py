@@ -51,7 +51,7 @@ from tests.support.trees import temp_folder
 
 ENTRY = "013"
 ENTRY_TITLE = ("Envelopes and benching", "Envolventes y escalonado")
-COUNTS = {"parámetros": 10, "familias": 213, "operaciones": 31, "grupos": 0, "cifras": 150, "trabajos": 1}  # la 032 (T17) añade «des.draw_pit_guide»; la 028 (T15), el desfase, las curvas y su trabajo
+COUNTS = {"parámetros": 10, "familias": 213, "operaciones": 32, "grupos": 0, "cifras": 150, "trabajos": 2}  # la 032 (T17) añade «des.draw_pit_guide»; la 028 (T15), el desfase, las curvas y su trabajo; (T18), las roturas y su trabajo
 """Lo de ``des`` en ``core``: 2 + 7 definiciones (013 y 014), 6 + 21 + 69 + 49 familias (013, 015, 016 y 017; la 20.ª de la 015,
 ``discarded``, es de la T25 y la 21.ª, ``stockpile``, de la T21 de la 016; las 69 de la 016 son las de sus cuatro tipos: 25 + 13 + 14 + 17;
 las 49 de la 017, las de la pista, la accesibilidad y el perfil de pista: 26 + 8 + 15), 3 + 5 + 3 + 5 + 4 tipos de
@@ -62,6 +62,7 @@ La 031 (T02 y T03): 203 familias = 183 más las 19 de un destino del estéril (`
 La 031 (T50): 29 tipos con ``des.dump_layer`` (las capas de los destinos para QGIS: se repite y no se reproduce); sin familias ni cifras nuevas.
 La 028 (T15): 10 parámetros con ``des.contours.index_offset_m``, 31 tipos con ``des.design_contours`` (de versión, se repite por su trabajo y no se
 reproduce) y su tipo de trabajo, ``des_design_contours`` (``design.jobs``).
+La 028 (T18): 32 tipos con ``des.breaklines`` (de versión, se repite por su trabajo y no se reproduce) y su tipo de trabajo, ``des_breaklines``.
 La 032 (T02): 213 familias = 203 más las 10 de la rampa por guía en ``des.pitramp.{q}.*`` (DIFF-018q); sin tipos ni cifras nuevos.
 La 032 (T13): 150 cifras = 133 más las 17 de cada rampa por guía (``des.pit_guide_*``, RF-032-19 y 20); sin familias ni tipos nuevos."""
 OURS = ("des.", "des_")  # las claves de la 013 en los registros de core
@@ -95,7 +96,7 @@ PIT_REAL = {"geoblender.des_create_pit", "geoblender.des_expand_bench", "geoblen
 """«Nueva corta…» (018, T31), «Expandir banco…» (T32b), «Roseta de taludes…» y «Rampa…» (018, T32) y «Línea de cielo…» (T33): ya con su clase real (``bl.ops.des_pit``; sus pruebas son ``milestone_pit_ops.py`` y ``test_pit_edit_ops.py``); su entrada, R-35, la entrega la T35."""
 DUMP_TYPES = ("des.dump", "des.dump_stage", "des.dump_layer")  # la 031 (T02 y T50)
 GUIDE_SAVE = "geoblender.des_save_pit_guide"
-CONTOUR_TYPES = ("des.design_contours",)  # la 028 (T15): las curvas de diseño, de la versión, repetibles y no reproducibles
+CONTOUR_TYPES = ("des.design_contours", "des.breaklines")  # la 028 (T15 y T18): las curvas y las roturas del diseño, de la versión, repetibles y no reproducibles
 CONTOUR_COMMAND = "geoblender.gis_export_breaklines"
 """La orden que lanza las curvas de diseño (028): «Curvas y líneas de rotura del diseño…», provisional en el catálogo hasta la T23."""
 """La orden que lanza la guía dibujada en la vista (032, T17; ``des.draw_pit_guide``): «Guardar la guía dibujada…», interna de la entrada 032."""
@@ -454,9 +455,11 @@ class DesignRegisteredTest(unittest.TestCase):
         self.assertEqual(sorted(des_ops.PIT_REPRODUCE), ["des.pit", "des.pit_expand"])
         self.assertEqual(sorted(des_ops.DUMP_RECOMPUTE), sorted(DUMP_TYPES))  # el destino y su estado, de la 031 (T02)
         self.assertEqual(sorted(des_ops.DUMP_REPRODUCE), sorted(DUMP_TYPES[:2]))  # las capas de los destinos no se reproducen (T50)
-        self.assertEqual(sorted(des_ops.CONTOUR_RECOMPUTE), sorted(CONTOUR_TYPES))  # las curvas de diseño (028, T15): relanza su trabajo
+        self.assertEqual(sorted(des_ops.CONTOUR_RECOMPUTE), ["des.design_contours"])  # las curvas de diseño (028, T15): relanza su trabajo
+        self.assertEqual(sorted(des_ops.BREAKLINE_RECOMPUTE), ["des.breaklines"])  # las líneas de rotura (028, T18): relanza su trabajo
         recomputed = {**des_ops.RECOMPUTE, **des_ops.QUARRY_RECOMPUTE, **des_ops.ENTITY_RECOMPUTE,
-                      **des_ops.SUPPORTED_RECOMPUTE, **des_ops.ROAD_RECOMPUTE, **des_ops.PIT_RECOMPUTE, **des_ops.DUMP_RECOMPUTE, **des_ops.CONTOUR_RECOMPUTE}
+                      **des_ops.SUPPORTED_RECOMPUTE, **des_ops.ROAD_RECOMPUTE, **des_ops.PIT_RECOMPUTE, **des_ops.DUMP_RECOMPUTE, **des_ops.CONTOUR_RECOMPUTE,
+                      **des_ops.BREAKLINE_RECOMPUTE}
         reproduced = {**des_ops.REPRODUCE, **des_ops.QUARRY_REPRODUCE, **des_ops.ENTITY_REPRODUCE,
                       **des_ops.SUPPORTED_REPRODUCE, **des_ops.ROAD_REPRODUCE, **des_ops.PIT_REPRODUCE, **des_ops.DUMP_REPRODUCE}
         self.assertEqual(sorted(defn.op_type for defn in des_ops.OPERATION_DEFS),
@@ -552,7 +555,7 @@ class DesignRegisteredTest(unittest.TestCase):
                              - set(COMMANDS_017.values()) - PIT_PROVISIONAL - PIT_REAL - DUMP_REAL - {GUIDE_SAVE, CONTOUR_COMMAND}):  # las provisionales de la corta (018, T02 y T03), las del destino (031, T28) y la de la 032
             with self.subTest(orden=idname):
                 self.assertIn(idname, DELIVERED)
-        self.assertEqual(launched[CONTOUR_COMMAND], list(CONTOUR_TYPES))  # las curvas de diseño (028, T15); la orden, provisional hasta la T23
+        self.assertEqual(sorted(launched[CONTOUR_COMMAND]), sorted(CONTOUR_TYPES))  # las curvas y las roturas del diseño (028, T15 y T18); la orden, provisional hasta la T23
         self.assertEqual(launched[GUIDE_SAVE], ["des.draw_pit_guide"])  # la guía dibujada en la vista (032, T17): una interna de la entrada 032
         self.assertEqual((self.cat.commands[GUIDE_SAVE].entry, self.cat.commands[GUIDE_SAVE].kind), ("032", "internal"))
         entry_014 = self.cat.entries[ENTRY_014]  # la T58 la entrega, antes del H3

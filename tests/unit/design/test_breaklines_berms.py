@@ -249,10 +249,10 @@ class DeclarationsTest(unittest.TestCase):
     def test_the_source_of_the_berms(self) -> None:
         """Plan §5.3 (T17): la fuente de las bermas va detrás de la de la corta; los ajustes la aceptan, y las entradas llevan la rejilla de
         cotas de berma con su papel (el de su familia, ``berms``)."""
-        self.assertEqual(breaklines.SOURCES, ("pit", "berms"))
+        self.assertEqual(breaklines.SOURCES[:2], ("pit", "berms"))  # las pistas, detrás (T18)
         self.assertEqual(breaklines.SOURCE_BERMS, "berms")
         settings = breaklines.breakline_settings("Bancos", "des_srf_bancos", sources=["berms"])
-        self.assertEqual(settings, {"name": "Bancos", "surface": "des_srf_bancos", "sources": ["berms"], "pits": []})
+        self.assertEqual(settings, {"name": "Bancos", "surface": "des_srf_bancos", "sources": ["berms"], "pits": [], "roads": []})
         both = breaklines.breakline_settings("Bancos", "des_srf_bancos", sources=["berms", "pit"], pits=["PIT-001"])
         self.assertEqual(both["sources"], ["pit", "berms"])
         uses = breaklines.breakline_inputs("des_srf_bancos", berms="des_brm_bancos")

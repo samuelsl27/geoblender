@@ -2,8 +2,8 @@
 """Las curvas de diseño en Blender: su trabajo en segundo plano (spec 028, T15; HU-028-3; RF-028-15, RF-028-24; plan 028 §5.3
 «Trabajos»; principio 7).
 
-- :func:`register` pone en ``jobs.catalog`` los tipos de trabajo de ``design.jobs`` (``des_design_contours``) que aún no están;
-  :func:`unregister` los quita (lo que otro cambió después es suyo). Lo llama ``bl/ops/des.py``, que registra además el tipo de
+- :func:`register` pone en ``jobs.catalog`` los tipos de trabajo de ``design.jobs`` (``des_design_contours`` y, de la T18,
+  ``des_breaklines``) que aún no están; :func:`unregister` los quita (lo que otro cambió después es suyo). Lo llama ``bl/ops/des.py``, que registra además el tipo de
   operación ``des.design_contours`` con :func:`recompute_design_contours` (``design.provenance.contour_operation_defs``) y el parámetro
   ``des.contours.index_offset_m`` (``design.params.CONTOUR_DEFINITIONS``).
 - :func:`start_design_contours` empieza la operación ``des.design_contours`` («en curso», de la versión) y lanza su trabajo por el monitor
