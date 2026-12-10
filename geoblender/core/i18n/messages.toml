@@ -17138,3 +17138,9 @@ es = "CSV"
 
 ["DXF"]
 es = "DXF"
+
+["Index contour offset of the designs"]
+es = "Desfase de las curvas maestras del diseño"
+
+["Contour lines of a design surface"]
+es = "Curvas de nivel de una superficie de diseño"

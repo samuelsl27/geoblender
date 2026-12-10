@@ -175,7 +175,7 @@ ENTITY_EXAMPLES: tuple[str, ...] = (
 )
 
 # Las secciones de la API de la ficha ``des.md``: lo de la 013, lo que añade la 014 (su T36), lo de la 015
-# (su T34) y lo de la 016 (su T38). Un módulo puede tener fila en varias (lo de la 014 en un módulo de la 013, como
+# (su T34), lo de la 016 (su T38) y, después, lo de cada spec (la 028, desde su T14). Un módulo puede tener fila en varias (lo de la 014 en un módulo de la 013, como
 # ``design.store``): la prueba junta sus celdas.
 API_SECTIONS = ("### 4.1 Lo que entrega la spec 013 (R-33)",
                 "### 4.2 Lo que entrega la spec 014 (R-34)",
@@ -184,7 +184,8 @@ API_SECTIONS = ("### 4.1 Lo que entrega la spec 013 (R-33)",
                 "### 4.5 Lo que entrega la spec 017 (R-40)",
                 "### 4.5.1 Lo que entrega la spec 018 (R-35)",
                 "### 4.5.2 Lo que entrega la spec 022 (R-50)",
-                "### 4.5.3 Lo que entrega la spec 031 (R-39)")
+                "### 4.5.3 Lo que entrega la spec 031 (R-39)",
+                "### 4.5.4 Lo que entrega la spec 028 (R-31, R-61)")
 
 # El mecanismo de la 014, la 015, la 016 y la 017 para una spec que añade API pública mientras se construye: cada tarea
 # añade aquí sus nombres (y los módulos nuevos, que aún no tienen fila en la ficha) y la tarea de documentación los

@@ -201,13 +201,13 @@ class OperationTypesTest(unittest.TestCase):
                          ["des.envelope", "des.stepped_design"])
         self.assertEqual(provenance.REPRODUCIBLE, ("des.envelope", "des.stepped_design"))
         self.assertEqual(provenance.VERSION_TYPES, ("des.envelope", "des.stepped_design"))
-        self.assertEqual(dict(provenance.OPERATION_TYPES_BY_NAME),  # también los de la 014, la 015, la 016 y la 017
+        self.assertEqual(dict(provenance.OPERATION_TYPES_BY_NAME),  # también los de la 014 a la 018, la 031 y la 028
                          {t.op_type: t for t in (*provenance.OPERATION_TYPES,
                                                  *provenance.QUARRY_OPERATION_TYPES,
                                                  *provenance.ENTITY_OPERATION_TYPES,
                                                  *provenance.SUPPORTED_OPERATION_TYPES,
                                                  *provenance.ROAD_OPERATION_TYPES, *provenance.PIT_OPERATION_TYPES,
-                                                 *provenance.DUMP_OPERATION_TYPES)})
+                                                 *provenance.DUMP_OPERATION_TYPES, *provenance.CONTOUR_OPERATION_TYPES)})
         self.assertEqual(provenance.MODULE, "des")
         self.assertEqual(provenance.OP_VERSION, "1.0")
         self.assertEqual(provenance.FIGURE_TOLERANCE, contract.Tolerance(relative=1e-9))
@@ -308,7 +308,7 @@ class DatasetsTest(unittest.TestCase):
                                                              *provenance.SUPPORTED_FAMILIES,
                                                              *provenance.ROAD_DATA_FAMILIES,
                                                              *provenance.PIT_DATA_FAMILIES,
-                                                             *provenance.DUMP_DATA_FAMILIES)})
+                                                             *provenance.DUMP_DATA_FAMILIES, *provenance.CONTOUR_DATA_FAMILIES)})
         self.assertEqual(provenance.DESIGN_SURFACE_ROLE, "design_surface")
         for family in provenance.FAMILIES:
             kind, store, reader, role = expected[family.code]
@@ -1222,7 +1222,7 @@ class QuarryDatasetsTest(unittest.TestCase):
                 self.assertEqual(family.prefix, f"des_{family.code}_")
                 self.assertEqual(family.extension, ".tif" if kind == "raster" else "")
                 self.assertTrue(family.label.strip())
-        self.assertEqual(len(provenance.FAMILIES_BY_CODE), 49)  # con las cinco de la 015 (T04), las ocho de la 016, las siete de la 017 (T03 y T26), las ocho de la 018 (T03) y las seis de la 031 (T02 y T50)
+        self.assertEqual(len(provenance.FAMILIES_BY_CODE), 50)  # con las cinco de la 015 (T04), las ocho de la 016, las siete de la 017 (T03 y T26), las ocho de la 018 (T03), las seis de la 031 (T02 y T50) y la de la 028 (T14)
 
     def test_names_locators_and_specs(self) -> None:
         """RF-008-17, D-34 de la 009: el nombre ``des_<familia>_<nombre>`` y la ubicación con el

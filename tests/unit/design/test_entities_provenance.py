@@ -161,13 +161,13 @@ class EntityDatasetsTest(unittest.TestCase):
                                  (kind, store, reader, role, extension, named))
                 self.assertEqual(family.prefix, f"des_{family.code}_")
                 self.assertTrue(family.label.strip())
-        self.assertEqual(len(provenance.FAMILIES_BY_CODE), 49)  # y las ocho de la 016 (T03), las siete de la 017 (T03 y T26), las ocho de la 018 (T03) y las seis de la 031 (T02 y T50)
+        self.assertEqual(len(provenance.FAMILIES_BY_CODE), 50)  # y las ocho de la 016 (T03), las siete de la 017 (T03 y T26), las ocho de la 018 (T03), las seis de la 031 (T02 y T50) y la de la 028 (T14)
         self.assertEqual(dict(provenance.FAMILIES_BY_CODE),
                          {family.code: family for family in (
                              *provenance.FAMILIES, *provenance.QUARRY_FAMILIES,
                              *provenance.ENTITY_FAMILIES, *provenance.SUPPORTED_FAMILIES,
                              *provenance.ROAD_DATA_FAMILIES, *provenance.PIT_DATA_FAMILIES,
-                         *provenance.DUMP_DATA_FAMILIES)})
+                         *provenance.DUMP_DATA_FAMILIES, *provenance.CONTOUR_DATA_FAMILIES)})
 
     def test_the_surface_of_an_entity_is_not_a_design_surface(self) -> None:
         """RF-015-04, P-2 (plan 015 §2.1): las superficies intermedias de una cadena no pueden
@@ -286,7 +286,7 @@ class EntityOperationTypesTest(unittest.TestCase):
                                                  *provenance.ENTITY_OPERATION_TYPES,
                                                  *provenance.SUPPORTED_OPERATION_TYPES,
                                                  *provenance.ROAD_OPERATION_TYPES, *provenance.PIT_OPERATION_TYPES,
-                                                 *provenance.DUMP_OPERATION_TYPES)})
+                                                 *provenance.DUMP_OPERATION_TYPES, *provenance.CONTOUR_OPERATION_TYPES)})
         for declared in provenance.ENTITY_OPERATION_TYPES:
             op_type = declared.op_type
             with self.subTest(op_type=op_type):

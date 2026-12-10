@@ -153,6 +153,9 @@ __all__ = [
     "BUTTRESS_RANGES",
     "COMMON_ENTITY_PARAMS",
     "CONSERVE_SLOPE",
+    "CONTOURS_INDEX_OFFSET",
+    "CONTOUR_DEFINITIONS",
+    "CONTOUR_PARAMS",
     "CROWN_RING",
     "DEFINITIONS",
     "EDGE_MAX_STEP",
@@ -473,6 +476,25 @@ DEFINITIONS: tuple[ParamDef, ...] = (
 
 PARAMS: Mapping[str, ParamDef] = MappingProxyType({item.key: item for item in DEFINITIONS})
 """Las definiciones del proyecto por clave (solo lectura)."""
+
+CONTOURS_INDEX_OFFSET = "des.contours.index_offset_m"
+"""El desfase de las curvas maestras de una superficie de diseño (m; spec 028, RF-028-15, D-4): cada maestra se traza a su cota más
+este desfase y conserva Z = su cota, porque sobre una berma llana a una cota redonda la curva trazada a la cota justa deambula. En el
+terreno vale el de la 006 (``gis.contours.index_offset_m``, 0)."""
+_028_D4 = ("Spec 028, D-4: las maestras del diseño, trazadas 0,25 m por debajo de su cota; sin confirmar (Samuel, IMGA, "
+           "10/12/2026)")
+
+CONTOUR_DEFINITIONS: tuple[ParamDef, ...] = (
+    ParamDef(CONTOURS_INDEX_OFFSET, "float", "m", -0.25, -100.0, 100.0, ("RF-028-15",), _028_D4, kind="ADOPTADO",
+             source_kind="algorithm", scope="version", label_msgid="Index contour offset of the designs"),
+)
+"""El parámetro de las curvas de diseño (spec 028, T14; plan 028 §5.2): ADOPTADO −0,25 m «sin confirmar» (D-4), de versión, en el
+rango del de la 006. Va aparte de :data:`DEFINITIONS` (los de la 013, que su documentación describe); ``bl`` lo registra con la orden
+de las curvas de diseño (T15). Las demás reglas (equidistancia, maestras, simplificación y longitud mínima) son las de la 006
+(``gis.contours.*``, RF-006-18)."""
+
+CONTOUR_PARAMS: Mapping[str, ParamDef] = MappingProxyType({item.key: item for item in CONTOUR_DEFINITIONS})
+"""El parámetro de las curvas de diseño por clave (solo lectura)."""
 
 
 def bench_key(code: str, param: BenchParam | str) -> str:

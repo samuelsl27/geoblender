@@ -314,6 +314,10 @@ __all__ = [
     "CLASSIFICATION_ROLE",
     "COMMAND",
     "CONSERVE_LAYER_ROLE",
+    "CONTOUR_DATA_FAMILIES",
+    "CONTOUR_OPERATION_TYPES",
+    "CONTOUR_SETTINGS",
+    "CONTOUR_VERSION_TYPES",
     "CORRIDORS_LAYER_ROLE",
     "CREATED_STEP_PARAMS",
     "CROWN_SEEDS",
@@ -323,6 +327,10 @@ __all__ = [
     "DECLARED_TABLE",
     "DECLARE_CONSTRAINTS",
     "DECLARE_FIGURES",
+    "DESIGN_CONTOURS",
+    "DESIGN_CONTOURS_COMMAND",
+    "DESIGN_CONTOURS_ROLE",
+    "DESIGN_CONTOURS_TABLE",
     "DESIGN_FIGURES",
     "DESIGN_GRID",
     "DESIGN_SETTINGS",
@@ -571,6 +579,7 @@ __all__ = [
     "dataset_locator",
     "dataset_name",
     "dataset_spec",
+    "contour_operation_defs",
     "declare_figures",
     "declare_inputs",
     "declare_params",
@@ -898,6 +907,10 @@ BALANCE_ROLE = "balance"
 ``reserves.provenance`` (el nombre es un contrato entre los dos paquetes: ``design`` no importa ``reserves``, P-2). Ninguna familia de ``des`` lo lleva."""
 
 
+DESIGN_CONTOURS_ROLE = "design_contours"
+"""El papel de las curvas de nivel de una superficie de diseño (``des_dcn_<nombre>_<vNN>``, ``des.design_contours``; spec 028, T14)."""
+
+
 @dataclass(frozen=True, slots=True)
 class DatasetFamily:
     """Una familia de datos de ``des`` (plan §5.2.3): su código (``env``), su tipo y su almacén,
@@ -1174,13 +1187,23 @@ DUMP_DATA_FAMILIES: tuple[DatasetFamily, ...] = (
 """Las familias de datos de los destinos (plan 031 §5.2.3), aparte de las de las cinco specs anteriores (el destino deja además las ``des_psf_``, ``des_epr_`` y ``des_prp_`` de la 015). Cada
 una con su papel; ninguna lleva el de una superficie de diseño ni es editable a mano en QGIS (RF-008-56). Los datos de ``des.dump`` van por el **código** de la entidad (``DMP-001``), no por el
 nombre de la persona (``dataset_slug``); las dos capas de la versión (``des_dfl_<vNN>``, ``des_dsl_<vNN>``, T50) son una por versión (``named`` falso), como las de las cortas."""
+# Las de las curvas de diseño (spec 028, T14; plan 028 §5.2).
+DESIGN_CONTOURS_TABLE = "dcn"
+"""Las curvas de nivel de una superficie de diseño (``des_dcn_<nombre>_<vNN>``; papel :data:`DESIGN_CONTOURS_ROLE`): una fila por curva, línea con
+Z = su cota, con ``elevation_m``, ``is_index`` y ``length_m`` (``design.design_contours``)."""
+CONTOUR_DATA_FAMILIES: tuple[DatasetFamily, ...] = (
+    DatasetFamily(DESIGN_CONTOURS_TABLE, "vector", Store.GPKG, GPKG_LAYER.id, DESIGN_CONTOURS_ROLE, "", "Curvas de nivel del diseño"),
+)
+"""La familia de datos de las curvas de diseño (plan 028 §5.2), aparte de las de las specs anteriores: una por operación, no editable a mano en
+QGIS (RF-008-56)."""
 FAMILIES_BY_CODE: Mapping[str, DatasetFamily] = MappingProxyType(
     {family.code: family
      for family in (*FAMILIES, *QUARRY_FAMILIES, *ENTITY_FAMILIES, *SUPPORTED_FAMILIES, *ROAD_DATA_FAMILIES,
-                    *PIT_DATA_FAMILIES, *DUMP_DATA_FAMILIES)})
-"""Las familias de las seis specs por código (solo lectura)."""
+                    *PIT_DATA_FAMILIES, *DUMP_DATA_FAMILIES, *CONTOUR_DATA_FAMILIES)})
+"""Las familias de las siete specs por código (solo lectura)."""
 if len(FAMILIES_BY_CODE) != (len(FAMILIES) + len(QUARRY_FAMILIES) + len(ENTITY_FAMILIES)
-                              + len(SUPPORTED_FAMILIES) + len(ROAD_DATA_FAMILIES) + len(PIT_DATA_FAMILIES) + len(DUMP_DATA_FAMILIES)):
+                              + len(SUPPORTED_FAMILIES) + len(ROAD_DATA_FAMILIES) + len(PIT_DATA_FAMILIES) + len(DUMP_DATA_FAMILIES)
+                              + len(CONTOUR_DATA_FAMILIES)):
     raise RuntimeError("dos familias de datos del diseño con el mismo código")  # pragma: no cover
 
 
@@ -1900,11 +1923,33 @@ versión (``des.dump_layer``, T50) no (como ``des.pit_layer``: salen de lo vigen
 destino deja la superficie entera, la tabla de su huella y su informe (como toda entidad), la curva de capacidad y sus hallazgos; el estado por periodo, la superficie de cada estado (en su ventana,
 con ``NaN`` fuera) y su tabla. Sus cifras son :data:`DUMP_FIGURES` y :data:`DUMP_STAGE_FIGURES` (T03)."""
 
+DESIGN_CONTOURS = "des.design_contours"
+DESIGN_CONTOURS_COMMAND = "geoblender.gis_export_breaklines"
+"""La orden que lanza las curvas de diseño: «Curvas y líneas de rotura del diseño…» (RF-028-23; provisional en el catálogo hasta la T23)."""
+CONTOUR_SETTINGS: tuple[SettingDef, ...] = (
+    SettingDef("base_m", "Base elevation", unit="m"),
+    SettingDef("interval_m", "Interval", unit="m"),
+    SettingDef("index_every_m", "Index contours every", unit="m"),
+    SettingDef("index_offset_m", "Index offset", unit="m"),
+    SettingDef("simplify_m", "Simplification", unit="m"),
+    SettingDef("min_length_m", "Minimum length", unit="m"),
+)
+"""Los ajustes que enseña la procedencia de unas curvas de diseño (RF-008-29): la cota base y, si se teclearon (D18 de la 006), las reglas de
+RF-006-18 y el desfase; las que no se teclean se consumen como parámetros. Ni el nombre ni la superficie (es su entrada)."""
+CONTOUR_OPERATION_TYPES: tuple[OperationType, ...] = (
+    OperationType(DESIGN_CONTOURS, "Contour lines of a design surface", (DESIGN_CONTOURS_TABLE,), CONTOUR_SETTINGS, (), (DESIGN_CONTOURS_COMMAND,),
+                  reproducible=False),
+)
+"""El tipo de operación de las curvas de diseño (spec 028, T14; RF-028-15; plan 028 §5.1): de la versión y repetible; **no** se reproduce (al
+reproducir una revisión se toma lo congelado, como los perfiles de la 028); consume la superficie (``Use`` con :data:`SURFACE_ROLE`) y escribe
+``des_dcn_``. Lo calcula y lo guarda ``design.design_contours``; ``bl`` lo registra con su trabajo (T15)."""
+
 OPERATION_TYPES_BY_NAME: Mapping[str, OperationType] = MappingProxyType(
     {declared.op_type: declared
      for declared in (*OPERATION_TYPES, *QUARRY_OPERATION_TYPES, *ENTITY_OPERATION_TYPES,
-                      *SUPPORTED_OPERATION_TYPES, *ROAD_OPERATION_TYPES, *PIT_OPERATION_TYPES, *DUMP_OPERATION_TYPES)})
-"""Los tipos de las seis specs por nombre (solo lectura)."""
+                      *SUPPORTED_OPERATION_TYPES, *ROAD_OPERATION_TYPES, *PIT_OPERATION_TYPES, *DUMP_OPERATION_TYPES,
+                      *CONTOUR_OPERATION_TYPES)})
+"""Los tipos de las siete specs por nombre (solo lectura)."""
 ROAD_PROFILE_OPERATIONS: tuple[OperationDef, ...] = (
     OperationDef(EDIT_ROAD_PROFILES, OP_VERSION, MODULE, "Edition of the road profiles", False,
                  commands=(ROAD_PROFILE_COMMAND,)),
@@ -1952,6 +1997,8 @@ DUMP_VERSION_TYPES: tuple[str, ...] = tuple(t.op_type for t in DUMP_OPERATION_TY
 """Los tipos de versión de la 031, que se repiten solos."""
 DUMP_REPRODUCIBLE: tuple[str, ...] = tuple(t.op_type for t in DUMP_OPERATION_TYPES if t.reproducible)
 """Los tipos de la 031 que se reproducen: el destino y su estado por periodo (no las capas de la versión)."""
+CONTOUR_VERSION_TYPES: tuple[str, ...] = tuple(t.op_type for t in CONTOUR_OPERATION_TYPES)
+"""Los tipos de versión de la 028 (las curvas de diseño), que se repiten solos y no se reproducen."""
 
 
 def operation_def(op_type: str, recompute: RecomputeFunction | None = None,
@@ -2046,6 +2093,13 @@ def dump_operation_defs(recompute: Mapping[str, RecomputeFunction],
     _check_functions("recálculo", recompute, DUMP_VERSION_TYPES)
     _check_functions("reproducción", reproduce, DUMP_REPRODUCIBLE)
     return tuple(declared.definition(recompute[declared.op_type], reproduce.get(declared.op_type)) for declared in DUMP_OPERATION_TYPES)
+
+
+def contour_operation_defs(recompute: Mapping[str, RecomputeFunction]) -> tuple[OperationDef, ...]:
+    """Los ``OperationDef`` de los tipos de la 028 (spec 028, T14): cada uno con su función de ``recompute`` y sin reproducción.
+    ``ValueError`` si sobra o falta alguna."""
+    _check_functions("recálculo", recompute, CONTOUR_VERSION_TYPES)
+    return tuple(declared.definition(recompute[declared.op_type]) for declared in CONTOUR_OPERATION_TYPES)
 
 
 # --- Las cifras: armarlas -----------------------------------------------------------------------
