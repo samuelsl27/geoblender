@@ -804,6 +804,19 @@ CATALOG: tuple[Message, ...] = (
         "Área entre superficies: el perfil no tiene la superficie número {value}; sus "
         "superficies son {surfaces}; elija una de ellas.",
     ),
+    # El almacén de los perfiles (spec 028, T06: RF-028-05 y RF-028-06) -----------------
+    Message(
+        "gis.profile_unknown",
+        "There is no saved profile «{value}» in {scope}; save it first.",
+        "No hay ningún perfil guardado «{value}» en {scope}; guárdelo antes.",
+    ),
+    Message(
+        "gis.profile_trace_feature_unusable",
+        "Layer «{layer}»: element {value} is not a single line ({found}); choose a line of the "
+        "layer as the trace.",
+        "Capa «{layer}»: el elemento {value} no es una línea sola ({found}); elija una línea de "
+        "la capa como traza.",
+    ),
     # Los de un parámetro (gis/params.py) los da core.params (core.param_*; plan §5.6.1).
 )
 

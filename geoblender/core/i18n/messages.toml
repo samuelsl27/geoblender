@@ -16695,3 +16695,29 @@ es = "Rampa por guía «{ramp}» quitada del avance «{advance}»: sus avances q
 
 ["Remove a guided ramp from the advance of a plan that has it, without deleting its definition or its guide: the advances of the plan are left out of date until they are recomputed"]
 es = "Quita una rampa por guía del avance de un plan que la tiene, sin borrar su definición ni su guía: los avances del plan quedan obsoletos hasta que se recalculan"
+
+# Spec 028, T06: los dos tipos de operación de un perfil (gis/profile_store.py) y los ajustes que
+# enseña su procedencia.
+["Profile of surfaces"]
+es = "Perfil de superficies"
+
+["Profile of surfaces of a version"]
+es = "Perfil de superficies de una versión"
+
+["Sampling step"]
+es = "Paso de muestreo"
+
+["Initial chainage"]
+es = "Abscisa inicial"
+
+["Spacing between cross sections"]
+es = "Paso entre transversales"
+
+["Half-width to the left"]
+es = "Semiancho a la izquierda"
+
+["Half-width to the right"]
+es = "Semiancho a la derecha"
+
+["Longitudinal profile"]
+es = "Perfil longitudinal"
