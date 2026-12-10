@@ -70,7 +70,8 @@ def profile_lines(project: Any, obj: Any) -> list[CardLine]:
         length = float(stations[-1]) if len(stations) else 0.0
         lines.append(CardLine(ROW_FIELD, tr("Length: {value}", value=magnitudes.format("length", length))))
     else:
-        lines.append(CardLine(ROW_FIELD, tr("{count} profiles", count=len(stored.sections))))
+        count = len(stored.sections)
+        lines.append(CardLine(ROW_FIELD, tr("1 profile") if count == 1 else tr("{count} profiles", count=count)))
     lines.append(CardLine(ROW_FIELD, stale, alert=True) if stale else CardLine(ROW_FIELD, tr("Up to date")))
     lines.append(CardLine(ROW_OPEN, tr("Open in the elevation"), uid=f"{stored.name};{stored.version_uid}"))
     return lines

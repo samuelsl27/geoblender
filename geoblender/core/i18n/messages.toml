@@ -16868,9 +16868,6 @@ es = "Se guarda en la versión {version}"
 ["It is saved in the project"]
 es = "Se guarda en el proyecto"
 
-["With the same name in the same place, it replaces the saved one"]
-es = "Con el mismo nombre en el mismo sitio, sustituye al guardado"
-
 ["Write a name for the profile"]
 es = "Escriba un nombre para el perfil"
 
@@ -17091,14 +17088,50 @@ es = "en el proyecto"
 ["in the version {version}"]
 es = "en la versión {version}"
 
-["{count} pairs of cross sections cross within their half-width, between {first} and {last}: none is trimmed; shorten the half-widths or lengthen the step if they must not touch"]
-es = "{count} pares de transversales se cortan dentro de su semiancho, entre {first} y {last}: no se recorta ninguno; acorte los semianchos o alargue el paso si no deben tocarse"
+["Provisional profile (not saved): 1 vertex, {length}"]
+es = "Perfil provisional (sin guardar): 1 vértice, {length}"
 
-["It is saved in the project; with the same name, it replaces the saved one"]
-es = "Se guarda en el proyecto; con el mismo nombre, sustituye a la guardada"
+["Series of 1 profile"]
+es = "Serie de 1 perfil"
 
-["It is saved in the version {version}; with the same name, it replaces the saved one"]
-es = "Se guarda en la versión {version}; con el mismo nombre, sustituye a la guardada"
+["1 profile"]
+es = "1 perfil"
+
+["1 cross section and the longitudinal profile will be created"]
+es = "Se creará 1 perfil transversal y el longitudinal"
+
+["Profile series «{name}» saved {where}: 1 profile along «{line}»"]
+es = "Serie de perfiles «{name}» guardada {where}: 1 perfil a lo largo de «{line}»"
+
+["1 pair of cross sections crosses: {first} and {last}"]
+es = "1 par de transversales se corta: {first} y {last}"
+
+["{count} pairs of cross sections cross, from {first} to {last}"]
+es = "{count} pares de transversales se cortan, de {first} a {last}"
+
+["Crossings"]
+es = "Cruces"
+
+["Cross sections that cross within their half-width (a tight curve of the axis): none is trimmed or moved; shorten the half-widths or lengthen the step if they must not touch"]
+es = "Transversales que se cortan dentro de su semiancho (una curva cerrada del eje): no se recorta ni se mueve ninguno; acorte los semianchos o alargue el paso si no deben tocarse"
+
+["Replace the saved one"]
+es = "Sustituir lo guardado"
+
+["Replace the profile or series saved with the same name in the same place: what it had is lost"]
+es = "Sustituir el perfil o la serie guardados con el mismo nombre en el mismo sitio: se pierde lo que tenían"
+
+["The profile «{name}» is already saved {where}: replacing it loses its trace and its elevations"]
+es = "El perfil «{name}» ya está guardado {where}: si se sustituye, se pierden su traza y sus cotas"
+
+["The series «{name}» is already saved {where}: replacing it loses its profile"]
+es = "La serie «{name}» ya está guardada {where}: si se sustituye, se pierde su perfil"
+
+["The series «{name}» is already saved {where}: replacing it loses its {count} profiles"]
+es = "La serie «{name}» ya está guardada {where}: si se sustituye, se pierden sus {count} perfiles"
+
+["{text}. Mark «Replace the saved one» or change the name; nothing has been saved"]
+es = "{text}. Marque «Sustituir lo guardado» o cambie el nombre; no se ha guardado nada"
 
 ["CSV"]
 es = "CSV"

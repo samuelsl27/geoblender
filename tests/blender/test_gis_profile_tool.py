@@ -23,6 +23,11 @@ prueba**, inventados.
   quitan la traza, el alzado y el texto de la barra, vacían la caché y no escriben nada; con Esc vuelve la disposición de antes.
 - RF-028-10, UI-18 (e): Intro con una traza válida no escribe nada (guardar llega con «Guardar perfil»); la orden es la real del
   catálogo, no la provisional.
+- UI-34, UI-16 (h; T35): los botones del diálogo de las superficies son los de Geoblender, «Dibujar la traza» y «Cancelar» (no el
+  «Cancel» de Blender), y el primero lanza la herramienta con lo marcado; el ``cancel()`` de la ventana, que Blender llama después de
+  lanzarla (trampas §5), no la cierra. La barra dice «1 vértice», en singular.
+- RF-028-25, UI-16, UI-17 (i; T35): Ctrl+F10 a mitad de la herramienta la cierra y, al volver a Geoblender, la ventana va a la disposición
+  de antes, como con Esc (no a «Diseño y perfil»); si la herramienta no la cambió, no se toca.
 - RF-028-11, UI-07, UI-11 (f): con el ratón sobre el alzado, la abscisa, X, Y y la cota de cada superficie en ese punto (m con
   dos decimales y coma; el hueco, «sin dato») y su marca en planta sobre la traza; el cursor y su marca **nunca** entran en lo que se
   guardaría o exportaría (el perfil de la herramienta, sus filas de estaciones y el CSV de la T07 no cambian) ni en el alzado construido,
@@ -47,7 +52,7 @@ from tests.blender.test_ui_dialogs import _defaults
 from tests.support import blender_ext
 from tests.support.blender_ext import module_name
 from tests.support.core_fixtures import settings_values
-from tests.support.fake_layout import operator_self
+from tests.support.fake_layout import FakeLayout, Item, operator_self
 from tests.support.trees import remove_tree
 
 REASON = "Prueba de la herramienta de perfil"
@@ -94,6 +99,20 @@ def write_grid(project: Any, name: str, values: np.ndarray) -> str:
         out.raster(name, _module("gis.raster").Raster(grid, values, crs, vertical))
         records = out.commit(software={library: library_version}, message=REASON)
     return str(records[0].name)
+
+
+def footer_layout() -> FakeLayout:
+    """Un *layout* simulado cuyo ``template_popup_confirm`` devuelve unas propiedades con su lista de superficies (``surfaces``), como las de
+    la orden que lanza el botón."""
+    layout = FakeLayout()
+
+    def confirm(*args: Any, text: str = "", icon: str = "NONE", **options: Any) -> SimpleNamespace:
+        properties = SimpleNamespace(surfaces=FakeRows())
+        layout._add(Item("template_popup_confirm", text, icon, args[0] if args else "", properties, options))
+        return properties
+
+    layout.template_popup_confirm = confirm  # type: ignore[method-assign]
+    return layout
 
 
 def measure(text: str) -> float:
@@ -499,6 +518,73 @@ class ProfileToolTest(unittest.TestCase):
         again = self.operator()
         self.assertEqual(again.invoke(context, None), {"RUNNING_MODAL"})
         self.assertEqual([(row.label, row.use) for row in again.surfaces], [(NAMES[0], False), (NAMES[1], True)])
+
+
+    # --- (h) Los botones del diálogo (T35) -----------------------------------------------------------------------------------------
+
+    def test_h_the_dialog_buttons_are_geoblender_s_and_the_window_does_not_close_the_tool(self) -> None:
+        """UI-34, UI-16 (T35; H1, hallazgo 3): los botones del diálogo de las superficies son los de Geoblender (``template_popup_confirm``):
+        «Dibujar la traza» y «Cancelar», no el «Cancel» de Blender; el primero lanza **otra instancia** de la orden sin volver a abrir el
+        diálogo (``EXEC_DEFAULT``) con lo marcado y el paso. Esa instancia empieza la herramienta; el ``cancel()`` de la ventana, que Blender
+        llama después (``docs/trampas.md`` §5), no la cierra; el de la herramienta, sí. Con un vértice, la barra dice «1 vértice»."""
+        context = SimpleNamespace(**{**vars(self.context), "window_manager": SimpleNamespace(invoke_props_dialog=lambda op, **options: {"RUNNING_MODAL"})})
+        for language, confirm, cancel in (("es", "Dibujar la traza", "Cancelar"), ("en", "Draw the trace", "Cancel")):
+            self.i18n.set_language(language)
+            window = self.operator()
+            self.assertEqual(window.invoke(context, None), {"RUNNING_MODAL"})
+            for row in window.surfaces:
+                row.use = row.label == NAMES[0]
+            window.step_m = 3.0
+            window.layout = footer_layout()
+            self.tool.GEOBLENDER_OT_gis_draw_profile.draw(window, context)
+            (footer,) = window.layout.of_kind("template_popup_confirm")
+            with self.subTest(idioma=language):
+                self.assertEqual((footer.target, footer.text, footer.options.get("cancel_text"), footer.operator_context),
+                                 (DRAW_PROFILE, confirm, cancel, "EXEC_DEFAULT"))
+                self.assertEqual([(row.name, row.use) for row in footer.properties.surfaces], [(row.name, row.use) for row in window.surfaces])
+                self.assertEqual(footer.properties.step_m, 3.0)
+        self.i18n.set_language("es")
+        started = self.operator(step_m=3.0)
+        started.surfaces = footer.properties.surfaces
+        self.assertEqual(started.execute(self.context), {"RUNNING_MODAL"})
+        window.cancel(self.context)  # Blender cierra la ventana después de lanzar la orden del botón
+        self.assertTrue(self.tool.TRACE.active)
+        self.assertIs(self.tool.running_tool(), started)
+        self.click(started, (-50.0, 0.0))
+        self.assertIn("1 vértice,", self.status[-1])
+        self.click(started, (50.0, 10.0))
+        self.assertEqual(self.drawn.shown().names, NAMES[:1])
+        started.cancel(self.context)
+        self.assertFalse(self.tool.TRACE.active)
+        self.assertIsNone(self.drawn.shown())
+
+    # --- (i) Ctrl+F10 a mitad de la herramienta (T35) -------------------------------------------------------------------------------
+
+    def test_i_ctrl_f10_in_the_middle_returns_later_to_the_previous_layout(self) -> None:
+        """RF-028-25, UI-16, UI-17 (T35; H1, hallazgo 3): Ctrl+F10 a mitad de la herramienta la cierra sin tocar la disposición (la ventana
+        ya está en Blender) y deja apuntado que, al volver a Geoblender, la ventana va a la disposición de antes, como con Esc, no a «Diseño
+        y perfil» (``bl.ui.switcher``: lo que ``toggle`` apuntó antes de avisar). Si la herramienta no cambió la disposición, no se toca."""
+        window = SimpleNamespace(as_pointer=lambda: 48151, screen=SimpleNamespace(areas=()))
+        self.addCleanup(self.switcher._SESSION.windows.pop, 48151, None)
+        context = SimpleNamespace(**{**vars(self.context), "window": window})
+        for previous, expected in (("Principal", "Principal"), (None, self.workspace.name)):
+            with self.subTest(antes=previous), mock.patch.object(self.tool, "open_layout", return_value=(self.workspace.name, previous)):
+                del self.restored[:]
+                tool = self.operator()
+                tool.invoke(SimpleNamespace(**{**vars(context), "window_manager": SimpleNamespace(
+                    invoke_props_dialog=lambda op, **options: {"RUNNING_MODAL"})}), None)
+                for row in tool.surfaces:
+                    row.use = True
+                self.assertEqual(tool.execute(context), {"RUNNING_MODAL"})
+                self.click(tool, (-50.0, 0.0), (50.0, 10.0))
+                state = self.switcher.window_state(window)
+                state.last_geoblender = self.workspace.name  # lo que apunta ``toggle`` antes de avisar
+                for hook in self.switcher.blender_hooks():
+                    hook()
+                self.assertEqual(state.last_geoblender, expected)
+                self.assertEqual(tool.modal(context, press("MOUSEMOVE")), {"CANCELLED"})
+                self.assertEqual(self.restored, [])
+                self.assertFalse(self.tool.TRACE.active)
 
 
 if __name__ == "__main__":

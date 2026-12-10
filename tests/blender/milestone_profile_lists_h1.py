@@ -10,7 +10,9 @@ lo demás es de verdad. Es lo que el H1 vio mal en pantalla (T13, hallazgo 1):
 - ninguna clave interna (``gis_dtm_…``, ``des_psf_…``, ``res_mdt_…``) ni la máscara (``gis_msk``) en las listas de «Perfil de superficies» y de
   «Serie de perfiles…»;
 - marcadas de partida solo las de V01 (la corta y los MDT de los dos avances) y el terreno del que parten, no las 15;
-- ninguna etiqueta ni casilla cortada (``label_px`` ≤ el ancho del diálogo) a 1,0, 1,25 y 1,5556, en español y en inglés.
+- ninguna etiqueta ni casilla cortada (``label_px`` ≤ el ancho del diálogo) a 1,0, 1,25 y 1,5556, en español y en inglés;
+- (T35) «Serie de perfiles…» como se abre (el eje en L de la capa, paso de 20 m, semianchos de 25 m) y con el longitudinal, **con el aviso
+  de los cruces**, cabe entera a 1,0, 1,25 y 1,5556, dibujada a cada escala (medía 670 px con el aviso en tres líneas).
 
 Tarda unos segundos (construir el proyecto): paso «hito». Se ejecuta con ``tools/run_blender_tests.py``.
 """
@@ -150,6 +152,28 @@ class ProfileListsH1Test(unittest.TestCase):
                         with self.subTest(idioma=language, escala=scale, orden=idname, texto=item.text[:50]):
                             self.assertLessEqual(self.labels.label_px(item.text, icon=checkbox or item.icon != "NONE", scale=scale), width)
                     self.assertEqual(len([item for item in layout.items if item.kind == "prop" and item.target == "use"]), 14, idname)
+
+
+    def test_c_the_series_with_its_crossings_fits_at_every_scale(self) -> None:
+        """UI-01, UI-28 (T35; añadido por la sesión principal): la serie del H1 como se abre (el eje en L, cada 20 m, semianchos de 25 m) y con
+        el longitudinal avisa de los cruces en una línea (plegable, con el detalle dentro) y cabe en 1920 × 1001 dibujada a 1,0, 1,25 y 1,5556,
+        en español y en inglés; el aviso, entero."""
+        width = self.labels.dialog_width(self.tool.DIALOG_WIDTH)
+        for language in ("es", "en"):
+            self.i18n.set_language(language)
+            fake = self.opened(SERIES)
+            fake.longitudinal = True
+            for scale in dh.SCALES:
+                with mock.patch.object(self.labels.compat, "ui_scale", return_value=scale):
+                    layout = self.drawn(fake)
+                warning = [item for item in layout.items if item.target == "show_crossings"]
+                height = dh.height(layout)
+                with self.subTest(idioma=language, escala=scale):
+                    self.assertEqual(len(warning), 1, layout.texts())
+                    self.assertTrue(warning[0].alert)
+                    self.assertLessEqual(self.labels.label_px(warning[0].text, icon=True, scale=scale), width)
+                    self.assertTrue(dh.fit(height, self.tool.DIALOG_WIDTH, scale).fits, f"{height} px × {scale}")
+                print(f"[MEDIDA] serie del H1 con el aviso de los cruces, {language} a {scale}: {height} px ({height * scale:.0f} px en pantalla)")
 
 
 if __name__ == "__main__":

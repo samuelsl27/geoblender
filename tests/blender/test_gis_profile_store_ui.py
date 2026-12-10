@@ -16,6 +16,9 @@ la disposición «Diseño y perfil», su segunda área y el diálogo que abre In
   lleva el botón que lo abre; la traza se carga en la vista como objeto ``PROFILE``. «Recalcular lo obsoleto» (los tipos que registra ``bl``)
   lo rehace con la superficie nueva.
 - UI-13 (d): con la versión activa no editable, guardar uno de la versión está en gris con su causa; uno del proyecto, no.
+- UI-15, UI-20, UI-34 (f; T35): «Guardar perfil» lleva los botones de Geoblender («Guardar» y «Cancelar»); con el nombre de un perfil
+  guardado en el mismo sitio dice qué se pierde y pide marcar «Sustituir lo guardado» (sin marcar, «Guardar» en gris y la orden se niega
+  sin escribir); marcada, lo sustituye.
 - UI-13 (e): con el proyecto en solo lectura, guardar está en gris con su causa, Intro lo dice sin abrir nada y la herramienta sigue.
 
 Se ejecuta con ``tools/run_blender_tests.py``.
@@ -36,7 +39,7 @@ from tests.blender.test_ui_dialogs import _defaults
 from tests.support import blender_ext
 from tests.support.blender_ext import module_name
 from tests.support.core_fixtures import settings_values
-from tests.support.fake_layout import operator_self
+from tests.support.fake_layout import FakeLayout, operator_self
 from tests.support.trees import remove_tree
 
 CENTER = (523000.0, 4387000.0)
@@ -365,6 +368,53 @@ class ProfileStoreUiTest(unittest.TestCase):
         self.assertEqual(len(tool._points), 3)
         self.assertIsNotNone(self.drawn.shown())
         self.assertEqual(self.tables(), before)
+
+
+    # --- (f) Sustituir un perfil guardado (T35) -----------------------------------------------------------------------------------------
+
+    def test_f_replacing_a_saved_profile_is_confirmed(self) -> None:
+        """UI-15, UI-20, UI-21, UI-34 (T35; H1, hallazgo 3): el diálogo de «Guardar perfil» lleva «Guardar» y «Cancelar» de Geoblender, y
+        «Guardar» guarda desde otra instancia con el nombre escrito (``EXEC_DEFAULT``, como lanzada desde la interfaz). Con el nombre de un
+        perfil ya guardado en el mismo sitio, dice qué se pierde (su traza y sus cotas) y lleva aparte la casilla «Sustituir lo guardado», sin
+        marcar; sin ella, «Guardar» va en gris y la orden se niega sin escribir nada; con ella, lo sustituye por el perfil nuevo."""
+        tool = self.start(GROUND)
+        self.click(tool, (-70.0, -60.0), (40.0, -60.0))
+        tool.modal(self.context, press("RET"))
+        saver = self.saver("Perfil doble")
+        context = SimpleNamespace(**{**vars(self.context), "window_manager": SimpleNamespace(invoke_props_dialog=lambda op, **options: {"RUNNING_MODAL"})})
+        self.assertEqual(saver.invoke(context, None), {"RUNNING_MODAL"})
+        saver.layout = FakeLayout()
+        self.tool.GEOBLENDER_OT_gis_save_profile.draw(saver, self.context)
+        (footer,) = saver.layout.of_kind("template_popup_confirm")
+        self.assertEqual((footer.target, footer.text, footer.options.get("cancel_text"), footer.operator_context),
+                         (self.tool.SAVE_PROFILE, "Guardar", "Cancelar", "EXEC_DEFAULT"))
+        self.assertEqual((footer.properties.profile_name, footer.properties.from_dialog), ("Perfil doble", True))
+        self.assertEqual([item for item in saver.layout.items if item.target == "replace"], [])
+        self.assertEqual(saver.execute(self.context), {"FINISHED"}, self.reports)
+        first = self.store.read_profile(self.project, "Perfil doble")
+        tool.modal(self.context, press("ESC"))
+
+        tool = self.start(GROUND)
+        self.click(tool, (-50.0, 30.0), (60.0, 40.0), (70.0, -20.0))
+        tool.modal(self.context, press("RET"))
+        saver = self.saver("Perfil doble")
+        self.assertEqual(saver.invoke(context, None), {"RUNNING_MODAL"})
+        saver.layout = FakeLayout()
+        self.tool.GEOBLENDER_OT_gis_save_profile.draw(saver, self.context)
+        self.assertIn("El perfil «Perfil doble» ya está guardado en el proyecto: si se sustituye, se pierden su traza y sus cotas",
+                      " ".join(saver.layout.texts()))
+        (box,) = [item for item in saver.layout.items if item.target == "replace"]
+        self.assertEqual((box.text, box.properties), ("Sustituir lo guardado", False))
+        (blocked,) = [item for item in saver.layout.of_kind("operator") if item.target == self.tool.SAVE_PROFILE]
+        self.assertEqual((blocked.text, blocked.enabled), ("Guardar", False))
+        self.assertEqual(saver.execute(self.context), {"CANCELLED"})
+        self.assertIn("«Sustituir lo guardado»", self.reports[-1][1])
+        self.assertEqual(self.store.read_profile(self.project, "Perfil doble").operation_uid, first.operation_uid)
+        saver.replace = True
+        self.assertEqual(saver.execute(self.context), {"FINISHED"}, self.reports)
+        again = self.store.read_profile(self.project, "Perfil doble")
+        self.assertNotEqual(again.operation_uid, first.operation_uid)
+        self.assertEqual(len(again.sections[0].trace), 3)
 
 
 if __name__ == "__main__":

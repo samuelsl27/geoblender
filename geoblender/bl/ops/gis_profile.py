@@ -33,7 +33,12 @@ RF-028-10, RF-028-11, RF-028-25; plan 028 §5.5, P-1, P-2 y P-3; UI-04, UI-07, U
   no se edita y Esc lo cierra. Las dos comparten con la herramienta la disposición, el alzado, el cursor y el cierre (``_ProfileModal``).
 - **Esc** quita la traza, el alzado, el texto de la barra y la caché, y vuelve a la disposición de antes si la orden la cambió
   (UI-16). **Conmutar a Blender** (Ctrl+F10: el aviso de ``bl.ui.switcher`` o otro espacio de trabajo en la ventana) y **cambiar de
-  proyecto** lo quitan igual, sin tocar la disposición (UI-11, UI-17). Al desactivar Geoblender, :func:`unregister`.
+  proyecto** lo quitan igual, sin tocar la disposición (UI-11, UI-17); al conmutar, la ventana vuelve después a Geoblender en la
+  disposición de antes, como con Esc (spec 028, T35). Al desactivar Geoblender, :func:`unregister`.
+- **Los diálogos** (spec 028, T35; UI-34): sus botones son los de Geoblender (:func:`draw_footer`: el suyo y «Cancelar», en el idioma de
+  Geoblender, no el «Cancel» de Blender); el de aceptar lanza otra instancia de la orden con lo escrito. Guardar un perfil o crear una serie
+  con el nombre de uno guardado en el mismo sitio dice qué se pierde y pide marcar «Sustituir lo guardado» (UI-15, UI-20); al crear una
+  serie, su primer perfil se abre en el alzado (UI-24).
 
 **La serie, la exportación y «Abrir perfil…»** (T12; RF-028-07, RF-028-08, RF-028-12, RF-028-23), las otras tres de Topografía ▸ Perfiles:
 
@@ -59,6 +64,7 @@ import logging
 import math
 import sqlite3
 import sys
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -435,7 +441,8 @@ def status_text(count: int, length_m: float | None, *, source: str = "", notice:
 
     keys = tr("Click: add a vertex · L: take the line of a layer under the mouse · Backspace: remove the last · Enter: save · Esc: cancel")
     length = magnitudes.format("length", length_m) if length_m is not None else magnitudes.format("length", 0.0)
-    state = tr("Provisional profile (not saved): {vertices} vertices, {length}", vertices=count, length=length)
+    state = (tr("Provisional profile (not saved): 1 vertex, {length}", length=length) if count == 1
+             else tr("Provisional profile (not saved): {vertices} vertices, {length}", vertices=count, length=length))
     return " · ".join(part for part in (notice, state, source, keys) if part)
 
 
@@ -586,6 +593,98 @@ def _draw_groups(layout: Any, rows: list[Any]) -> None:
                 column.label(text=line, icon="BLANK1", translate=False)
 
 
+# --- Los botones de los diálogos y sustituir lo guardado (T35) ---------------------------------------------------------------------------
+
+
+def _pass(buttons: Any, name: str, value: Any) -> None:
+    try:
+        setattr(buttons, name, value)
+    except (AttributeError, TypeError, ValueError):  # una lista cuyo valor ya no está: la orden dirá lo que falta
+        LOGGER.debug("El valor «%s» del diálogo no pasa a su botón", name, exc_info=True)
+
+
+def _pass_rows(target: Any, rows: Any) -> None:
+    """Copia la lista de superficies ``rows`` en la de las propiedades del botón (``target``)."""
+    if target is None or not hasattr(target, "add"):
+        return
+    target.clear()
+    for row in rows:
+        item = target.add()
+        item.name, item.label, item.detail, item.use = row.name, row.label, row.detail, bool(row.use)
+
+
+def draw_footer(layout: Any, idname: str, confirm: str, owner: Any, names: Sequence[str] = (), *, values: Mapping[str, Any] | None = None,
+                blocked: bool = False) -> Any:
+    """Los botones de un diálogo de la 028 (spec 028, T35; UI-34, UI-16; ``docs/trampas.md`` §5): ``confirm`` y «Cancelar» en el idioma de
+    Geoblender, en lugar de los de ``invoke_props_dialog`` (el de cancelar, en el de Blender: «Cancel»). ``confirm`` lanza **otra
+    instancia** de ``idname`` sin volver a abrir el diálogo (``EXEC_DEFAULT``) con las propiedades ``names`` de ``owner``, su lista de
+    superficies (si la tiene) y ``values``; los dos cierran el diálogo. Con ``blocked``, ``confirm`` en gris (lo que lo impide lo dice el
+    diálogo encima) y solo «Cancelar» lo cierra. Devuelve las propiedades del botón (``None`` si está en gris o fuera de un diálogo)."""
+    layout.operator_context = "EXEC_DEFAULT"
+    if blocked:
+        split = layout.split(factor=0.5)
+        row = split.row()
+        row.enabled = False
+        row.operator(idname, text=confirm, translate=False)
+        split.row().template_popup_confirm("", text="", cancel_text=tr("Cancel"), translate=False)
+        return None
+    buttons = layout.template_popup_confirm(idname, text=confirm, cancel_text=tr("Cancel"), translate=False)
+    if buttons is None:  # fuera de un diálogo, Blender no los dibuja
+        return None
+    for name in names:
+        _pass(buttons, name, getattr(owner, name))
+    for name, value in (values or {}).items():
+        _pass(buttons, name, value)
+    if hasattr(owner, "surfaces"):
+        _pass_rows(getattr(buttons, "surfaces", None), owner.surfaces)
+    return buttons
+
+
+def saved_named(name: str, version_uid: str, saved: Iterable[Any]) -> Any | None:
+    """El perfil o la serie de ``saved`` (``gis.profile_store.SavedProfile``) que sustituiría guardar ``name`` en la versión ``version_uid``
+    (``''``: el proyecto): el del mismo dato (``dataset_name``) en el mismo sitio; ``None`` si no hay (o el nombre no vale: lo dirá guardar)."""
+    from ...gis import profile_store  # al usarlo: habilitar no lo carga
+
+    try:
+        key = profile_store.dataset_name(name, profile_store.TRACE)
+        return next((item for item in saved if item.version_uid == version_uid
+                     and profile_store.dataset_name(item.name, profile_store.TRACE) == key), None)
+    except GeoblenderError:
+        return None
+
+
+def replaced_text(item: Any, where: str) -> str:
+    """Lo que se pierde al sustituir lo guardado ``item`` (UI-15): «El perfil «Norte» ya está guardado en el proyecto: si se sustituye, se
+    pierden su traza y sus cotas» o, de una serie, sus perfiles; ``where``, «en el proyecto» o «en la versión V01»."""
+    from ...gis import profile_store  # al usarlo: habilitar no lo carga
+
+    if item.kind != profile_store.KIND_SERIES:
+        return tr("The profile «{name}» is already saved {where}: replacing it loses its trace and its elevations", name=item.name, where=where)
+    if len(item.sections) == 1:
+        return tr("The series «{name}» is already saved {where}: replacing it loses its profile", name=item.name, where=where)
+    return tr("The series «{name}» is already saved {where}: replacing it loses its {count} profiles", name=item.name, where=where,
+              count=len(item.sections))
+
+
+def refused_text(item: Any, where: str) -> str:
+    """Por qué no se guarda sin marcar «Sustituir lo guardado» (un guion o la casilla sin marcar): lo que se perdería y qué hacer."""
+    return tr("{text}. Mark «Replace the saved one» or change the name; nothing has been saved", text=replaced_text(item, where))
+
+
+def draw_replace(layout: Any, owner: Any, item: Any, where: str) -> None:
+    """Lo que se pierde (en rojo, con su icono) y la casilla «Sustituir lo guardado», aparte del botón principal y sin marcar (UI-15, UI-20,
+    UI-21)."""
+    _wrapped(layout, replaced_text(item, where), alert=True, icon="ERROR")
+    row = layout.row()
+    row.use_property_split = False
+    row.prop(owner, "replace", text=tr("Replace the saved one"), translate=False)
+
+
+def where_text(version_code: str) -> str:
+    """«en el proyecto» o «en la versión V01»."""
+    return tr("in the version {version}", version=version_code) if version_code else tr("in the project")
+
+
 # --- La orden ----------------------------------------------------------------------------------------------------------------------------
 
 
@@ -621,6 +720,7 @@ class _ProfileModal:
         self._area: Any = None
         self._text = ""
         self._text_on: Any = None
+        self._window = getattr(context, "window", None)
         self._target, self._previous = open_layout(context)
         self._arrived = False
         self._hook = self._abort
@@ -840,14 +940,33 @@ class _ProfileModal:
             _redraw(context)
 
     def _abort(self) -> None:
-        """El aviso de ``bl.ui.switcher`` al conmutar a Blender (UI-17): se quita todo en el acto; el siguiente evento cierra el modal."""
+        """El aviso de ``bl.ui.switcher`` al conmutar a Blender (UI-17): se quita todo en el acto y, al volver, la disposición de antes
+        (:meth:`_keep_previous`); el siguiente evento cierra el modal."""
         self._ended = True
+        self._keep_previous()
         self._clear(None)
+
+    def _keep_previous(self) -> None:
+        """Al dejar la herramienta en la interfaz de Blender (Ctrl+F10), lo que hace Esc con la disposición, para cuando se vuelva (UI-16;
+        spec 028, T35): la ventana no se cambia ahora (está en Blender), pero el conmutador la devolverá a la disposición de antes de abrir
+        la herramienta, no a «Diseño y perfil» (``bl.ui.switcher``: la última de Geoblender de la ventana). Si la orden no cambió la
+        disposición, o la ventana ya apunta a otra, nada."""
+        window, previous, target = getattr(self, "_window", None), getattr(self, "_previous", None), getattr(self, "_target", None)
+        if window is None or not previous or previous == target:
+            return
+        try:
+            state = switcher.window_state(window)
+        except ReferenceError:  # la ventana ya no está
+            return
+        if state.last_geoblender in (None, target):
+            state.last_geoblender = previous
 
     def _cancel(self, context: Any, *, restore: bool) -> set[str]:
         """Esc, conmutar o cambiar de proyecto: sin traza, alzado ni texto en la barra (UI-16, UI-17); con Esc, la disposición de antes si
         la orden la cambió. Lo provisional no se guarda; lo guardado sigue en el proyecto."""
         saved = getattr(self, "_saved", None)
+        if not restore and not gate.is_geoblender_workspace(_workspace_of(context)):
+            self._keep_previous()  # a la interfaz de Blender sin pasar por el conmutador
         self._clear(context)
         self.report({"INFO"}, tr("Profile closed: nothing has been saved") if saved is None  # type: ignore[attr-defined]
                     else tr("Profile «{name}» closed", name=saved[0]))
@@ -856,8 +975,11 @@ class _ProfileModal:
         return {"CANCELLED"}
 
     def cancel(self, context: Any) -> None:
-        """Blender cierra el modal desde fuera (otro fichero, quitar la extensión): sin traza, alzado ni texto en la barra."""
-        self._clear(context)
+        """Blender cierra el modal desde fuera (otro fichero, quitar la extensión): sin traza, alzado ni texto en la barra. Blender llama
+        también aquí al cerrar el diálogo de la orden, **después** de que su botón lanzara la orden en otra instancia (``docs/trampas.md``
+        §5; T35): esa ventana no empezó nada y no quita nada."""
+        if self in _RUNNING:
+            self._clear(context)
 
 
 class GEOBLENDER_OT_gis_draw_profile(_ProfileModal, bpy.types.Operator):
@@ -914,6 +1036,7 @@ class GEOBLENDER_OT_gis_draw_profile(_ProfileModal, bpy.types.Operator):
 
     def draw(self, context: Any) -> None:
         draw_surfaces(self.layout, self.surfaces, self)
+        draw_footer(self.layout, DRAW_PROFILE, tr("Draw the trace"), self, ("step_m",))
 
     def execute(self, context: Any) -> set[str]:
         """Empieza el dibujo con las superficies marcadas: comprueba su CRS y su datum, abre la disposición del alzado, pone la traza y el
@@ -1083,6 +1206,11 @@ class GEOBLENDER_OT_gis_save_profile(ProvenanceAwareOperator, bpy.types.Operator
 
     profile_name: StringProperty(  # type: ignore[valid-type]
         name="Name", description="Name of the saved profile, such as «Profile north»", options=_FIELD)
+    replace: BoolProperty(  # type: ignore[valid-type]
+        name="Replace the saved one", description="Replace the profile or series saved with the same name in the same place: what it had is lost",
+        default=False, options=_FIELD)
+    from_dialog: BoolProperty(default=False, options=_HIDDEN)  # type: ignore[valid-type]
+    """Lanzada por el botón «Guardar» de su diálogo (otra instancia, T35): como desde la interfaz (la puerta de la procedencia abre su diálogo)."""
 
     @classmethod
     def poll(cls, context: Any) -> bool:
@@ -1099,6 +1227,11 @@ class GEOBLENDER_OT_gis_save_profile(ProvenanceAwareOperator, bpy.types.Operator
         self.provenance_dialog = True
         if not self.profile_name.strip():
             self.profile_name = tr("Profile {number}", number=1)
+        tool = running_tool()
+        try:
+            refresh_saved(getattr(tool, "_project", None), scene_versions.active_version() or "")
+        except (GeoblenderError, sqlite3.Error, OSError):
+            LOGGER.warning("No se pudo leer lo guardado para avisar de sustituirlo", exc_info=True)
         return context.window_manager.invoke_props_dialog(self, width=DIALOG_WIDTH, translate=False, title=tr("Save profile"),
                                                           confirm_text=tr("Save"))
 
@@ -1110,12 +1243,15 @@ class GEOBLENDER_OT_gis_save_profile(ProvenanceAwareOperator, bpy.types.Operator
         if tool is None:
             return
         shown = scene_versions.active()
-        if in_version(tool._chosen) and shown is not None:
-            where = tr("It is saved in the version {version}", version=shown.code)
+        here = in_version(tool._chosen) and shown is not None
+        existing = saved_named(self.profile_name.strip(), shown.uid if here else "", _CHOICES.saved)
+        if existing is not None:  # dice también dónde
+            draw_replace(layout, self, existing, where_text(shown.code if here else ""))
         else:
-            where = tr("It is saved in the project")
-        layout.label(text=where, translate=False)
-        layout.label(text=tr("With the same name in the same place, it replaces the saved one"), translate=False)
+            layout.label(text=tr("It is saved in the version {version}", version=shown.code) if here else tr("It is saved in the project"),
+                         translate=False)
+        draw_footer(layout, SAVE_PROFILE, tr("Save"), self, ("profile_name", "replace"), values={"from_dialog": True},
+                    blocked=existing is not None and not self.replace)
 
     def execute(self, context: Any) -> set[str]:
         """Guarda el perfil de la herramienta con ``gis.profile_store.save_profile`` (RF-028-05): sus superficies y, si salió de una capa,
@@ -1123,6 +1259,8 @@ class GEOBLENDER_OT_gis_save_profile(ProvenanceAwareOperator, bpy.types.Operator
         herramienta enseña lo guardado. Si algo falla, nada queda escrito y la herramienta sigue."""
         from ...gis import profile_store  # al usarlo: habilitar no lo carga
 
+        if self.from_dialog:
+            self.provenance_dialog = True
         tool = running_tool()
         reason = save_unavailable()
         if tool is None or reason is not None:
@@ -1142,6 +1280,10 @@ class GEOBLENDER_OT_gis_save_profile(ProvenanceAwareOperator, bpy.types.Operator
         try:
             uses = profile_store.profile_inputs(surfaces, layer)
             op_type, scope = profile_store.scope_for(project, uses, version)
+            existing = saved_named(name, scope or "", profile_store.list_profiles(project, scope or ""))
+            if existing is not None and not self.replace:
+                self.report({"ERROR"}, refused_text(existing, where_text(_version_code_of(scope or ""))))
+                return {"CANCELLED"}
             if ensure_ready(op_type, uses, report=self.report, dialog=self.provenance_dialog, version=scope) is None:
                 return {"CANCELLED"}
             stored = profile_store.save_profile(project, name, surfaces, step_m=tool._step, trace=trace, trace_layer=layer,
@@ -1248,7 +1390,9 @@ def refresh_saved(project: Any, version_uid: str) -> None:
     for number, item in enumerate(_CHOICES.saved):
         suffix = f" ({item.version_code})" if item.version_uid else ""
         about = _version_text(item)
-        kind = tr("Series of {count} profiles", count=len(item.sections)) if item.kind == "series" else tr("Profile")
+        count = len(item.sections)
+        kind = (tr("Profile") if item.kind != "series" else tr("Series of 1 profile") if count == 1
+                else tr("Series of {count} profiles", count=count))
         _CHOICES.profiles.append((f"P{number}", f"{item.name}{suffix}", f"{kind} · {about}"))
         _CHOICES.picked[f"P{number}"] = (item.name, item.version_uid, 0)
         for index, name in item.sections:
@@ -1299,7 +1443,7 @@ def _first_window() -> Any:
 
 def _invoke_later(idname: str, window: Any, **values: Any) -> None:
     """Lanza ``idname`` con ``INVOKE_DEFAULT`` y ``values`` en ``window`` en cuanto acaba lo que corre (la confirmación de sustituir un
-    fichero no se abre desde dentro de otra orden); sin ventana, nada."""
+    fichero no se abre desde dentro de otra orden, ni el primer perfil de una serie recién creada); sin ventana, nada."""
     if window is None:
         return
     group, name = idname.split(".")
@@ -1309,7 +1453,7 @@ def _invoke_later(idname: str, window: Any, **values: Any) -> None:
             with bpy.context.temp_override(window=window):
                 getattr(getattr(bpy.ops, group), name)("INVOKE_DEFAULT", **values)
         except (RuntimeError, TypeError, AttributeError, ReferenceError):
-            LOGGER.warning("No se pudo abrir la confirmación de %s", idname, exc_info=True)
+            LOGGER.warning("No se pudo lanzar %s después de la orden", idname, exc_info=True)
 
     bpy.app.timers.register(call, first_interval=0.0)
 
@@ -1322,6 +1466,34 @@ def _wrapped(layout: Any, text: str, *, alert: bool = False, icon: str = "NONE")
     column.alert = alert
     for index, line in enumerate(labels.wrapped(text, labels.dialog_width(DIALOG_WIDTH), icon=icon != "NONE")):
         column.label(text=line, icon=icon if index == 0 else "NONE", translate=False)
+
+
+CROSSINGS_ABOUT = ("Cross sections that cross within their half-width (a tight curve of the axis): none is trimmed or moved; shorten the "
+                   "half-widths or lengthen the step if they must not touch")
+"""La descripción del aviso de los cruces de la serie (lo que dice al desplegarlo; RF-028-08)."""
+
+
+def crossings_text(crossings: Sequence[tuple[float, float]]) -> str:
+    """El aviso de los cruces de una serie en una línea (RF-028-08; spec 028, T35: UI-01, UI-28, UI-34): «1 par de transversales se corta:
+    P-0+050 y P-0+070» o «13 pares de transversales se cortan, de P-0+030 a P-0+090»."""
+    from ...gis.profiles import pk_name
+
+    if len(crossings) == 1:
+        first, last = crossings[0]
+        return tr("1 pair of cross sections crosses: {first} and {last}", first=pk_name(first), last=pk_name(last))
+    pks = sorted({pk for pair in crossings for pk in pair})
+    return tr("{count} pairs of cross sections cross, from {first} to {last}", count=len(crossings), first=pk_name(pks[0]),
+              last=pk_name(pks[-1]))
+
+
+def open_in_elevation(context: Any, name: str, version_uid: str, section: int) -> bool:
+    """Abre en el alzado el perfil ``section`` de lo guardado ``name`` («Abrir en el alzado») en cuanto acaba la orden que corre (spec 028,
+    T35; UI-24: al crear una serie se ve su primer perfil). Sin ventana (un guion en segundo plano), nada. Si lo pidió."""
+    window = getattr(context, "window", None) or (None if bpy.app.background else _first_window())
+    if window is None:
+        return False
+    _invoke_later(OPEN_PROFILE, window, profile_name=name, version_uid=version_uid, section=int(section))
+    return True
 
 
 class SeriesFormError(ValueError):
@@ -1389,6 +1561,13 @@ class GEOBLENDER_OT_gis_create_profile_series(ProvenanceAwareOperator, bpy.types
         default="", options=_FIELD)
     show_advanced: BoolProperty(  # type: ignore[valid-type]
         name="Advanced", description="Show the sampling step", default=False, options=_FIELD)
+    show_crossings: BoolProperty(  # type: ignore[valid-type]
+        name="Crossings", description=CROSSINGS_ABOUT, default=False, options=_FIELD)
+    replace: BoolProperty(  # type: ignore[valid-type]
+        name="Replace the saved one", description="Replace the profile or series saved with the same name in the same place: what it had is lost",
+        default=False, options=_FIELD)
+    from_dialog: BoolProperty(default=False, options=_HIDDEN)  # type: ignore[valid-type]
+    """Lanzada por el botón «Crear la serie» de su diálogo (otra instancia, T35): como desde la interfaz."""
 
     def invoke(self, context: Any, event: Any) -> set[str]:
         """El diálogo: el eje de listas (la primera capa y su primera línea, propuestas), los números, las superficies (las de la versión
@@ -1408,6 +1587,10 @@ class GEOBLENDER_OT_gis_create_profile_series(ProvenanceAwareOperator, bpy.types
         if not _CHOICES.layers:
             self.report({"ERROR"}, axis_layer_items(self, context)[0][2])
             return {"CANCELLED"}
+        try:
+            refresh_saved(project, version)  # para avisar de sustituir una guardada (T35)
+        except (GeoblenderError, sqlite3.Error, OSError):
+            LOGGER.warning("No se pudo leer lo guardado para avisar de sustituirlo", exc_info=True)
         if not offered:
             self.report({"ERROR"}, tr("There are no surfaces in the project or in the active version for a profile"))
             return {"CANCELLED"}
@@ -1495,20 +1678,25 @@ class GEOBLENDER_OT_gis_create_profile_series(ProvenanceAwareOperator, bpy.types
                         translate=False)
         if shown:
             fold.prop(self, "step_m", text=tr("Sampling step (m)"), translate=False)
-        self._draw_summary(layout.box())
+        existing = self._draw_summary(layout.box())
+        draw_footer(layout, SERIES_COMMAND, tr("Create the series"), self,
+                    ("series_name", "axis_layer", "axis_line", "start_m", "spacing_m", "left_m", "right_m", "longitudinal", "step_m", "replace"),
+                    values={"from_dialog": True}, blocked=existing is not None and not self.replace)
 
-    def _draw_summary(self, layout: Any) -> None:
-        """Lo que hará «Crear la serie», dicho antes (UI-24, UI-18): cuántos perfiles saldrán, los PK que se cortan (RF-028-08) y dónde
-        se guarda; lo que impide crearla, en rojo."""
+    def _draw_summary(self, layout: Any) -> Any | None:
+        """Lo que hará «Crear la serie», dicho antes (UI-24, UI-18): cuántos perfiles saldrán, los PK que se cortan (RF-028-08: en una
+        línea, plegable con lo que hacer y cada par; T35), dónde se guarda y, si ya hay una con ese nombre ahí, qué se pierde y la casilla de
+        sustituirla (UI-15, UI-20); lo que impide crearla, en rojo. Devuelve lo guardado que sustituiría (``None``: nada)."""
         try:
             ask = self._ask()
             found = self._preview(ask)
         except (GeoblenderError, SeriesFormError) as exc:
             _wrapped(layout, error_text(exc) if isinstance(exc, GeoblenderError) else str(exc), alert=True, icon="ERROR")
-            return
+            return None
         count = len(found.profiles)
         if found.longitudinal is not None:
-            text = tr("{count} cross sections and the longitudinal profile will be created", count=count)
+            text = (tr("1 cross section and the longitudinal profile will be created") if count == 1
+                    else tr("{count} cross sections and the longitudinal profile will be created", count=count))
         elif count == 1:
             text = tr("1 cross section will be created")
         else:
@@ -1517,17 +1705,27 @@ class GEOBLENDER_OT_gis_create_profile_series(ProvenanceAwareOperator, bpy.types
         if found.crossings:
             from ...gis.profiles import pk_name
 
-            pks = sorted({pk for pair in found.crossings for pk in pair})
-            _wrapped(layout, tr("{count} pairs of cross sections cross within their half-width, between {first} and {last}: none is trimmed; "
-                                "shorten the half-widths or lengthen the step if they must not touch", count=len(found.crossings),
-                                first=pk_name(pks[0]), last=pk_name(pks[-1])), icon="ERROR")
+            column = layout.column(align=True)
+            column.alert = True
+            opened = bool(self.show_crossings)
+            column.prop(self, "show_crossings", text=crossings_text(found.crossings), icon="TRIA_DOWN" if opened else "TRIA_RIGHT",
+                        emboss=False, translate=False)
+            if opened:
+                _wrapped(column, tr("Cross sections that cross within their half-width (a tight curve of the axis): none is trimmed or moved; "
+                                    "shorten the half-widths or lengthen the step if they must not touch"))  # CROSSINGS_ABOUT
+                _wrapped(column, "; ".join(f"{pk_name(a)} / {pk_name(b)}" for a, b in found.crossings))
         shown = scene_versions.active()
         try:
             here = in_version(self._chosen()) and shown is not None
         except (GeoblenderError, sqlite3.Error, OSError):
             here = False
-        _wrapped(layout, tr("It is saved in the version {version}; with the same name, it replaces the saved one", version=shown.code) if here
-                 else tr("It is saved in the project; with the same name, it replaces the saved one"))
+        existing = saved_named(self.series_name.strip(), shown.uid if here else "", _CHOICES.saved)
+        if existing is not None:  # dice también dónde
+            draw_replace(layout, self, existing, where_text(shown.code if here else ""))
+        else:
+            layout.label(text=tr("It is saved in the version {version}", version=shown.code) if here else tr("It is saved in the project"),
+                         translate=False)
+        return existing
 
     # --- Crear -------------------------------------------------------------------------------------------------------------------
 
@@ -1539,6 +1737,8 @@ class GEOBLENDER_OT_gis_create_profile_series(ProvenanceAwareOperator, bpy.types
         from ...gis.messages import render
         from ...reserves.surfaces import check_profile_references, surface_source
 
+        if self.from_dialog:
+            self.provenance_dialog = True
         project = current_project()
         reason = write_unavailable() if project is not None else (open_reason() or "")
         if project is None or reason is not None:
@@ -1567,6 +1767,9 @@ class GEOBLENDER_OT_gis_create_profile_series(ProvenanceAwareOperator, bpy.types
             layer = profile_store.TraceLayer(ask.layer, ask.feature)
             uses = profile_store.profile_inputs(surfaces, layer)
             op_type, scope = profile_store.scope_for(project, uses, version or None)
+            existing = saved_named(name, scope or "", profile_store.list_profiles(project, scope or ""))
+            if existing is not None and not self.replace:
+                raise SeriesFormError(refused_text(existing, where_text(_version_code_of(scope or ""))))
             if ensure_ready(op_type, uses, report=self.report, dialog=self.provenance_dialog, version=scope) is None:
                 return {"CANCELLED"}
             stored = profile_store.save_series(project, name, surfaces, step_m=step, start_m=ask.start_m, spacing_m=ask.spacing_m,
@@ -1588,8 +1791,12 @@ class GEOBLENDER_OT_gis_create_profile_series(ProvenanceAwareOperator, bpy.types
             self.report({"WARNING"}, render("gis.profile_series_crossings", language=i18n.language(), value=pairs))
         where = (tr("in the version {version}", version=_version_code_of(stored.version_uid)) if stored.version_uid
                  else tr("in the project"))
-        self.report({"INFO"}, tr("Profile series «{name}» saved {where}: {count} profiles along «{line}»", name=name, where=where,
-                                 count=len(stored.sections), line=ask.line_name))
+        count = len(stored.sections)
+        self.report({"INFO"}, tr("Profile series «{name}» saved {where}: 1 profile along «{line}»", name=name, where=where, line=ask.line_name)
+                    if count == 1 else tr("Profile series «{name}» saved {where}: {count} profiles along «{line}»", name=name, where=where,
+                                          count=count, line=ask.line_name))
+        if stored.sections:  # UI-24: se ve lo creado, su primer perfil en el alzado
+            open_in_elevation(context, name, str(stored.version_uid), int(stored.sections[0].index))
         return {"FINISHED"}
 
 
@@ -1637,11 +1844,10 @@ class GEOBLENDER_OT_gis_export_profiles(bpy.types.Operator):
         abre nada) y el diálogo: qué exportar, el formato (el DXF, en gris), el fichero (``exports/`` del proyecto o, en solo lectura, la
         carpeta personal) y cuántos perfiles saldrán."""
         self.interactive = getattr(context, "window", None) is not None
-        if self.confirm:
+        if self.confirm:  # un diálogo de Geoblender, no el de ``invoke_confirm``: su «Cancelar», en el idioma de Geoblender (T35, UI-34)
             self.overwrite = True
-            return context.window_manager.invoke_confirm(self, event, title=tr("Replace the file"), translate=False,
-                                                         message=tr("«{file}» already exists: replace it?", file=Path(self.filepath).name),
-                                                         confirm_text=tr("Replace"))
+            return context.window_manager.invoke_props_dialog(self, width=DIALOG_WIDTH, translate=False, title=tr("Replace the file"),
+                                                              confirm_text=tr("Replace"))
         project = current_project()
         if project is None:
             self.report({"ERROR"}, open_reason() or "")
@@ -1684,6 +1890,11 @@ class GEOBLENDER_OT_gis_export_profiles(bpy.types.Operator):
 
     def draw(self, context: Any) -> None:
         layout = self.layout
+        if self.confirm:
+            _wrapped(layout, tr("«{file}» already exists: replace it?", file=Path(self.filepath).name), icon="ERROR")
+            draw_footer(layout, EXPORT_PROFILES, tr("Replace"), self, ("profile_name", "version_uid", "file_format", "filepath"),
+                        values={"overwrite": True, "interactive": True, "confirm": False})
+            return
         layout.use_property_split = True
         layout.prop(self, "choice", text=tr("Profile"), translate=False)
         row = layout.row(align=True)
@@ -1697,12 +1908,15 @@ class GEOBLENDER_OT_gis_export_profiles(bpy.types.Operator):
         try:
             name, version = self._picked()
         except SeriesFormError:
-            return
+            name, version = "", ""
         item = next((saved for saved in _CHOICES.saved if (saved.name, saved.version_uid) == (name, version)), None)
         if item is not None:
             count = len(item.sections)
             layout.label(text=tr("1 profile will be exported") if count == 1 else tr("{count} profiles will be exported", count=count),
                          translate=False)
+        draw_footer(layout, EXPORT_PROFILES, tr("Export the profiles"), self,
+                    ("choice", "profile_name", "version_uid", "file_format", "filepath", "overwrite"),
+                    values={"interactive": bool(self.interactive)})
 
     def execute(self, context: Any) -> set[str]:
         """Escribe el CSV del perfil o la serie elegidos (``gis.profile_store.export_profile_csv``, RF-028-12): lo guardado, sin cambiar
@@ -1798,6 +2012,7 @@ class GEOBLENDER_OT_gis_open_saved_profile(_ProfileModal, bpy.types.Operator):
         layout.use_property_split = True
         layout.prop(self, "choice", text=tr("Profile"), translate=False)
         _wrapped(layout, tr("It opens in the elevation of «Design and profile» as it was saved; Esc closes it"))
+        draw_footer(layout, OPEN_SAVED_PROFILE, tr("Open the profile"), self, ("choice", "profile_name", "version_uid", "section"))
 
     def execute(self, context: Any) -> set[str]:
         """Abre el elegido en el alzado (lo de «Abrir en el alzado», ``open_saved``): el de un guion (``profile_name``, ``version_uid`` y

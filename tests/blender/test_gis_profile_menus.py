@@ -25,6 +25,12 @@ es de verdad (las órdenes, el almacén de ``gis.profile_store``, la procedencia
   exportar y abrir siguen activas; sin proyecto, todas dicen por qué.
 - UI-01, UI-28 (h): los tres diálogos caben a 1,0, 1,25 y 1,5556 y ninguna etiqueta ni casilla se corta (tampoco el nombre largo de una
   superficie de la serie), en español y en inglés; los textos nuevos están traducidos.
+- UI-34 (k; T35): los botones de la serie, la exportación, «Abrir perfil…» y la confirmación de sustituir el fichero son los de
+  Geoblender («Cancelar», no el «Cancel» de Blender) y el de aceptar lanza la orden con lo escrito.
+- UI-15, UI-20, UI-24 (l; T35): crear una serie con el nombre de una guardada pide sustituirla, diciendo qué se pierde, con la casilla
+  aparte y sin marcar; sin ella, «Crear la serie» en gris y, desde un guion, rechazada sin escribir; al crearla, su primer perfil se abre en
+  el alzado.
+- UI-34 (m; T35): los recuentos en singular y en plural («1 par de transversales se corta», «Serie de 1 perfil»).
 - RF-028-02, UI-04, UI-06/08 (i; T33): la lista de la serie da el nombre para una persona de cada superficie (nunca la clave interna), sin
   la máscara; con V01 activa, marcadas de partida las de V01 y el terreno (el único MDT del proyecto).
 
@@ -47,7 +53,7 @@ from tests.support import blender_ext, profile_csv
 from tests.support import dialog_height as dh
 from tests.support.blender_ext import module_name
 from tests.support.core_fixtures import settings_values
-from tests.support.fake_layout import FakeLayout, draw, operator_self
+from tests.support.fake_layout import FakeLayout, Item, draw, operator_self
 from tests.support.trees import remove_tree
 
 CENTER = (523000.0, 4387000.0)
@@ -241,6 +247,21 @@ class ProfileMenusTest(unittest.TestCase):
         fake._cls.draw(fake, self.context)
         return fake.layout
 
+    def footer_drawn(self, fake: Any) -> FakeLayout:
+        """Lo dibujado por ``fake`` con un *layout* cuyo ``template_popup_confirm`` devuelve unas propiedades con su lista de superficies
+        (como las de la orden que lanza el botón; T35)."""
+        layout = FakeLayout()
+
+        def confirm(*args: Any, text: str = "", icon: str = "NONE", **options: Any) -> SimpleNamespace:
+            properties = SimpleNamespace(surfaces=FakeRows())
+            layout._add(Item("template_popup_confirm", text, icon, args[0] if args else "", properties, options))
+            return properties
+
+        layout.template_popup_confirm = confirm  # type: ignore[method-assign]
+        fake.layout = layout
+        fake._cls.draw(fake, self.context)
+        return layout
+
     def tables(self) -> set[str]:
         with self.project.read() as conn:
             return {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE name LIKE 'gis_prf_%'")}
@@ -305,12 +326,18 @@ class ProfileMenusTest(unittest.TestCase):
         texts = self.drawn_layout(fake).texts()
         self.assertIn("Se crearán 17 perfiles transversales y el longitudinal", texts)
         self.assertIn("Paso de muestreo (m)", texts)
-        self.assertIn("Se guarda en el proyecto; con el mismo nombre, sustituye a la guardada", " ".join(texts))
+        self.assertIn("Se guarda en el proyecto", texts)
         fake.axis_line = self.line_id(fake, "Eje en codo")
         fake.left_m, fake.right_m = "30", "30"
+        layout = self.drawn_layout(fake)
+        (warning,) = [item for item in layout.items if item.target == "show_crossings"]
+        self.assertEqual(warning.text, "13 pares de transversales se cortan, de P-0+030 a P-0+090")  # T35: en una línea, plegable
+        self.assertTrue(warning.alert)
+        self.assertNotIn("se recorta", " ".join(layout.texts()))
+        fake.show_crossings = True
         texts = " ".join(self.drawn_layout(fake).texts())
-        self.assertIn("13 pares de transversales se cortan", texts)
-        self.assertIn("entre P-0+030 y P-0+090", texts)
+        self.assertIn("no se recorta ni se mueve ninguno", texts)
+        self.assertIn("P-0+050 / P-0+070", texts)
         self.assertEqual(self.tables(), set(), "el diálogo no escribe nada")
 
     # --- (c) Crear la serie ------------------------------------------------------------------------------------------------------
@@ -557,6 +584,128 @@ class ProfileMenusTest(unittest.TestCase):
         self.assertNotIn(LABELS[GROUND], texts)
         fake.show_other_surfaces = True
         self.assertIn(LABELS[GROUND], self.drawn_layout(fake).texts())
+
+
+    # --- (k) Los botones de los diálogos (T35) -------------------------------------------------------------------------------------
+
+    def test_k_the_buttons_of_the_dialogs_are_geoblender_s(self) -> None:
+        """UI-34 (T35; H1, hallazgo 3): la serie, la exportación y «Abrir perfil…» llevan los botones de Geoblender
+        (``template_popup_confirm``): el suyo y «Cancelar», nunca el «Cancel» de Blender con la interfaz en español; el de aceptar lanza
+        **otra instancia** de la orden (``EXEC_DEFAULT``) con lo escrito. La confirmación de sustituir el fichero exportado, igual: un
+        diálogo de Geoblender con «Sustituir» y «Cancelar» que exporta sustituyendo."""
+        axis = np.asarray(STRAIGHT, dtype=np.float64) + np.asarray(CENTER)
+        self.store.save_series(self.project, "Serie botones", [self.store.SurfaceInput(GROUND, GROUND)], step_m=4.0, start_m=0.0,
+                               spacing_m=40.0, left_m=15.0, right_m=15.0, axis=axis)
+        tr = self.i18n.tr
+        for language, cancel in (("es", "Cancelar"), ("en", "Cancel")):
+            self.i18n.set_language(language)
+            series = self.series(series_name="Serie nueva", start_m="0", spacing_m="10", left_m="20", right_m="25", longitudinal=True)
+            series.axis_line = self.line_id(series, "Eje recto")
+            exporter, opener = self.fake(EXPORT), self.fake(OPEN)
+            for fake in (exporter, opener):
+                self.assertEqual(fake._cls.invoke(fake, self.context, None), {"RUNNING_MODAL"}, self.reports)
+            exporter.interactive = True
+            for fake, idname, confirm in ((series, SERIES, "Create the series"), (exporter, EXPORT, "Export the profiles"),
+                                          (opener, OPEN, "Open the profile")):
+                layout = self.footer_drawn(fake)
+                (footer,) = layout.of_kind("template_popup_confirm")
+                with self.subTest(idioma=language, orden=idname):
+                    self.assertEqual((footer.target, footer.text, footer.options.get("cancel_text"), footer.operator_context),
+                                     (idname, tr(confirm), cancel, "EXEC_DEFAULT"))
+                    self.assertFalse(footer.options.get("translate", True))
+                    shown = [item.text for item in layout.items] + [str(item.options.get("cancel_text", "")) for item in layout.items]
+                    if language == "es":
+                        self.assertNotIn("Cancel", shown)
+            passed = layout.of_kind("template_popup_confirm")[0].properties
+            self.assertEqual(passed.choice, opener.choice)
+        self.i18n.set_language("es")
+        footer = self.footer_drawn(series).of_kind("template_popup_confirm")[0].properties
+        self.assertEqual((footer.series_name, footer.axis_layer, footer.axis_line, footer.start_m, footer.spacing_m, footer.left_m, footer.right_m,
+                          footer.longitudinal, footer.from_dialog),
+                         ("Serie nueva", series.axis_layer, series.axis_line, "0", "10", "20", "25", True, True))
+        self.assertEqual([(row.name, row.use) for row in footer.surfaces], [(row.name, row.use) for row in series.surfaces])
+        footer = self.footer_drawn(exporter).of_kind("template_popup_confirm")[0].properties
+        self.assertEqual((footer.choice, footer.filepath, footer.file_format, footer.interactive), (exporter.choice, exporter.filepath, "CSV", True))
+
+        target = self.root / "exports" / "serie_botones.csv"
+        asked = self.fake(EXPORT, confirm=True, profile_name="Serie botones", filepath=str(target))
+        count = len(self.dialogs)
+        self.assertEqual(asked._cls.invoke(asked, self.context, None), {"RUNNING_MODAL"}, self.reports)
+        self.assertEqual(len(self.dialogs), count + 1)
+        self.assertEqual(self.dialogs[-1]["title"], "Sustituir el fichero")
+        layout = self.footer_drawn(asked)
+        self.assertIn("«serie_botones.csv»", " ".join(layout.texts()))
+        (footer,) = layout.of_kind("template_popup_confirm")
+        self.assertEqual((footer.target, footer.text, footer.options.get("cancel_text"), footer.operator_context),
+                         (EXPORT, "Sustituir", "Cancelar", "EXEC_DEFAULT"))
+        passed = footer.properties
+        self.assertEqual((passed.profile_name, passed.filepath, passed.overwrite, passed.interactive, passed.confirm),
+                         ("Serie botones", str(target), True, True, False))
+
+    # --- (l) Sustituir una serie guardada y abrir la nueva (T35) ---------------------------------------------------------------------
+
+    def test_l_replacing_a_saved_series_is_confirmed_and_its_first_profile_opens(self) -> None:
+        """UI-15, UI-20, UI-21, UI-24 (T35; H1, hallazgo 3): con el nombre de una serie guardada en el mismo sitio, el diálogo dice qué se
+        pierde (sus 5 perfiles) y lleva la casilla «Sustituir lo guardado» aparte, sin marcar; sin ella, «Crear la serie» va en gris (solo
+        «Cancelar» cierra) y la orden, lanzada igual (un guion), se niega sin escribir nada. Con ella, la crea y su primer perfil se abre en el
+        alzado («Abrir en el alzado», en cuanto acaba la orden)."""
+        axis = np.asarray(STRAIGHT, dtype=np.float64) + np.asarray(CENTER)
+        self.store.save_series(self.project, "Serie repetida", [self.store.SurfaceInput(GROUND, GROUND)], step_m=4.0, start_m=0.0,
+                               spacing_m=40.0, left_m=15.0, right_m=15.0, axis=axis)
+        before = (self.tables(), self.counts())
+        fake = self.series(series_name="Serie repetida", start_m="0", spacing_m="80", left_m="20", right_m="20")
+        fake.axis_line = self.line_id(fake, "Eje recto")
+        layout = self.footer_drawn(fake)
+        self.assertIn("La serie «Serie repetida» ya está guardada en el proyecto: si se sustituye, se pierden sus 5 perfiles",
+                      " ".join(layout.texts()))
+        (box,) = [item for item in layout.items if item.target == "replace"]
+        self.assertEqual((box.text, box.properties), ("Sustituir lo guardado", False))
+        (blocked,) = [item for item in layout.of_kind("operator") if item.target == SERIES]
+        self.assertEqual((blocked.text, blocked.enabled), ("Crear la serie", False))
+        (footer,) = layout.of_kind("template_popup_confirm")
+        self.assertEqual((footer.target, footer.options.get("cancel_text")), ("", "Cancelar"))
+        self.assertEqual(fake._cls.execute(fake, self.context), {"CANCELLED"})
+        self.assertIn("«Sustituir lo guardado»", self.errors())
+        self.assertEqual((self.tables(), self.counts()), before)
+        self.assertEqual(len(self.store.read_profile(self.project, "Serie repetida").sections), 5)
+
+        fake.replace = True
+        layout = self.footer_drawn(fake)
+        self.assertEqual([item for item in layout.of_kind("operator") if item.target == SERIES], [])
+        (footer,) = layout.of_kind("template_popup_confirm")
+        self.assertEqual((footer.target, footer.properties.replace), (SERIES, True))
+        window = object()
+        with mock.patch.object(self.tool, "_invoke_later") as later:
+            self.assertEqual(fake._cls.execute(fake, SimpleNamespace(**{**vars(self.context), "window": window})), {"FINISHED"}, self.reports)
+        stored = self.store.read_profile(self.project, "Serie repetida")
+        self.assertEqual([section.name for section in stored.sections], ["P-0+000", "P-0+080", "P-0+160"])
+        later.assert_called_once_with(self.tool.OPEN_PROFILE, window, profile_name="Serie repetida", version_uid="",
+                                      section=stored.sections[0].index)
+
+    # --- (m) Singular y plural (T35) -------------------------------------------------------------------------------------------------
+
+    def test_m_counts_in_singular_and_plural(self) -> None:
+        """UI-34 (T35; H1, hallazgo 3): «1 par de transversales se corta» frente a «2 pares… se cortan»; «1 vértice»; una serie de un solo
+        perfil, «Serie de 1 perfil» en las listas, «1 perfil» en su ficha y en el mensaje de crearla, y «Se creará 1 perfil transversal y el
+        longitudinal»."""
+        self.assertEqual(self.tool.crossings_text(((50.0, 70.0),)), "1 par de transversales se corta: P-0+050 y P-0+070")
+        self.assertEqual(self.tool.crossings_text(((30.0, 50.0), (50.0, 70.0))), "2 pares de transversales se cortan, de P-0+030 a P-0+070")
+        self.assertIn("1 vértice,", self.tool.status_text(1, None))
+        self.assertIn("2 vértices,", self.tool.status_text(2, 10.0))
+        fake = self.series(series_name="Serie de uno", start_m="20", spacing_m="150", left_m="20", right_m="20", longitudinal=True)
+        fake.axis_line = self.line_id(fake, "Eje recto")
+        self.assertIn("Se creará 1 perfil transversal y el longitudinal", self.drawn_layout(fake).texts())
+        fake.longitudinal = False
+        self.assertIn("Se creará 1 perfil transversal", self.drawn_layout(fake).texts())
+        self.assertEqual(fake._cls.execute(fake, self.context), {"FINISHED"}, self.reports)
+        self.assertIn("1 perfil a lo largo de «Eje recto»", " ".join(text for _kind, text in self.reports))
+        self.tool.refresh_saved(self.project, "")
+        about = [about for _identifier, label, about in self.tool._CHOICES.profiles if label == "Serie de uno"]
+        self.assertEqual(about, ["Serie de 1 perfil · Del proyecto"])
+        stored = self.store.read_profile(self.project, "Serie de uno")
+        card = _module("bl.ui.profile_card")
+        obj = SimpleNamespace(geoblender=SimpleNamespace(dataset_uid=stored.records[0].uid, kind="PROFILE"), name="traza")
+        self.assertIn("1 perfil", [line.text for line in card.profile_lines(self.project, obj)])
 
 
 if __name__ == "__main__":
