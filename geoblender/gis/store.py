@@ -192,6 +192,8 @@ from .content import (
 )
 from .contours import ContourLine
 from .crs import ELLIPSOIDAL_ETRS89, reference_label
+from . import export_registry
+from .export_registry import Exportable
 from .geotiff.reader import read_geotiff
 from .geotiff.writer import target_locked, write_failed, write_geotiff
 from .messages import GisError
@@ -2152,13 +2154,28 @@ EXPORT_STYLES: Mapping[str, LayerStyle] = MappingProxyType({CONTOUR_LINES: CONTO
 de nivel, con las maestras más gruesas; ``gis.styles``). En el proyecto no se guardan estilos."""
 
 
-def export_layer(project: StoreProject, ref: DatasetRecord | str) -> StoredLayer:
+def export_layer(project: StoreProject, ref: DatasetRecord | str | Exportable) -> StoredLayer:
     """La tabla del dato ``ref`` (``gis_pts_``, ``gis_brk_``, ``gis_cnt_`` o ``gis_bnd_``) para
     exportarla a GeoPackage (RF-006-25): con el nombre del dato, su tipo y su Z, sus columnas,
     sus geometrías tal como están guardadas (sin descodificarlas: lo hace el trabajo) y sus
     valores, con el identificador «<tipo>: <dato>», la descripción de un entregable y, las
     curvas de nivel, su estilo de QGIS por defecto (:data:`EXPORT_STYLES`, T55). Solo lee. Los
-    mismos errores que :func:`load_features`."""
+    mismos errores que :func:`load_features`.
+
+    **Un dato de una versión** (spec 028, T22; RF-028-22): ``ref`` es lo que ofrece el registro de
+    capas exportables (``gis.export_registry.Exportable``) y la capa, la que lee su familia
+    (``export_registry.read``: la tabla de la versión tal como está guardada). Se llama como su
+    tabla (``des_pit_v01``: el dato y su versión, estable, en ASCII y sin depender del idioma ni del
+    título; como las de ``gis``, con el nombre del dato) salvo si la tabla no es de la familia (la
+    capa de entidades filtrada, ``des_enl_v01``), que lleva el código de la familia en lugar del
+    nombre del dato (``des_dumps_v01``, :func:`_export_name`)."""
+    if isinstance(ref, Exportable):
+        layer = export_registry.read(project, ref)
+        name = _export_name(ref)
+        if name == layer.name:
+            return layer
+        identifier = layer.identifier.removesuffix(layer.name) + name if layer.identifier.endswith(layer.name) else layer.identifier
+        return replace(layer, name=name, identifier=identifier)
     record = _resolve(project, ref, EXPORT_TABLE_FAMILIES)
     layout, rows = _table_rows(project, record, EXPORT_TABLE_FAMILIES)
     style = EXPORT_STYLES.get(_family_of(record, EXPORT_TABLE_FAMILIES))
@@ -2168,6 +2185,17 @@ def export_layer(project: StoreProject, ref: DatasetRecord | str) -> StoredLayer
                        tuple(bytes(row[0]) for row in rows), values,
                        identifier=f"{layout.label}: {record.name}",
                        description=f"{layout.label}: entregable de Geoblender", style=style)
+
+
+def _export_name(exportable: Exportable) -> str:
+    """El nombre en el GeoPackage de un dato de una versión (:func:`export_layer`): su tabla
+    (``des_pit_v01``) si su dato es de la familia (``des_pit``, ``des_dcn_norte``); si no, el
+    código de la familia con lo que la tabla añade al dato (``des_enl`` → ``des_dumps_v01``)."""
+    record, code = exportable.record, exportable.family
+    table, name = str(record.locator), str(record.name)
+    if name == code or name.startswith(f"{code}_") or not table.startswith(name):
+        return table
+    return f"{code}{table[len(name):]}"
 
 
 # --- Para un TIN (T29) ---------------------------------------------------------------------------

@@ -186,7 +186,8 @@ from ...core.project.model import Progress
 from ...core.provenance.operations import Use, begin_operation, failure_reason, ingest_job
 from ...core.provenance.undo import UndoKind
 from ...core.units import DIMENSIONLESS
-from ...gis import content, jobs, provenance, store, vector
+from ...gis import content, export_registry, jobs, provenance, store, vector
+from ...gis.export_registry import Exportable
 from ...gis import params as gis_params
 from ...gis.crs import (
     ELLIPSOIDAL_ETRS89,
@@ -2378,17 +2379,21 @@ def _abort(plan: _Tin, error: BaseException, result: JobResult | None = None) ->
     _say(tr("TIN «{name}» has not been created: {reason}", name=plan.name, reason=reason))
 
 
-def _record(project: Any, ref: str, families: Sequence[str]) -> DatasetRecord:
-    """El dato vivo ``ref`` (nombre o uid) de una de ``families`` de ``gis``;
-    ``gis.dataset_unknown`` si no lo hay."""
+def _record(project: Any, ref: str, families: Sequence[str],
+            offered: Mapping[str, Exportable] | None = None) -> DatasetRecord:
+    """El dato vivo ``ref`` (nombre o uid) de una de ``families`` de ``gis`` o, con ``offered``
+    (spec 028, T22; RF-028-22: las capas de la versión activa que ofrece el registro de capas
+    exportables, por el nombre de su dato), uno de ellos; ``gis.dataset_unknown`` si no lo hay."""
     shown = ref.strip()
     with project.read() as conn:
         record = dataset_registry.get(conn, shown) if shown else None
     prefixes = tuple(provenance.FAMILIES_BY_CODE[code].prefix for code in families)
-    if record is None or record.module != MODULE or not record.name.startswith(prefixes):
-        raise GisError("gis.dataset_unknown", obj="Dato de topografía", field="dato",
-                       value=ref)
-    return record
+    if record is not None and record.module == MODULE and record.name.startswith(prefixes):
+        return record
+    found = (offered or {}).get(shown)
+    if found is not None:
+        return found.record
+    raise GisError("gis.dataset_unknown", obj="Dato de topografía", field="dato", value=ref)
 
 
 def _require_project_references(project: Any, record: DatasetRecord) -> None:
@@ -3761,7 +3766,8 @@ GRID_FAMILIES: tuple[str, ...] = (provenance.SOURCE_GRID, provenance.PROJECT_GRI
 rejilla con MDT ⇄ TIN)."""
 LAYER_FAMILIES: tuple[str, ...] = (provenance.POINTS, provenance.BREAKLINES, provenance.TIN,
                                    provenance.CONTOUR_LINES, provenance.BOUNDARY)
-"""Lo que se exporta a GeoPackage (RF-006-25), en el orden de su lista."""
+"""Lo que se exporta a GeoPackage (RF-006-25), en el orden de su lista; después, lo que ofrece de
+la versión activa el registro de capas exportables (spec 028, T22; RF-028-22)."""
 RASTER_SUFFIXES: tuple[str, ...] = (".tif", ".tiff")
 GPKG_SUFFIXES: tuple[str, ...] = (".gpkg",)
 EXPORTED_ROLE = "exported"
@@ -3779,6 +3785,8 @@ class _Export:
     target: Path
     sources: tuple[DatasetRecord, ...]
     overwrite: bool
+    exportables: Mapping[str, Exportable] = field(default_factory=dict)
+    """Las capas de la versión activa entre ``sources``, por el uid de su dato (spec 028, T22)."""
 
 
 def _export_target(project: Any, filepath: str, suffixes: Sequence[str], label: str) -> Path:
@@ -3803,7 +3811,12 @@ def _export_target(project: Any, filepath: str, suffixes: Sequence[str], label: 
 def _require_export_references(project: Any, record: DatasetRecord) -> None:
     """Lo que se exporta, en el CRS y la referencia vertical del proyecto (RF-006-24,
     RF-006-25: los entregables van en ellos); si no, ``gis.export_references_mismatch``
-    nombrando los dos."""
+    nombrando los dos. Una capa de una versión (spec 028, T22; RF-028-22: un dato de otro
+    módulo que ofrece el registro de capas exportables) es lo calculado por su módulo, que lo
+    escribe en los del proyecto; el trabajo comprueba además el SRS de cada fila
+    (``gis.vector.StoredLayer.decoded``)."""
+    if record.module != MODULE:
+        return
     found = store.dataset_references(project, record)
     expected = store.project_references(project)
     if found != expected:
@@ -3868,17 +3881,22 @@ def _confirm(operator: Any, context: Any, event: Any) -> set[str]:
 
 def _start_export(operator: Any, context: Any, target: Path,
                   records: Sequence[DatasetRecord], settings: dict[str, Any],
-                  start: Callable[[_Export, Callable[..., Any]], Any]) -> set[str]:
+                  start: Callable[[_Export, Callable[..., Any]], Any],
+                  exportables: Mapping[str, Exportable] | None = None) -> set[str]:
     """La puerta, la operación «en curso» que consume ``records`` y su trabajo (``start``);
-    lo que no se puede, lo dice."""
+    lo que no se puede, lo dice. Las capas de una versión (``exportables``, por el uid de su
+    dato; spec 028, T22) se exportan pero no se consumen
+    (:class:`GEOBLENDER_OT_gis_export_gpkg`)."""
     project = core_provenance.SESSION.project
     settings["file"] = target.name  # solo el nombre: ninguna ruta en el proyecto (D21)
     settings["in_exports"] = provenance.export_locator(project.root, target) is not None
     operator._records = tuple(records)
+    operator._exportables = dict(exportables or {})
     handle = operator.begin(context, settings=settings, executor="job_thread")
     if handle is None:
         return {"CANCELLED"}
-    plan = _Export(handle, target, tuple(records), bool(operator.overwrite))
+    plan = _Export(handle, target, tuple(records), bool(operator.overwrite),
+                   dict(exportables or {}))
     try:
         job = start(plan, operator.launch_job)
     except (GeoblenderError, OSError, ValueError) as exc:
@@ -3926,7 +3944,7 @@ def _start_gpkg(plan: _Export, launch: Callable[..., Any]) -> Any:
                                          TIN_DESCRIPTION))
             size += path.stat().st_size
         else:
-            layer = store.export_layer(project, record)
+            layer = store.export_layer(project, plan.exportables.get(record.uid, record))
             layers.append(layer)
             size += sum(len(blob) for blob in layer.blobs)
     work = Path(project.cache_dir(), WORK_DIR, f"export-{plan.handle.uid.partition('-')[0]}")
@@ -4013,6 +4031,93 @@ def _selected_datasets(context: Any) -> set[str]:
         if marks is not None and marks.dataset_uid:
             found.add(str(marks.dataset_uid))
     return found
+
+
+@dataclass(frozen=True)
+class ExportChoice:
+    """Una fila de «Capas a GeoPackage…» (RF-006-25, RF-028-22): el nombre de su dato
+    (``name``, lo que se pide desde un guion), lo que la lista dice de ella, ya traducido
+    (``label``, su nombre para personas; ``detail``, su versión y su estado; los de la
+    topografía, su nombre y nada, como en la 006), el uid de su dato (``uid``) y, de una capa de
+    una versión, lo que ofrece el registro de capas exportables (``exportable``)."""
+
+    name: str
+    label: str
+    uid: str
+    detail: str = ""
+    exportable: Exportable | None = None
+
+
+def _status_text(status: str) -> str:
+    """El estado de un dato como lo dice la lista («vigente», «falta»…)."""
+    statuses = {"current": tr("current"), "missing": tr("missing"), "blocked": tr("blocked"),
+                "damaged": tr("damaged")}
+    return statuses.get(str(status), str(status))
+
+
+def _version_code(project: Any, version_uid: str) -> str:
+    """El código de la versión ``version_uid`` («V01»); el uid si no está."""
+    from ...core.versions import read as versions_read
+
+    with project.read() as conn:
+        found = versions_read.version(conn, version_uid)
+    return version_uid if found is None else str(found.code)
+
+
+def _version_part(exportable: Exportable) -> str:
+    """Lo que el nombre del dato añade al código de su familia (``des_dcn_norte`` → «norte»);
+    nada si no añade (``des_pit``) o si no empieza por él."""
+    name, code = exportable.name, exportable.family
+    return name[len(code) + 1:] if name.startswith(f"{code}_") else ""
+
+
+SHOWN_CHOICES: dict[str, ExportChoice] = {}
+"""Lo que la lista de «Capas a GeoPackage…» dice de cada capa de una versión, por el nombre de su
+dato: lo apunta ``invoke`` al abrirla (:func:`export_choices`) y lo lee ``draw`` (las filas,
+``GEOBLENDER_PG_gis_export_item``, siguen siendo el nombre y si se exporta, como en la 006: desde un
+guion, ``items=[{"name": "des_pit", "selected": True}]``)."""
+
+
+def export_choices(project: Any, version_uid: str) -> list[ExportChoice]:
+    """Lo que ofrece «Capas a GeoPackage…» (RF-006-25; spec 028, T22, RF-028-22; UI-04,
+    UI-06/08): primero los datos de la topografía (:data:`LAYER_FAMILIES`), en el orden y con los
+    nombres de la 006; después, lo que el registro de capas exportables ofrece de la versión
+    ``version_uid`` (la activa; vacía, nada), en el orden de sus familias, cada capa con su
+    nombre visible («Polilíneas de las cortas», con el título del dato o lo que su nombre añade
+    a la familia: «Curvas de nivel del diseño: norte»; nunca solo la clave interna) y «V01 ·
+    vigente». Un dato que dos familias ofrecen sale una vez. Solo lee."""
+    from ..scene import views as scene_views
+
+    records = store.list_gis_datasets(project, families=LAYER_FAMILIES)
+    order = {provenance.FAMILIES_BY_CODE[code].prefix: index
+             for index, code in enumerate(LAYER_FAMILIES)}
+    ranked = sorted(records, key=lambda found: (
+        next(index for prefix, index in order.items() if found.name.startswith(prefix)),
+        found.name))
+    choices = [ExportChoice(record.name, record.name, record.uid) for record in ranked]
+    offered = export_registry.exportables(project, version_uid) if version_uid else ()
+    if not offered:
+        return choices
+    with project.read() as conn:
+        titles = scene_views.dataset_titles(project, conn, [item.record.uid for item in offered])
+    code = _version_code(project, version_uid)
+    names = {choice.name for choice in choices}
+    seen: dict[str, int] = {}
+    for item in offered:
+        if item.name in names:
+            continue
+        names.add(item.name)
+        family = export_registry.family(item.family)
+        layer = (i18n.translate(i18n.language(), family.label_msgid) if family is not None
+                 else item.family)
+        title = titles.get(item.record.uid, ("", ""))[1] or _version_part(item)
+        label = tr("{name}: {value}", name=layer, value=title) if title else layer
+        seen[label] = seen.get(label, 0) + 1
+        if seen[label] > 1:
+            label = f"{label} ({seen[label]})"
+        detail = tr("{version} · {status}", version=code, status=_status_text(item.record.status))
+        choices.append(ExportChoice(item.name, label, item.record.uid, detail, item))
+    return choices
 
 
 class GEOBLENDER_OT_gis_export_raster(ProvenanceAwareOperator, bpy.types.Operator):
@@ -4141,7 +4246,13 @@ class GEOBLENDER_OT_gis_export_gpkg(ProvenanceAwareOperator, bpy.types.Operator)
         return _poll(cls)
 
     def provenance_inputs(self, context: Any) -> tuple[Use, ...]:
-        return tuple(Use(record.uid, EXPORTED_ROLE) for record in getattr(self, "_records", ()))
+        """Lo que consume: los datos de la topografía elegidos. Las capas de la versión activa
+        (spec 028, T22) no: una operación de proyecto no consume datos de una versión
+        (``core.version_data_in_project``, D-14 de la 009) y exportar no cambia nada de la
+        versión (D-29 de la 011); van con su contenido en los ajustes (``version_layers``)."""
+        version = getattr(self, "_exportables", {})
+        return tuple(Use(record.uid, EXPORTED_ROLE) for record in getattr(self, "_records", ())
+                     if record.uid not in version)
 
     def invoke(self, context: Any, event: Any) -> set[str]:
         self.provenance_dialog = True
@@ -4149,36 +4260,53 @@ class GEOBLENDER_OT_gis_export_gpkg(ProvenanceAwareOperator, bpy.types.Operator)
             return _confirm(self, context, event)
         project = core_provenance.SESSION.project
         try:
-            records = store.list_gis_datasets(project, families=LAYER_FAMILIES)
+            choices = export_choices(project, scene_versions.active_version() or "")
         except GeoblenderError as exc:
             self.report({"ERROR"}, error_text(exc))
             return {"CANCELLED"}
-        if not records:
+        if not choices:
             path = path_text(command_catalog(), IMPORT_POINTS, i18n.language())
             self.report({"ERROR"}, tr("First {step} ({path})", step=tr("import or compute a "
                                                                          "layer"), path=path))
             return {"CANCELLED"}
-        order = {provenance.FAMILIES_BY_CODE[code].prefix: index
-                 for index, code in enumerate(LAYER_FAMILIES)}
         chosen = _selected_datasets(context)
+        SHOWN_CHOICES.clear()
+        SHOWN_CHOICES.update((choice.name, choice) for choice in choices if choice.exportable)
         self.items.clear()
-        for record in sorted(records, key=lambda found: (
-                next(index for prefix, index in order.items()
-                     if found.name.startswith(prefix)), found.name)):
+        for choice in choices:
             item = self.items.add()
-            item.name = record.name
-            item.selected = record.uid in chosen
+            item.name = choice.name
+            item.selected = choice.uid in chosen
         if not self.filepath:
             self.filepath = _default_target(project, "capas", GPKG_SUFFIXES[0])
         context.window_manager.fileselect_add(self)
         return {"RUNNING_MODAL"}
 
     def draw(self, context: Any) -> None:
+        """Las capas de la topografía, con su nombre (como en la 006); después, las de la versión
+        activa agrupadas por su versión y su estado («V01 · vigente», encima) con su nombre
+        visible entero (si no cabe, sigue en las líneas de debajo; UI-06/08, UI-28)."""
+        from ..ui import labels
+
         layout = self.layout
         layout.label(text=tr("Layers"), translate=False)
         column = layout.column(align=True)
+        groups: dict[str, list[tuple[Any, str]]] = {}
         for item in self.items:
-            column.prop(item, "selected", text=item.name, translate=False)
+            shown = SHOWN_CHOICES.get(item.name)
+            if shown is not None:
+                groups.setdefault(shown.detail, []).append((item, shown.label))
+            else:
+                column.prop(item, "selected", text=item.name, translate=False)
+        width = labels.sidebar_width(context)
+        for detail, members in groups.items():
+            column = layout.column(align=True)
+            column.label(text=detail, translate=False)
+            for item, label in members:
+                lines = labels.wrapped(label, width, icon=True) or [label]
+                column.prop(item, "selected", text=lines[0], translate=False)
+                for line in lines[1:]:
+                    column.label(text=line, icon="BLANK1", translate=False)
         layout.prop(self, "overwrite", text=tr("Replace"), translate=False)
 
     def execute(self, context: Any) -> set[str]:
@@ -4191,9 +4319,12 @@ class GEOBLENDER_OT_gis_export_gpkg(ProvenanceAwareOperator, bpy.types.Operator)
         if not names:
             self.report({"ERROR"}, tr("Choose at least one layer to export"))
             return {"CANCELLED"}
+        version_uid = scene_versions.active_version() or ""
         try:
             target = _export_target(project, self.filepath, GPKG_SUFFIXES, "GeoPackage")
-            records = [_record(project, name, LAYER_FAMILIES) for name in names]
+            offered = {item.name: item for item in (
+                export_registry.exportables(project, version_uid) if version_uid else ())}
+            records = [_record(project, name, LAYER_FAMILIES, offered) for name in names]
             for record in records:
                 _require_export_references(project, record)
         except (GeoblenderError, OSError, ValueError) as exc:
@@ -4205,8 +4336,16 @@ class GEOBLENDER_OT_gis_export_gpkg(ProvenanceAwareOperator, bpy.types.Operator)
         stop = _existing(self, target, {"items": rows})
         if stop is not None:
             return stop
-        return _start_export(self, context, target, records,
-                             {"layers": [record.name for record in records]}, _start_gpkg)
+        exportables = {record.uid: offered[record.name] for record in records
+                       if record.name in offered and offered[record.name].record.uid == record.uid}
+        settings: dict[str, Any] = {"layers": [record.name for record in records]}
+        if exportables:
+            settings["version"] = _version_code(project, version_uid)
+            settings["version_layers"] = [
+                {"name": record.name, "uid": record.uid, "table": record.locator,
+                 "content_sha256": record.content_sha256}
+                for record in records if record.uid in exportables]
+        return _start_export(self, context, target, records, settings, _start_gpkg, exportables)
 
 
 # --- Declaraciones de la procedencia (T44; ADR-0025 §2; plan §5.6.3 y §5.6.8) ---------------
