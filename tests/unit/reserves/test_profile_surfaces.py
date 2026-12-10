@@ -9,6 +9,9 @@
   su revisión), su versión y su revisión (la abierta de su versión o la congelada) y su estado (vigente, congelada, obsoleta según la caché de la 008,
   o el estado del dato si falta, está bloqueado o dañado), con el CRS horizontal y vertical de su fichero; ``check_profile_references`` rechaza mezclar
   CRS o datum (``gis.profile_crs_mismatch``) y una superficie sin CRS legible (``gis.profile_surface_crs_undeclared``). Solo lee.
+- **T33** (convergencia del H1; RF-028-02, UI-04, UI-06): la lista de un perfil no ofrece lo que no es una rejilla de cotas (la máscara de la 012,
+  los códigos y los espesores del diseño); ``proposed_profile_surfaces`` marca de partida las de la versión activa y el terreno del que parten, si
+  se distingue, o ninguna.
 
 Datos sintéticos e inventados: el proyecto mínimo de ``test_surfaces`` (las tablas reales de los datos, las versiones, lo congelado y la caché de la
 obsolescencia, sin disparadores), las dos tablas de los planes de la 022 y GeoTIFF de 48 × 80 celdas de 2 m.
@@ -20,6 +23,7 @@ import contextlib
 import hashlib
 import sqlite3
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -244,6 +248,83 @@ class ProfileSurfacesTest(unittest.TestCase):
         self.assertEqual(digest(), before)
         with contextlib.closing(sqlite3.connect(self.project.root / "project.gpkg")) as conn:
             self.assertEqual(conn.execute("SELECT count(*) FROM gb_stale").fetchone(), (1,))
+
+
+class ProfileListTest(unittest.TestCase):
+    """Spec 028, T33 (convergencia del H1; RF-028-02, UI-04, UI-06/08): qué ofrece la lista de un perfil y qué marca de partida.
+
+    Del proyecto: dos MDT de la 006, ``gis_dtm_llano`` (el terreno: lo consumen las dos operaciones que escribieron lo de V01) y ``gis_dtm_otro``, y
+    ``gis_src_base`` (lo consume solo una). De V01: la superficie de una corta (``des_psf_corta``, de la operación ``op-pit``), el MDT de un avance
+    (``op-adv``) y las rejillas que **no son cotas**: la máscara de las restricciones de la 012 (``gis_msk``), un recinto excavable (``des_rcn_``), una
+    clasificación (``des_cls_``), lo alcanzable por las pistas (``des_acc_``) y dos espesores (``des_stt_``, ``des_bdt_``). V02, vacía."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        root = cls.enterClassContext(project_tmp("gb-028-t33-"))
+        names = {"gis_dtm_llano": "", "gis_dtm_otro": "", "gis_src_base": "", "des_psf_corta": "V01", "res_mdt_pl01_a1": "V01",
+                 "gis_msk": "V01", "des_rcn_recinto": "V01", "des_cls_cantera": "V01", "des_acc_pistas": "V01", "des_stt_acopios_arena": "V01",
+                 "des_bdt_cuerpo": "V01"}
+        conn = sqlite3.connect(root / "project.gpkg")
+        try:
+            with conn:
+                base._schema(conn)
+                conn.execute(provenance_schema.TABLES["gb_operation_io"])
+                conn.execute(plan_store._DDL[plan_store.PLAN_TABLE])
+                conn.execute(plan_store._DDL[plan_store.PERIOD_TABLE])
+                conn.execute("INSERT INTO res_plan (uid, code, name, created_by, created_at) VALUES ('p-1', 'pl01', ?, 'prueba', ?)", (PLAN, NOW))
+                conn.execute("INSERT INTO res_plan_period (plan, position, code, name) VALUES ('pl01', 1, 'a1', 'Primer año')")
+                v1 = base._version(conn, "V01")
+                base._revision(conn, v1, 1)
+                v2 = base._version(conn, "V02")
+                base._revision(conn, v2, 1)
+                uids = {}
+                for number, (name, version) in enumerate(names.items()):
+                    locator = f"rasters/{name}{'_v01' if version else ''}.tif"
+                    base._write(Path(root, *locator.split("/")), base._plane(600.0 - number))
+                    module = name.partition("_")[0]
+                    uids[name] = _dataset(conn, name, locator, version=v1 if version else "", module=module)
+                conn.executemany("UPDATE gb_dataset SET operation_uid = ? WHERE uid = ?",
+                                 (("op-pit", uids["des_psf_corta"]), ("op-adv", uids["res_mdt_pl01_a1"])))
+                conn.executemany("INSERT INTO gb_operation_io (operation_uid, direction, item_kind, item_uid, content_sha256, role) "
+                                 "VALUES (?, 'in', 'dataset', ?, 'h', ?)",
+                                 (("op-pit", uids["gis_dtm_llano"], "surface"), ("op-pit", uids["gis_msk"], "masks_classes"),
+                                  ("op-adv", uids["gis_dtm_llano"], "start"), ("op-adv", uids["des_psf_corta"], "final_f1"),
+                                  ("op-adv", uids["gis_src_base"], "base_u1")))
+        finally:
+            conn.close()
+        cls.project = base._Project(root)
+        cls.v1, cls.v2 = v1, v2
+        cls.uids = uids
+
+    def test_a_only_elevation_grids_are_offered(self) -> None:
+        """RF-028-02, UI-06: la lista de un perfil no ofrece lo que no es una superficie de cotas (la máscara de la 012, el recinto, la clasificación,
+        lo alcanzable y los espesores); las cotas, todas. La de la cubicación (``surface_choices``) no cambia."""
+        found = [item.name for item in surfaces.profile_surfaces(self.project, self.v1)]
+        self.assertEqual(found, ["des_psf_corta", "gis_dtm_llano", "gis_dtm_otro", "gis_src_base", "res_mdt_pl01_a1"])
+        self.assertIn("gis_msk", [item.name for item in surfaces.surface_choices(self.project, version_uid=self.v1)])
+        for name in ("gis_msk", "des_rcn_recinto", "des_cls_cantera", "des_acc_pistas", "des_stt_acopios_arena", "des_bdt_cuerpo"):
+            self.assertFalse(surfaces.is_elevation_grid(name), name)
+        for name in ("gis_dtm_llano", "gis_src_base", "des_psf_corta", "des_srf_diseno", "des_brm_bermas", "res_mdt_pl01_a1", "gis_mskx"):
+            self.assertTrue(surfaces.is_elevation_grid(name), name)
+
+    def test_b_proposed_the_version_and_the_terrain_it_starts_from(self) -> None:
+        """RF-028-02, UI-04 (T33): de partida, las de la versión activa y el terreno que consumen todas las operaciones que las escribieron (no la base,
+        que consume solo una, ni el otro MDT)."""
+        offered = surfaces.profile_surfaces(self.project, self.v1)
+        proposed = surfaces.proposed_profile_surfaces(self.project, offered, self.v1)
+        self.assertEqual(proposed, (self.uids["des_psf_corta"], self.uids["gis_dtm_llano"], self.uids["res_mdt_pl01_a1"]))
+
+    def test_c_without_the_version_the_terrain_only_if_it_is_the_only_one(self) -> None:
+        """UI-04 (T33): sin nada de la versión activa (V02, o sin versión), el terreno solo si es el único MDT del proyecto; con tres, ninguna (la
+        interfaz pide elegir). Lo congelado o lo que falta no se propone."""
+        for version in ("", self.v2):
+            with self.subTest(version=version):
+                offered = surfaces.profile_surfaces(self.project, version)
+                self.assertEqual(surfaces.proposed_profile_surfaces(self.project, offered, version), ())
+                alone = [item for item in offered if item.name == "gis_dtm_otro"]
+                self.assertEqual(surfaces.proposed_profile_surfaces(self.project, alone, version), (self.uids["gis_dtm_otro"],))
+                missing = [replace(item, status=surfaces.SurfaceStatus.MISSING) for item in alone]
+                self.assertEqual(surfaces.proposed_profile_surfaces(self.project, missing, version), ())
 
 
 if __name__ == "__main__":

@@ -180,8 +180,9 @@ class ProfileStoreUiTest(unittest.TestCase):
         context = SimpleNamespace(**{**vars(self.context), "window_manager": SimpleNamespace(
             modal_handler_add=lambda op: None, invoke_props_dialog=lambda op, **options: {"RUNNING_MODAL"})})
         self.assertEqual(tool.invoke(context, None), {"RUNNING_MODAL"})
+        datasets = {surface.uid: surface.name for surface in tool._offered}  # la lista da el nombre para una persona (T33)
         for row in tool.surfaces:
-            row.use = row.label in names
+            row.use = datasets[row.name] in names
         self.assertEqual(tool.execute(self.context), {"RUNNING_MODAL"})
         return tool
 
@@ -254,7 +255,8 @@ class ProfileStoreUiTest(unittest.TestCase):
         self.assertEqual((stored.op_type, stored.version_uid), ("gis.profile_version", self.v1.uid))
         self.assertEqual([record.locator for record in stored.records],
                          ["gis_prf_seccion_diseno_trace_v01", "gis_prf_seccion_diseno_st_v01", "gis_prf_seccion_diseno_srf_v01"])
-        self.assertEqual({item.surface: item.version_uid for item in stored.surfaces}, {GROUND: "", DESIGN: self.v1.uid})
+        self.assertEqual({item.ref: (item.surface, item.version_uid) for item in stored.surfaces},
+                         {GROUND: ("Suelo", ""), DESIGN: ("Diseno", self.v1.uid)})  # con su nombre para una persona (T33)
 
     # --- (c) Abrir uno obsoleto, su ficha y recalcular ----------------------------------------------------------------------------------------
 

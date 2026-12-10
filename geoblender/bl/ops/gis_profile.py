@@ -5,9 +5,11 @@ RF-028-10, RF-028-11, RF-028-25; plan 028 §5.5, P-1, P-2 y P-3; UI-04, UI-07, U
 «Perfil de superficies» (:class:`GEOBLENDER_OT_gis_draw_profile`, ``geoblender.gis_draw_profile``, Mayús+Alt+P) es una orden
 **modal**:
 
-- **Al abrirla** pide las superficies: una lista (UI-04) con el nombre, la versión y el estado de cada una
-  (``reserves.surfaces.profile_surfaces``), con las de la versión activa propuestas (las vigentes u obsoletas del proyecto y de la
-  versión; las congeladas, en la lista sin marcar). Al aceptarla comprueba que van en el mismo CRS y datum (RF-028-02), activa la
+- **Al abrirla** pide las superficies: una lista (UI-04) con el nombre para una persona de cada una (:func:`offered_surfaces`: el título de
+  su dato o su nombre legible, nunca la clave interna; UI-06/08), agrupadas por su versión y su estado (``reserves.surfaces.profile_surfaces``:
+  solo rejillas de cotas, sin la máscara de la 012), con la última selección de la sesión (:data:`CHOSEN`) o, sin ella, las de la versión
+  activa y el terreno del que parten marcadas (``reserves.surfaces.proposed_profile_surfaces``; si no hay ninguna que proponer, ninguna, con
+  el aviso de elegir; spec 028, T33); las no marcadas al abrirla, plegadas en «Otras superficies» (UI-01). Al aceptarla comprueba que van en el mismo CRS y datum (RF-028-02), activa la
   disposición «Geoblender · Diseño y perfil» si no lo está (:func:`open_layout`; el cambio es diferido) y usa **su segunda Vista 3D**
   para el alzado (:func:`elevation_area`, ``bl.draw.profile``).
 - **Clic** sobre la planta añade un vértice (el punto de lo que se ve bajo el ratón o, sin nada, el del plano de cota del GeoOrigin),
@@ -125,8 +127,9 @@ MARK_PX = 11.0
 """La marca en planta del cursor sobre el alzado (RF-028-11): un punto blanco mayor que los vértices."""
 _FIELD = {"SKIP_SAVE"}
 _HIDDEN = {"HIDDEN", "SKIP_SAVE"}
-_PROPOSED = frozenset({"current", "stale"})
-"""Los estados de una superficie que la lista propone marcada (las congeladas y las que faltan, sin marcar)."""
+CHOSEN: dict[tuple[str, str], tuple[str, ...]] = {}
+"""La última selección de superficies de la herramienta y de la serie en la sesión (spec 028, T33): los uids marcados al aceptar, por el uid
+del proyecto y el de la versión activa. Se vacía al desactivar Geoblender."""
 
 
 def current_project() -> Any:
@@ -480,15 +483,60 @@ def line_layers(project: Any) -> list[LineLayer]:
     return found
 
 
-def fill_surfaces(rows: Any, offered: list[Any], version: str) -> None:
+def offered_surfaces(project: Any, version: str) -> list[Any]:
+    """Las superficies que puede usar un perfil (``reserves.surfaces.profile_surfaces``) con su nombre para una persona en ``label`` (spec 028,
+    T33; UI-06, UI-08): el que ya trae (el MDT de un avance) o el título de su dato (``core.views.card.dataset_title``: el que da el lector de
+    su módulo o, sin él, su nombre legible, «Corta llano» de ``gis_dtm_corta_llano``), nunca la clave interna; lo congelado, con su revisión
+    («Final · V01.r1»). Un nombre que se repetiría lleva su número («Llano (2)»): el perfil los guarda únicos. Solo lee."""
+    from dataclasses import replace
+
+    from ...core.views.card import dataset_title
+    from ...reserves.surfaces import profile_surfaces
+
+    offered = profile_surfaces(project, version)
+    named: list[Any] = []
+    seen: dict[str, int] = {}
+    with project.read() as conn:
+        for surface in offered:
+            label = surface.label or dataset_title(project, conn, surface.version_uid, surface.name)
+            if str(surface.status) == "frozen" and surface.revision:
+                label = f"{label} · {surface.revision}"
+            seen[label] = seen.get(label, 0) + 1
+            if seen[label] > 1:
+                label = f"{label} ({seen[label]})"
+            named.append(replace(surface, label=label))
+    return named
+
+
+def fill_surfaces(rows: Any, offered: list[Any], proposed: tuple[str, ...], remembered: tuple[str, ...] = ()) -> None:
     """Llena la lista de superficies ``rows`` (una ``CollectionProperty`` de ``GEOBLENDER_PG_gis_profile_surface``) con ``offered``
-    (``reserves.surfaces.profile_surfaces``): su nombre, su versión y su estado, con las vigentes u obsoletas del proyecto y de la
-    versión activa propuestas (UI-04)."""
+    (:func:`offered_surfaces`): su nombre, su versión y su estado, marcadas las de ``remembered`` (la última selección de la sesión,
+    :data:`CHOSEN`) si alguna sigue en la lista o, si no, las de ``proposed`` (``reserves.surfaces.proposed_profile_surfaces``; UI-04, T33)."""
+    uids = {surface.uid for surface in offered}
+    marked = set(remembered) & uids or set(proposed)
     rows.clear()
     for surface in offered:
         row = rows.add()
         row.name, row.label, row.detail = surface.uid, surface.shown, surface_detail(surface)
-        row.use = str(surface.status) in _PROPOSED and (not surface.version_uid or surface.version_uid == version)
+        row.use = surface.uid in marked
+
+
+def prepare_surfaces(owner: Any, project: Any, version: str) -> list[Any]:
+    """Lo que hace el diálogo de la herramienta y de la serie (``owner``) al abrirse: las superficies (:func:`offered_surfaces`) en su lista,
+    marcadas las de la última selección de la sesión o las propuestas (:func:`fill_surfaces`), que quedan arriba (``owner._featured``,
+    :func:`draw_surfaces`), y «Otras superficies» plegada. Devuelve las ofrecidas."""
+    from ...reserves.surfaces import proposed_profile_surfaces
+
+    offered = offered_surfaces(project, version)
+    fill_surfaces(owner.surfaces, offered, proposed_profile_surfaces(project, offered, version), CHOSEN.get((str(project.uid), version), ()))
+    owner._featured = frozenset(row.name for row in owner.surfaces if row.use)
+    owner.show_other_surfaces = False
+    return offered
+
+
+def remember_surfaces(project: Any, version: str, chosen: list[Any]) -> None:
+    """Recuerda en la sesión las superficies aceptadas (:data:`CHOSEN`; spec 028, T33)."""
+    CHOSEN[(str(project.uid), version)] = tuple(surface.uid for surface in chosen)
 
 
 def chosen_surfaces(rows: Any, offered: list[Any]) -> list[Any]:
@@ -498,18 +546,44 @@ def chosen_surfaces(rows: Any, offered: list[Any]) -> list[Any]:
     return [by_uid[uid] for uid in wanted if uid in by_uid]
 
 
-def draw_surfaces(layout: Any, rows: Any, *, compact: bool = False) -> None:
-    """La lista de superficies de un diálogo: una casilla con el nombre y, al lado, su versión y su estado (``compact``: en el texto de la
-    casilla, «terreno (Del proyecto · vigente)», una fila por superficie)."""
+def draw_surfaces(layout: Any, rows: Any, owner: Any) -> None:
+    """La lista de superficies del diálogo de ``owner`` (la herramienta o la serie; UI-01, UI-04, UI-28; spec 028, T33): arriba, las marcadas
+    al abrirlo (``owner._featured``); las demás, en «Otras superficies (n)», plegada (``owner.show_other_surfaces``); si al abrirlo no había
+    ninguna marcada, todas a la vista y el aviso de elegir. En cada parte, agrupadas por su versión y su estado («V01 · vigente», una etiqueta
+    encima de cada grupo) y por su nombre: una casilla por superficie con el nombre **entero** (si no cabe en una línea, sigue en las de
+    debajo, alineado con el texto de la casilla)."""
+    featured = set(getattr(owner, "_featured", ()) or ())
     layout.label(text=tr("Surfaces of the profile"), translate=False)
-    column = layout.column(align=True)
+    if not any(row.use for row in rows):
+        _wrapped(layout, tr("Mark the surfaces to draw in the profile"), icon="INFO")
+    first = [row for row in rows if row.name in featured] if featured else list(rows)
+    others = [row for row in rows if row.name not in featured] if featured else []
+    _draw_groups(layout, first)
+    if not others:
+        return
+    shown = bool(owner.show_other_surfaces)
+    layout.prop(owner, "show_other_surfaces", text=tr("Other surfaces ({count})", count=len(others)),
+                icon="TRIA_DOWN" if shown else "TRIA_RIGHT", emboss=False, translate=False)
+    if shown:
+        _draw_groups(layout, others)
+
+
+def _draw_groups(layout: Any, rows: list[Any]) -> None:
+    """``rows`` agrupadas por su versión y su estado y, en cada grupo, por su nombre, con el nombre entero (:func:`draw_surfaces`)."""
+    from ..ui import labels
+
+    width = labels.dialog_width(DIALOG_WIDTH)
+    groups: dict[str, list[Any]] = {}
     for row in rows:
-        line = column.row()
-        if compact:
-            line.prop(row, "use", text=tr("{surface} ({detail})", surface=row.label, detail=row.detail), translate=False)
-            continue
-        line.prop(row, "use", text=row.label, translate=False)
-        line.label(text=row.detail, translate=False)
+        groups.setdefault(row.detail, []).append(row)
+    for detail, members in groups.items():
+        column = layout.column(align=True)
+        column.label(text=detail, translate=False)
+        for row in sorted(members, key=lambda item: item.label.casefold()):
+            lines = labels.wrapped(row.label, width, icon=True) or [row.label]
+            column.prop(row, "use", text=lines[0], translate=False)
+            for line in lines[1:]:
+                column.label(text=line, icon="BLANK1", translate=False)
 
 
 # --- La orden ----------------------------------------------------------------------------------------------------------------------------
@@ -797,6 +871,8 @@ class GEOBLENDER_OT_gis_draw_profile(_ProfileModal, bpy.types.Operator):
     surfaces: CollectionProperty(  # type: ignore[valid-type]
         type=GEOBLENDER_PG_gis_profile_surface, name="Surfaces", description="Surfaces of the profile, with their version and status",
         options=_FIELD)
+    show_other_surfaces: BoolProperty(  # type: ignore[valid-type]
+        name="Other surfaces", description="Show the surfaces that were not marked when the dialog opened", default=False, options=_FIELD)
     step_m: FloatProperty(  # type: ignore[valid-type]
         name="Sampling step", description="Distance between stations in metres (0: the step of the finest grid chosen)", default=0.0,
         min=0.0, options=_FIELD)
@@ -816,15 +892,13 @@ class GEOBLENDER_OT_gis_draw_profile(_ProfileModal, bpy.types.Operator):
 
     def invoke(self, context: Any, event: Any) -> set[str]:
         """La lista de las superficies (las de la versión activa, propuestas) en un diálogo; al aceptarlo, :meth:`execute` empieza."""
-        from ...reserves.surfaces import profile_surfaces
-
         project = current_project()
         if project is None:
             self.report({"ERROR"}, open_reason() or "")
             return {"CANCELLED"}
         version = scene_versions.active_version() or ""
         try:
-            offered = profile_surfaces(project, version)
+            offered = prepare_surfaces(self, project, version)
         except (GeoblenderError, sqlite3.Error, OSError) as exc:
             self.report({"ERROR"}, error_text(exc) if isinstance(exc, GeoblenderError) else str(exc))
             return {"CANCELLED"}
@@ -832,7 +906,6 @@ class GEOBLENDER_OT_gis_draw_profile(_ProfileModal, bpy.types.Operator):
             self.report({"ERROR"}, tr("There are no surfaces in the project or in the active version for a profile"))
             return {"CANCELLED"}
         self._offered = offered
-        fill_surfaces(self.surfaces, offered, version)
         from ..ui import commands
 
         title = commands.text(commands.catalog().commands[DRAW_PROFILE].label)
@@ -840,12 +913,12 @@ class GEOBLENDER_OT_gis_draw_profile(_ProfileModal, bpy.types.Operator):
                                                           confirm_text=tr("Draw the trace"))
 
     def draw(self, context: Any) -> None:
-        draw_surfaces(self.layout, self.surfaces)
+        draw_surfaces(self.layout, self.surfaces, self)
 
     def execute(self, context: Any) -> set[str]:
         """Empieza el dibujo con las superficies marcadas: comprueba su CRS y su datum, abre la disposición del alzado, pone la traza y el
         texto de la barra y el modal. Nada se escribe en el proyecto."""
-        from ...reserves.surfaces import check_profile_references, profile_surfaces
+        from ...reserves.surfaces import check_profile_references
 
         project = current_project()
         if project is None:
@@ -857,7 +930,7 @@ class GEOBLENDER_OT_gis_draw_profile(_ProfileModal, bpy.types.Operator):
             return {"CANCELLED"}
         version = scene_versions.active_version() or ""
         try:
-            offered = getattr(self, "_offered", None) or profile_surfaces(project, version)
+            offered = getattr(self, "_offered", None) or offered_surfaces(project, version)
             chosen = chosen_surfaces(self.surfaces, offered)
             check_profile_references(chosen)
         except (GeoblenderError, sqlite3.Error, OSError) as exc:
@@ -866,6 +939,7 @@ class GEOBLENDER_OT_gis_draw_profile(_ProfileModal, bpy.types.Operator):
         if not chosen:
             self.report({"ERROR"}, tr("Choose at least one surface for the profile"))
             return {"CANCELLED"}
+        remember_surfaces(project, version, chosen)
         self._begin(context, project, version, chosen)
         self._status(context)
         context.window_manager.modal_handler_add(self)
@@ -1308,6 +1382,8 @@ class GEOBLENDER_OT_gis_create_profile_series(ProvenanceAwareOperator, bpy.types
     surfaces: CollectionProperty(  # type: ignore[valid-type]
         type=GEOBLENDER_PG_gis_profile_surface, name="Surfaces", description="Surfaces of the profile, with their version and status",
         options=_FIELD)
+    show_other_surfaces: BoolProperty(  # type: ignore[valid-type]
+        name="Other surfaces", description="Show the surfaces that were not marked when the dialog opened", default=False, options=_FIELD)
     step_m: StringProperty(  # type: ignore[valid-type]
         name="Sampling step (m)", description="Distance between stations of each profile (empty: the step of the finest grid chosen)",
         default="", options=_FIELD)
@@ -1317,8 +1393,6 @@ class GEOBLENDER_OT_gis_create_profile_series(ProvenanceAwareOperator, bpy.types
     def invoke(self, context: Any, event: Any) -> set[str]:
         """El diálogo: el eje de listas (la primera capa y su primera línea, propuestas), los números, las superficies (las de la versión
         activa, propuestas) y lo avanzado plegado; abajo, cuántos perfiles saldrán y los cruces (UI-24). Nada se escribe hasta crear."""
-        from ...reserves.surfaces import profile_surfaces
-
         self.provenance_dialog = True
         project = current_project()
         if project is None:
@@ -1326,7 +1400,7 @@ class GEOBLENDER_OT_gis_create_profile_series(ProvenanceAwareOperator, bpy.types
             return {"CANCELLED"}
         version = scene_versions.active_version() or ""
         try:
-            offered = profile_surfaces(project, version)
+            offered = prepare_surfaces(self, project, version)
         except (GeoblenderError, sqlite3.Error, OSError) as exc:
             self.report({"ERROR"}, error_text(exc) if isinstance(exc, GeoblenderError) else str(exc))
             return {"CANCELLED"}
@@ -1338,7 +1412,6 @@ class GEOBLENDER_OT_gis_create_profile_series(ProvenanceAwareOperator, bpy.types
             self.report({"ERROR"}, tr("There are no surfaces in the project or in the active version for a profile"))
             return {"CANCELLED"}
         self._offered = offered
-        fill_surfaces(self.surfaces, offered, version)
         if str(getattr(self, "axis_layer", "") or "") not in _CHOICES.lines:
             self.axis_layer = _CHOICES.layers[0][0]
         lines = _CHOICES.lines[str(self.axis_layer)]
@@ -1395,10 +1468,8 @@ class GEOBLENDER_OT_gis_create_profile_series(ProvenanceAwareOperator, bpy.types
         return series(ask.axis, ask.start_m, ask.spacing_m, ask.left_m, ask.right_m, longitudinal=bool(self.longitudinal))
 
     def _chosen(self) -> list[Any]:
-        from ...reserves.surfaces import profile_surfaces
-
         project = current_project()
-        offered = getattr(self, "_offered", None) or profile_surfaces(project, scene_versions.active_version() or "")
+        offered = getattr(self, "_offered", None) or offered_surfaces(project, scene_versions.active_version() or "")
         return chosen_surfaces(self.surfaces, offered)
 
     # --- El diálogo --------------------------------------------------------------------------------------------------------------
@@ -1417,7 +1488,7 @@ class GEOBLENDER_OT_gis_create_profile_series(ProvenanceAwareOperator, bpy.types
         box.prop(self, "left_m", text=tr("Half-width to the left (m)"), translate=False)
         box.prop(self, "right_m", text=tr("Half-width to the right (m)"), translate=False)
         box.prop(self, "longitudinal", text=tr("Longitudinal profile"), translate=False)
-        draw_surfaces(layout.box(), self.surfaces, compact=True)
+        draw_surfaces(layout.box(), self.surfaces, self)
         shown = bool(self.show_advanced or str(self.step_m).strip())
         fold = layout.box()
         fold.row().prop(self, "show_advanced", text=tr("Advanced"), icon="TRIA_DOWN" if shown else "TRIA_RIGHT", emboss=False,
@@ -1508,6 +1579,7 @@ class GEOBLENDER_OT_gis_create_profile_series(ProvenanceAwareOperator, bpy.types
             self.report({"ERROR"}, error_text(exc) if isinstance(exc, GeoblenderError) else str(exc))
             return {"CANCELLED"}
         undo_watch.record(UndoKind.OPERATION, op_type)
+        remember_surfaces(project, version, chosen)
         if found.crossings:
             from ...core import i18n
             from ...gis.profiles import pk_name
@@ -1789,6 +1861,7 @@ def unregister() -> None:
 
     close_all()
     vars(_CHOICES).update(vars(_Choices()))  # sin listas retenidas del proyecto (principio 8)
+    CHOSEN.clear()
     if commands.check_of(DRAW_PROFILE) is draw_check:
         commands.unregister_check(DRAW_PROFILE)
 
@@ -1797,10 +1870,11 @@ classes: tuple[type, ...] = (GEOBLENDER_OT_gis_draw_profile, GEOBLENDER_OT_gis_s
                              GEOBLENDER_OT_gis_open_saved_profile, GEOBLENDER_OT_gis_create_profile_series, GEOBLENDER_OT_gis_export_profiles)
 """T09: la herramienta; T11: guardar y abrir uno; T12: «Abrir perfil…», la serie y la exportación (las tres de Topografía ▸ Perfiles)."""
 
-__all__ = ["CACHE", "DRAW_PROFILE", "EXPORT_PROFILES", "FORMAT_ITEMS", "GEOBLENDER_OT_gis_create_profile_series", "GEOBLENDER_OT_gis_draw_profile",
-           "GEOBLENDER_OT_gis_export_profiles", "GEOBLENDER_OT_gis_open_profile", "GEOBLENDER_OT_gis_open_saved_profile",
-           "GEOBLENDER_OT_gis_save_profile", "GridCache", "LineLayer", "OPEN_PROFILE", "OPEN_SAVED_PROFILE", "SAVE_PROFILE", "TRACE", "axis_layer_items",
-           "axis_line_items", "chosen_surfaces", "classes", "close_all", "current_project", "draw_check", "draw_surfaces", "elevation_area",
-           "elevation_point", "fill_surfaces", "in_version", "line_layers", "open_layout", "open_save_dialog", "pick_tolerance_m", "plan_point",
-           "refresh_axes", "refresh_saved", "register", "restore_layout", "running_tool", "save_unavailable", "saved_items", "saved_status_text",
-           "saved_text", "section_items", "status_text", "surface_detail", "unregister", "view_ray"]
+__all__ = ["CACHE", "CHOSEN", "DRAW_PROFILE", "EXPORT_PROFILES", "FORMAT_ITEMS", "GEOBLENDER_OT_gis_create_profile_series",
+           "GEOBLENDER_OT_gis_draw_profile", "GEOBLENDER_OT_gis_export_profiles", "GEOBLENDER_OT_gis_open_profile",
+           "GEOBLENDER_OT_gis_open_saved_profile", "GEOBLENDER_OT_gis_save_profile", "GridCache", "LineLayer", "OPEN_PROFILE", "OPEN_SAVED_PROFILE",
+           "SAVE_PROFILE", "TRACE", "axis_layer_items", "axis_line_items", "chosen_surfaces", "classes", "close_all", "current_project", "draw_check",
+           "draw_surfaces", "elevation_area", "elevation_point", "fill_surfaces", "in_version", "line_layers", "offered_surfaces", "open_layout",
+           "open_save_dialog", "pick_tolerance_m", "plan_point", "prepare_surfaces", "refresh_axes", "refresh_saved", "register", "remember_surfaces",
+           "restore_layout", "running_tool", "save_unavailable", "saved_items", "saved_status_text", "saved_text", "section_items", "status_text",
+           "surface_detail", "unregister", "view_ray"]

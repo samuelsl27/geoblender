@@ -16754,6 +16754,18 @@ es = "Distancia entre estaciones en metros (0: el paso de la rejilla más fina d
 ["Surfaces of the profile"]
 es = "Superficies del perfil"
 
+["Mark the surfaces to draw in the profile"]
+es = "Marque las superficies que quiere dibujar en el perfil"
+
+["Other surfaces ({count})"]
+es = "Otras superficies ({count})"
+
+["Other surfaces"]
+es = "Otras superficies"
+
+["Show the surfaces that were not marked when the dialog opened"]
+es = "Enseñar las superficies que no estaban marcadas al abrir el diálogo"
+
 ["Draw the trace"]
 es = "Dibujar la traza"
 
@@ -17083,9 +17095,6 @@ es = "Se guarda en el proyecto; con el mismo nombre, sustituye a la guardada"
 
 ["It is saved in the version {version}; with the same name, it replaces the saved one"]
 es = "Se guarda en la versión {version}; con el mismo nombre, sustituye a la guardada"
-
-["{surface} ({detail})"]
-es = "{surface} ({detail})"
 
 ["CSV"]
 es = "CSV"

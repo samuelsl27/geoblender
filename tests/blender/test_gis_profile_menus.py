@@ -3,7 +3,8 @@
 RF-028-08, RF-028-12, RF-028-23; plan 028 §5.3 y §5.5; UI-01, UI-02, UI-04, UI-13, UI-19, UI-21, UI-24, UI-28).
 
 Un proyecto propio (200 × 200 m en celdas de 2 m) con una superficie del proyecto, ``gis_dtm_suelo``, la versión V01 con otra suya,
-``des_srf_diseno``, y una capa de líneas, ``gis_fea_ejes_serie``, con un eje recto de 160 m y otro en codo; todo inventado. En
+``des_srf_diseno``, una de nombre largo y la máscara de las restricciones de la 012 (``gis_msk``, que no es una superficie de cotas), y una
+capa de líneas, ``gis_fea_ejes_serie``, con un eje recto de 160 m y otro en codo; todo inventado. En
 ``blender -b`` se sustituyen solo la disposición «Diseño y perfil» y su segunda área (como en ``test_gis_profile_store_ui.py``); lo demás
 es de verdad (las órdenes, el almacén de ``gis.profile_store``, la procedencia y el proyecto).
 
@@ -22,8 +23,10 @@ es de verdad (las órdenes, el almacén de ``gis.profile_store``, la procedencia
   PK, y abre el elegido en el alzado.
 - RF-028-23, UI-13 (g): con el proyecto en solo lectura o la versión superada, «Serie de perfiles…» está en gris con su causa;
   exportar y abrir siguen activas; sin proyecto, todas dicen por qué.
-- UI-01, UI-28 (h): los tres diálogos caben a 1,0, 1,25 y 1,5556 y ninguna etiqueta se corta, en español y en inglés; los textos nuevos
-  están traducidos.
+- UI-01, UI-28 (h): los tres diálogos caben a 1,0, 1,25 y 1,5556 y ninguna etiqueta ni casilla se corta (tampoco el nombre largo de una
+  superficie de la serie), en español y en inglés; los textos nuevos están traducidos.
+- RF-028-02, UI-04, UI-06/08 (i; T33): la lista de la serie da el nombre para una persona de cada superficie (nunca la clave interna), sin
+  la máscara; con V01 activa, marcadas de partida las de V01 y el terreno (el único MDT del proyecto).
 
 Se ejecuta con ``tools/run_blender_tests.py``.
 """
@@ -53,6 +56,11 @@ SURFACE_OP = "core.test_profile_menus"
 VERSION_OP = "core.test_profile_menus_version"
 LAYERS_OP = "gis.test_profile_menus_layers"
 GROUND, DESIGN = "gis_dtm_suelo", "des_srf_diseno"
+LONG = "des_srf_superficie_final_restaurada_de_la_ampliacion_norte_con_los_rellenos_de_la_segunda_fase"
+MASK = "gis_msk"
+LABELS = {GROUND: "Suelo", DESIGN: "Diseno", LONG: "Superficie final restaurada de la ampliacion norte con los rellenos de la segunda fase"}
+"""El nombre para una persona de cada superficie (el legible de su dato; T33)."""
+INTERNAL = ("gis_", "des_", "res_")
 AXES = "gis_fea_ejes_serie"
 STRAIGHT = ((-80.0, -20.0), (80.0, -20.0))
 """El eje recto: 160 m hacia el este."""
@@ -130,6 +138,8 @@ class ProfileMenusTest(unittest.TestCase):
         x, y = grid.centers()
         cls.write_surface(GROUND, ground(x, y))
         cls.write_surface(DESIGN, design(x, y), version=cls.v1)
+        cls.write_surface(LONG, design(x, y) - 1.0, version=cls.v1)
+        cls.write_surface(MASK, np.ones_like(x), version=cls.v1)
         cls.write_axes()
         cls.attach(cls.project)
         cls.addClassCleanup(cls.ps.close)
@@ -152,7 +162,7 @@ class ProfileMenusTest(unittest.TestCase):
             locator = _module("core.versions.model").version_locator(locator, version.code)
         _module("gis.geotiff.writer").write_geotiff(_module("gis.raster").Raster(grid, values, crs, vertical),
                                                     Path(cls.project.root, *locator.split("/")), profile="project")
-        spec = datasets.DatasetSpec(name, "gis" if version is None else "des", "raster", datasets.Store.RASTERS, locator,
+        spec = datasets.DatasetSpec(name, name.partition("_")[0], "raster", datasets.Store.RASTERS, locator,
                                     reader=_module("gis.content").GEOTIFF.id, role="surface", crs_epsg=crs.epsg)
         handle = _module("core.provenance.operations").begin_operation(
             cls.project, SURFACE_OP if version is None else VERSION_OP, settings={"name": name}, executor="blender",
@@ -198,6 +208,7 @@ class ProfileMenusTest(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.addCleanup(self.tool.close_all)
+        self.addCleanup(self.tool.CHOSEN.clear)
         self.addCleanup(lambda: self.scene_versions.set_active(bpy.context, type(self).project, None, remember=False))
         self.reports: list[tuple[str, str]] = []
 
@@ -220,7 +231,7 @@ class ProfileMenusTest(unittest.TestCase):
         fake = self.fake(SERIES)
         self.assertEqual(fake._cls.invoke(fake, self.context, None), {"RUNNING_MODAL"}, self.reports)
         for row in fake.surfaces:
-            row.use = row.label in use
+            row.use = row.label in {LABELS[name] for name in use}
         for name, value in values.items():
             setattr(fake, name, value)
         return fake
@@ -284,7 +295,7 @@ class ProfileMenusTest(unittest.TestCase):
         self.assertEqual([(identifier, label) for identifier, label, _ in layers], [(AXES, "ejes_serie")])
         lines = fake._cls.__annotations__["axis_line"].keywords["items"](fake, self.context)
         self.assertEqual([label for _identifier, label, _ in lines], ["Eje recto", "Eje en codo"])
-        self.assertEqual([(row.label, row.use) for row in fake.surfaces], [(GROUND, True)], "sin versión activa, las del proyecto")
+        self.assertEqual([(row.label, row.use) for row in fake.surfaces], [(LABELS[GROUND], True)], "sin versión activa, las del proyecto")
         fake.axis_line = self.line_id(fake, "Eje recto")
         texts = self.drawn_layout(fake).texts()
         self.assertIn("Se crearán 17 perfiles transversales", texts)
@@ -481,10 +492,11 @@ class ProfileMenusTest(unittest.TestCase):
                     layouts = {"serie": self.drawn_layout(series), "exportar": self.drawn_layout(exporter), "abrir": self.drawn_layout(opener)}
                 for name, layout in layouts.items():
                     for item in layout.items:
-                        if item.kind != "label" or not item.text:
+                        checkbox = item.kind == "prop" and item.target == "use"
+                        if (item.kind != "label" and not checkbox) or not item.text:
                             continue
                         with self.subTest(idioma=language, escala=scale, diálogo=name, texto=item.text[:50]):
-                            self.assertLessEqual(self.labels.label_px(item.text, icon=item.icon != "NONE", scale=scale), width)
+                            self.assertLessEqual(self.labels.label_px(item.text, icon=checkbox or item.icon != "NONE", scale=scale), width)
         self.i18n.set_language("es")
         series_props = self.commands.registered_class(SERIES).__annotations__
         self.assertEqual((series_props["start_m"].keywords["name"], series_props["left_m"].keywords["name"]),
@@ -492,6 +504,59 @@ class ProfileMenusTest(unittest.TestCase):
         for idname in MENU_ORDERS:
             command = self.commands.catalog().commands[idname]
             self.assertTrue(command.label_es and command.description_es, idname)
+
+
+    # --- (i) Los nombres y lo marcado de partida (T33) -----------------------------------------------------------------------------
+
+    def test_i_the_list_names_people_read_without_the_mask_and_proposes_the_version_and_the_terrain(self) -> None:
+        """RF-028-02, UI-04, UI-06/08 (T33): con V01 activa, la lista de la serie (y la de la herramienta) da el nombre para una persona de
+        cada superficie, nunca la clave interna, y no ofrece la máscara de la 012; marcadas de partida, las de V01 y el terreno (el único MDT
+        del proyecto); su versión y su estado, en la etiqueta de su grupo, no en la casilla."""
+        self.scene_versions.set_active(bpy.context, self.project, self.v1.uid, remember=False)
+        fake = self.fake(SERIES)
+        self.assertEqual(fake._cls.invoke(fake, self.context, None), {"RUNNING_MODAL"}, self.reports)
+        self.assertEqual({(row.label, row.use) for row in fake.surfaces}, {(LABELS[GROUND], True), (LABELS[DESIGN], True), (LABELS[LONG], True)})
+        layout = self.drawn_layout(fake)
+        checkboxes = [item.text for item in layout.items if item.kind == "prop" and item.target == "use"]
+        texts = layout.texts()
+        self.assertFalse([text for text in texts if text.startswith(INTERNAL) or MASK in text], texts)
+        self.assertIn("V01 · vigente", texts)
+        self.assertFalse([text for text in checkboxes if "vigente" in text or "V01" in text], checkboxes)
+        tool = self.fake(DRAW)
+        self.assertEqual(tool._cls.invoke(tool, self.context, None), {"RUNNING_MODAL"}, self.reports)
+        self.assertEqual({row.label for row in tool.surfaces}, set(LABELS.values()))
+
+    def test_j_a_long_name_is_never_cut_and_the_unmarked_ones_fold(self) -> None:
+        """UI-01, UI-28 (T33): en la serie, el nombre largo de una superficie sale entero (partido en dos líneas alineadas con su casilla) a 1,0,
+        1,25 y 1,5556, en español y en inglés, con su versión y su estado en la etiqueta del grupo; lo que no estaba marcado al abrir el diálogo
+        va en «Otras superficies (n)», plegada."""
+        width = self.labels.dialog_width(self.tool.DIALOG_WIDTH)
+        self.scene_versions.set_active(bpy.context, self.project, self.v1.uid, remember=False)
+        for language in ("es", "en"):
+            self.i18n.set_language(language)
+            series = self.series(start_m="0", spacing_m="10", left_m="20", right_m="20")
+            series.axis_line = self.line_id(series, "Eje recto")
+            self.assertIn(LABELS[LONG], [row.label for row in series.surfaces])
+            for scale in SCALES:
+                with mock.patch.object(self.labels.compat, "ui_scale", return_value=scale):
+                    layout = self.drawn_layout(series)
+                texts = [item for item in layout.items if item.text and (item.kind == "label" or (item.kind == "prop" and item.target == "use"))]
+                for item in texts:
+                    with self.subTest(idioma=language, escala=scale, texto=item.text[:50]):
+                        self.assertLessEqual(self.labels.label_px(item.text, icon=item.kind == "prop" or item.icon != "NONE", scale=scale), width)
+                self.assertIn(LABELS[LONG], " ".join(item.text for item in texts))
+        self.i18n.set_language("es")
+        self.reports.clear()
+        fake = self.fake(SERIES)
+        self.tool.CHOSEN.clear()
+        self.tool.CHOSEN[(str(self.project.uid), self.v1.uid)] = tuple(row.uid for row in self.tool.offered_surfaces(self.project, self.v1.uid)
+                                                                       if row.name == DESIGN)
+        self.assertEqual(fake._cls.invoke(fake, self.context, None), {"RUNNING_MODAL"}, self.reports)
+        texts = self.drawn_layout(fake).texts()
+        self.assertIn("Otras superficies (2)", texts)
+        self.assertNotIn(LABELS[GROUND], texts)
+        fake.show_other_surfaces = True
+        self.assertIn(LABELS[GROUND], self.drawn_layout(fake).texts())
 
 
 if __name__ == "__main__":

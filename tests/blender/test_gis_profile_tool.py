@@ -10,8 +10,10 @@ disposición «Diseño y perfil» (``open_layout``, ``restore_layout``), su segu
 lista de superficies, la lectura por ventana, el muestreo, el alzado de ``bl.draw.profile`` y el proyecto). Los valores son **de
 prueba**, inventados.
 
-- UI-04 (a): al abrirla, la lista de las superficies con su nombre, su versión y su estado; sin versión activa, propone las del
-  proyecto. Sin ninguna elegida, no empieza y lo dice.
+- UI-04 (a): al abrirla, la lista de las superficies con su nombre para una persona (nunca la clave interna) bajo su versión y su
+  estado; sin versión activa y con dos MDT del proyecto (el terreno no se distingue), ninguna marcada y el aviso de elegir (T33). Sin
+  ninguna elegida, no empieza y lo dice.
+- UI-04 (g; T33): la última selección aceptada se recuerda en la sesión: al abrirla otra vez, marcadas las de entonces.
 - RF-028-10, P-1, P-2 (b): cada clic añade un vértice y el alzado se actualiza con el perfil muestreado en proceso (la cota del plano
   a ≤ 10⁻⁹ m, el hueco sin unir); las rejillas se leen **por ventana** (menos celdas que la rejilla entera) y se guardan por su hash
   mientras la herramienta está abierta; Retroceso quita el último; la barra de estado dice las teclas y que el perfil es provisional
@@ -55,6 +57,9 @@ HALF_M, STEP_M = 100.0, 2.0
 AXES = "gis_fea_ejes_perfil"
 AXIS = ((-60.0, -50.0), (0.0, -10.0), (50.0, 40.0))
 DRAW_PROFILE = "geoblender.gis_draw_profile"
+NAMES = ("Suelo perfil", "Techo perfil")
+"""Los nombres para una persona de las dos superficies (los de ``gis_dtm_suelo_perfil`` y ``gis_dtm_techo_perfil``; T33)."""
+INTERNAL = ("gis_", "des_", "res_")
 
 
 def _module(name: str) -> ModuleType:
@@ -215,6 +220,8 @@ class ProfileToolTest(unittest.TestCase):
             modal_handler_add=lambda op: None, invoke_props_dialog=lambda op, **options: dialogs.append(options) or {"RUNNING_MODAL"})})
         self.assertEqual(tool.invoke(context, None), {"RUNNING_MODAL"})
         self.assertEqual(len(dialogs), 1)
+        for row in tool.surfaces:
+            row.use = True
         self.assertEqual(tool.execute(self.context), {"RUNNING_MODAL"})
         return tool
 
@@ -235,18 +242,22 @@ class ProfileToolTest(unittest.TestCase):
     # --- (a) La lista de superficies ------------------------------------------------------------------------------------------------------
 
     def test_a_the_list_of_surfaces(self) -> None:
-        """UI-04: la lista con el nombre, la versión («Del proyecto») y el estado («vigente») de cada superficie; sin versión activa, las del
-        proyecto propuestas; el diálogo las enseña. Sin ninguna elegida, no empieza y lo dice, sin dibujo ni texto en la barra."""
+        """UI-04, UI-06/08 (T33): la lista con el nombre para una persona de cada superficie, nunca la clave interna, bajo su versión («Del
+        proyecto») y su estado («vigente»), dichos una vez por grupo; sin versión activa y con dos MDT del proyecto el terreno no se distingue:
+        ninguna marcada, con el aviso de elegir. Sin ninguna elegida, no empieza y lo dice, sin dibujo ni texto en la barra."""
         tool = self.operator()
         context = SimpleNamespace(**{**vars(self.context), "window_manager": SimpleNamespace(invoke_props_dialog=lambda op, **options: {"RUNNING_MODAL"})})
         self.assertEqual(tool.invoke(context, None), {"RUNNING_MODAL"})
-        self.assertEqual([row.label for row in tool.surfaces], list(self.surfaces))
+        self.assertEqual([row.label for row in tool.surfaces], list(NAMES))
         self.assertEqual({row.detail for row in tool.surfaces}, {"Del proyecto · vigente"})
-        self.assertTrue(all(row.use for row in tool.surfaces))
+        self.assertFalse(any(row.use for row in tool.surfaces), "el terreno no se distingue: ninguna marcada")
         self.tool.GEOBLENDER_OT_gis_draw_profile.draw(tool, context)
         shown = [item for item in tool.layout.items if item.kind == "prop" and item.target == "use"]
-        self.assertEqual([item.text for item in shown], list(self.surfaces))
-        self.assertIn("Del proyecto · vigente", tool.layout.texts())
+        self.assertEqual([item.text for item in shown], list(NAMES))
+        texts = tool.layout.texts()
+        self.assertEqual(texts.count("Del proyecto · vigente"), 1, texts)
+        self.assertIn("Marque las superficies que quiere dibujar en el perfil", texts)
+        self.assertFalse([text for text in texts + [item.text for item in shown] if text.startswith(INTERNAL)])
         for row in tool.surfaces:
             row.use = False
         self.assertEqual(tool.execute(self.context), {"CANCELLED"})
@@ -271,7 +282,7 @@ class ProfileToolTest(unittest.TestCase):
         self.click(tool, (40.0, -60.0))
         first = self.drawn.shown()
         self.assertIsNotNone(first)
-        self.assertEqual(first.names, self.surfaces)
+        self.assertEqual(first.names, NAMES)
         self.assertAlmostEqual(float(first.stations.s[-1]), 110.0, delta=1e-9)
         self.assertLessEqual(float(np.max(np.abs(first.z[0] - plane_a(first.stations.x, first.stations.y)))), 1e-9)
         self.assertTrue(np.isnan(first.z[1][(first.stations.x > CENTER[0] + 12.0) & (first.stations.x < CENTER[0] + 28.0)]).all())
@@ -446,8 +457,8 @@ class ProfileToolTest(unittest.TestCase):
                 second = "sin dato" if hole else magnitudes.format("length", float(plane_b(x_abs, y_abs)))
                 self.assertEqual(texts, [f"Abscisa {magnitudes.format('length', s)}",
                                          f"X {magnitudes.format('coordinate', x_abs)} · Y {magnitudes.format('coordinate', y_abs)}",
-                                         f"{self.surfaces[0]}: {magnitudes.format('length', float(plane_a(x_abs, y_abs)))}",
-                                         f"{self.surfaces[1]}: {second}"])
+                                         f"{NAMES[0]}: {magnitudes.format('length', float(plane_a(x_abs, y_abs)))}",
+                                         f"{NAMES[1]}: {second}"])
                 mark = self.tool.TRACE.mark
                 self.assertIsNotNone(mark)
                 local = georef.world_to_local(np.array([[x_abs, y_abs, float(plane_a(x_abs, y_abs))]]), georef.GeoOrigin(*(int(value) for value in self.origin)))[0]
@@ -469,6 +480,25 @@ class ProfileToolTest(unittest.TestCase):
         self.assertIsNone(self.drawn.cursor())
         self.assertIsNone(self.tool.TRACE.mark)
         self.assertEqual(self.project_print(), before)
+
+
+    # --- (g) La última selección, en la sesión (T33) -------------------------------------------------------------------------------
+
+    def test_g_the_last_choice_is_remembered_in_the_session(self) -> None:
+        """UI-04 (T33): lo marcado al aceptar la lista se recuerda en la sesión (por proyecto y versión): al abrir la herramienta otra vez,
+        marcadas las de entonces, no las propuestas."""
+        self.addCleanup(self.tool.CHOSEN.clear)
+        context = SimpleNamespace(**{**vars(self.context), "window_manager": SimpleNamespace(
+            modal_handler_add=lambda op: None, invoke_props_dialog=lambda op, **options: {"RUNNING_MODAL"})})
+        tool = self.operator()
+        self.assertEqual(tool.invoke(context, None), {"RUNNING_MODAL"})
+        for row in tool.surfaces:
+            row.use = row.label == NAMES[1]
+        self.assertEqual(tool.execute(self.context), {"RUNNING_MODAL"})
+        self.assertEqual(tool.modal(self.context, press("ESC")), {"CANCELLED"})
+        again = self.operator()
+        self.assertEqual(again.invoke(context, None), {"RUNNING_MODAL"})
+        self.assertEqual([(row.label, row.use) for row in again.surfaces], [(NAMES[0], False), (NAMES[1], True)])
 
 
 if __name__ == "__main__":

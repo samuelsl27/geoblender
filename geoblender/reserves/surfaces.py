@@ -36,10 +36,13 @@
   perfil (:class:`ProfileSurface`): las de :func:`surface_choices` (que ya da los estados de los
   destinos de la versión, ``des_dst_``) más el MDT de cada avance de la versión (``res_mdt_``, de la
   022), con su hash, su versión, su revisión, su estado y el CRS horizontal y vertical de su
-  fichero; :func:`check_profile_references` rechaza mezclar CRS o datum en un perfil.
+  fichero; :func:`check_profile_references` rechaza mezclar CRS o datum en un perfil. Solo las rejillas de **cotas**
+  (:func:`is_elevation_grid`, T33): ni la máscara de las restricciones de la 012 ni las de códigos o espesores del diseño.
+- :func:`proposed_profile_surfaces` (spec 028, T33; UI-04): las que la lista de un perfil marca de partida: las de la versión activa y el
+  terreno del que parten, si se distingue.
 
 Python puro (nivel 9); de ``design``, solo ``design.provenance`` (el prefijo de los estados de los
-destinos).
+destinos y el de las rejillas que no son cotas).
 """
 
 from __future__ import annotations
@@ -64,8 +67,9 @@ from ..core.versions.model import RevisionState, VersionError
 from ..design import provenance as design_provenance
 from ..gis.geotiff.reader import GeoTiffHeader, read_header, read_rows
 from ..gis.grid import Grid, geometry_mismatch
+from ..gis.masks import provenance as masks_provenance
 from ..gis.messages import GisError
-from ..gis.provenance import FAMILIES_BY_CODE, TIN
+from ..gis.provenance import FAMILIES_BY_CODE, PROJECT_GRID, SOURCE_GRID, TIN
 from ..gis.provenance import MODULE as GIS_MODULE
 from ..gis.store import StoreProject, project_references
 from .messages import ResError
@@ -89,9 +93,11 @@ __all__ = [
     "check_profile_references",
     "constant_source",
     "grid_source",
+    "is_elevation_grid",
     "lockstep_bands",
     "profile_surfaces",
     "propose_order",
+    "proposed_profile_surfaces",
     "surface_choices",
     "surface_source",
 ]
@@ -503,6 +509,64 @@ def _origin(name: str) -> str:
     return ORIGIN_DUMP if name.startswith(prefix) else ORIGIN_SURFACE
 
 
+_NOT_ELEVATION_PREFIXES: tuple[str, ...] = tuple(design_provenance.FAMILIES_BY_CODE[code].prefix for code in (
+    design_provenance.EXCAVATION_AREA_GRID, design_provenance.CLASSIFICATION_GRID, design_provenance.ACCESS_GRID,
+    design_provenance.STOCKPILE_THICKNESS_GRID, design_provenance.BODY_THICKNESS_GRID))
+"""El comienzo del nombre de las rejillas del diseño que no son cotas: el recinto excavable (1 o sin dato), la clasificación de una cantera (un
+código), lo alcanzable por las pistas (1 o 0) y los espesores de los acopios y de un cuerpo apoyado (m sobre su base, no una cota)."""
+_NOT_ELEVATION_NAMES = frozenset({masks_provenance.dataset_name(masks_provenance.CLASSES)})
+"""Las rejillas de un nombre por versión que no son cotas: la de clases de las restricciones de la 012 (``gis_msk``, un código por celda)."""
+_TERRAIN_PREFIXES: tuple[str, ...] = tuple(FAMILIES_BY_CODE[code].prefix for code in (PROJECT_GRID, SOURCE_GRID))
+"""Los MDT de la 006 (``gis_dtm_``, ``gis_src_``): lo que puede ser el terreno de un perfil."""
+_PROPOSED = frozenset({SurfaceStatus.CURRENT, SurfaceStatus.STALE})
+
+
+def is_elevation_grid(name: str) -> bool:
+    """Si la rejilla del dato ``name`` es de **cotas** y puede ir en un perfil (spec 028, T33; RF-028-02): no lo son la máscara de las
+    restricciones de la 012 ni las rejillas de códigos o de espesores del diseño (:data:`_NOT_ELEVATION_PREFIXES`)."""
+    return name not in _NOT_ELEVATION_NAMES and not name.startswith(_NOT_ELEVATION_PREFIXES)
+
+
+def _shared_inputs(conn: sqlite3.Connection, uids: Sequence[str]) -> frozenset[str]:
+    """Los datos que consumen **todas** las operaciones que escribieron los datos ``uids`` (``gb_dataset.operation_uid`` y las entradas de
+    ``gb_operation_io``, por su índice único); ninguno sin la tabla."""
+    if not uids or conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' "
+                                "AND name = 'gb_operation_io'").fetchone() is None:
+        return frozenset()
+    marks = ", ".join("?" for _ in uids)
+    operations = {str(uid) for (uid,) in conn.execute(
+        f"SELECT DISTINCT operation_uid FROM gb_dataset WHERE uid IN ({marks})", list(uids)) if uid}
+    shared: set[str] | None = None
+    for operation in sorted(operations):
+        consumed = {str(uid) for (uid,) in conn.execute(
+            "SELECT item_uid FROM gb_operation_io WHERE operation_uid = ? AND direction = 'in' AND item_kind = 'dataset'",
+            (operation,))}
+        shared = consumed if shared is None else shared & consumed
+    return frozenset(shared or ())
+
+
+def proposed_profile_surfaces(project: StoreProject, offered: Sequence[ProfileSurface],
+                              version_uid: str = "") -> tuple[str, ...]:
+    """Los uids de las superficies de ``offered`` (:func:`profile_surfaces`) que la lista de un perfil marca **de partida** con la versión
+    activa ``version_uid`` (spec 028, T33; RF-028-02, UI-04), en el orden de ``offered``: las vivas (vigentes u obsoletas) de esa versión y
+    **el terreno del que parten, si se distingue**: el MDT del proyecto (:data:`_TERRAIN_PREFIXES`, vigente u obsoleto) que consumen todas
+    las operaciones que las escribieron o, si no hay uno así, el único MDT del proyecto. Lo congelado, lo que falta o está bloqueado o dañado
+    no se propone. Si no hay nada que proponer, ninguna: la interfaz pide elegir. Solo lee."""
+    live = [item for item in offered if item.status in _PROPOSED]
+    own = [item for item in live if version_uid and item.version_uid == version_uid]
+    grounds = [item for item in live if not item.version_uid and item.name.startswith(_TERRAIN_PREFIXES)]
+    terrain: ProfileSurface | None = None
+    if own and grounds:
+        with project.read() as conn:
+            shared = _shared_inputs(conn, [item.uid for item in own])
+        common = [item for item in grounds if item.uid in shared]
+        terrain = common[0] if len(common) == 1 else None
+    if terrain is None and len(grounds) == 1:
+        terrain = grounds[0]
+    chosen = {item.uid for item in own} | (set() if terrain is None else {terrain.uid})
+    return tuple(item.uid for item in offered if item.uid in chosen)
+
+
 def profile_surfaces(project: StoreProject, version_uid: str = "", *,
                      catalog: CrsCatalog | None = None) -> tuple[ProfileSurface, ...]:
     """Las superficies que puede usar un perfil con la versión activa ``version_uid`` (``''``: sin
@@ -510,9 +574,10 @@ def profile_surfaces(project: StoreProject, version_uid: str = "", *,
     (las rejillas vivas del proyecto y de la versión, con los estados de los destinos del estéril
     de la versión, ``des_dst_``, y las de versión congeladas en la revisión de la que parte), y
     después el MDT de cada avance de **esa** versión (``reserves.plan_names.advance_surfaces``, con
-    su nombre legible). Lo de otra versión, las excavaciones y las diferencias de ``res`` y los
-    TIN no aparecen. Cada una con su hash, su versión, su revisión, su estado (:class:`SurfaceStatus`)
-    y el CRS horizontal y vertical de su fichero (lee solo la cabecera). Solo lee."""
+    su nombre legible). Lo de otra versión, las excavaciones y las diferencias de ``res``, los
+    TIN y las rejillas que no son cotas (:func:`is_elevation_grid`, T33) no aparecen. Cada una
+    con su hash, su versión, su revisión, su estado (:class:`SurfaceStatus`) y el CRS horizontal y
+    vertical de su fichero (lee solo la cabecera). Solo lee."""
     from . import plan_names  # aquí: plan_names → provenance → surfaces
 
     choices = surface_choices(project, version_uid=version_uid)
@@ -538,6 +603,8 @@ def profile_surfaces(project: StoreProject, version_uid: str = "", *,
         # ``SurfaceChoice``; lo vivo, con su dato, su versión, de dónde sale y su nombre legible
         listed: list[SurfaceChoice | tuple[SurfaceRef, DatasetRecord, str, str, str]] = []
         for choice in choices:
+            if not is_elevation_grid(choice.name):  # la máscara de la 012, los códigos y los espesores (T33)
+                continue
             if choice.revision_uid is not None:
                 listed.append(choice)
                 continue

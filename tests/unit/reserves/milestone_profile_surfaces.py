@@ -24,9 +24,11 @@ class ProfileSurfacesOfTheAdvancesTest(names.NamesCase):
     """RF-028-01, RF-028-02: los MDT de los avances de la 022 son superficies del perfil de su versión."""
 
     def test_a_the_mdt_of_each_advance_is_a_surface_of_its_version(self) -> None:
-        """RF-028-01 (§11): tras las de ``surface_choices`` (sin cambiar), el MDT de cada avance de V01, en el orden de sus periodos y con su nombre
-        legible; en V02, ninguno; nada vivo de otra versión."""
-        choices = surfaces.surface_choices(self.project, version_uid=self.v1.uid)
+        """RF-028-01 (§11): tras las de ``surface_choices`` (sin cambiar) que son rejillas de cotas (sin la máscara de la 012: T33), el MDT de cada
+        avance de V01, en el orden de sus periodos y con su nombre legible; en V02, ninguno; nada vivo de otra versión."""
+        listed = surfaces.surface_choices(self.project, version_uid=self.v1.uid)
+        choices = [item for item in listed if surfaces.is_elevation_grid(item.name)]
+        self.assertIn("gis_msk", {item.name for item in listed} - {item.name for item in choices})
         found = surfaces.profile_surfaces(self.project, self.v1.uid)
         self.assertEqual([(item.ref, item.uid) for item in found[:len(choices)]], [(item.ref, item.uid) for item in choices])
         advances = [item for item in found if item.origin == surfaces.ORIGIN_ADVANCE]
