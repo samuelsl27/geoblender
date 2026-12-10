@@ -1,0 +1,374 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""La herramienta de perfil, con eventos simulados (spec 028, T09; HU-028-1; RF-028-10, RF-028-25; plan 028 §5.5, P-1, P-2 y P-3;
+UI-04, UI-11, UI-14, UI-16, UI-17, UI-18).
+
+Un proyecto propio (200 × 200 m en celdas de 2 m, sin versiones) con dos superficies inventadas —un plano inclinado y otro con un
+bloque sin dato— y una capa de líneas con un eje. En ``blender -b`` no hay regiones ni se aplica un cambio de espacio de trabajo: la
+prueba sustituye solo **el rayo de la vista** bajo el ratón (``gis_profile.view_ray``), la tolerancia de elegir una línea, la
+disposición «Diseño y perfil» (``open_layout``, ``restore_layout``) y su segunda área (``elevation_area``); lo demás es de verdad (la
+lista de superficies, la lectura por ventana, el muestreo, el alzado de ``bl.draw.profile`` y el proyecto). Los valores son **de
+prueba**, inventados.
+
+- UI-04 (a): al abrirla, la lista de las superficies con su nombre, su versión y su estado; sin versión activa, propone las del
+  proyecto. Sin ninguna elegida, no empieza y lo dice.
+- RF-028-10, P-1, P-2 (b): cada clic añade un vértice y el alzado se actualiza con el perfil muestreado en proceso (la cota del plano
+  a ≤ 10⁻⁹ m, el hueco sin unir); las rejillas se leen **por ventana** (menos celdas que la rejilla entera) y se guardan por su hash
+  mientras la herramienta está abierta; Retroceso quita el último; la barra de estado dice las teclas y que el perfil es provisional
+  (UI-14). El proyecto no cambia.
+- RF-028-10 (c): ``L`` toma como traza la línea de una capa bajo el ratón; lejos de toda línea no cambia nada y lo dice.
+- RF-028-25, UI-11, UI-16, UI-17 (d): Esc, conmutar a Blender (otro espacio de trabajo o el aviso del conmutador) y cambiar de proyecto
+  quitan la traza, el alzado y el texto de la barra, vacían la caché y no escriben nada; con Esc vuelve la disposición de antes.
+- RF-028-10, UI-18 (e): Intro con una traza válida no escribe nada (guardar llega con «Guardar perfil»); la orden es la real del
+  catálogo, no la provisional.
+
+Se ejecuta con ``tools/run_blender_tests.py``.
+"""
+
+import hashlib
+import importlib
+import tempfile
+import unittest
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from typing import Any, ClassVar
+from unittest import mock
+
+import bpy
+import numpy as np
+
+from tests.blender.test_ui_dialogs import _defaults
+from tests.support import blender_ext
+from tests.support.blender_ext import module_name
+from tests.support.core_fixtures import settings_values
+from tests.support.fake_layout import operator_self
+from tests.support.trees import remove_tree
+
+REASON = "Prueba de la herramienta de perfil"
+LAYERS_TYPE = "gis.test_layers_028"
+CENTER = (523000.0, 4387000.0)
+HALF_M, STEP_M = 100.0, 2.0
+AXES = "gis_fea_ejes_perfil"
+AXIS = ((-60.0, -50.0), (0.0, -10.0), (50.0, 40.0))
+DRAW_PROFILE = "geoblender.gis_draw_profile"
+
+
+def _module(name: str) -> ModuleType:
+    return importlib.import_module(f"{module_name()}.{name}")
+
+
+def plane_a(x: Any, y: Any) -> Any:
+    """La primera superficie: un plano inclinado."""
+    return 410.0 + 0.12 * (np.asarray(x) - CENTER[0]) - 0.05 * (np.asarray(y) - CENTER[1])
+
+
+def plane_b(x: Any, y: Any) -> Any:
+    """La segunda: otro plano, con un bloque sin dato de 20 m de ancho en X."""
+    return 395.0 + 0.02 * (np.asarray(x) - CENTER[0]) + 0.03 * (np.asarray(y) - CENTER[1])
+
+
+def press(kind: str, *, at: tuple[float, float] | None = None, value: str = "PRESS") -> SimpleNamespace:
+    """Un evento simulado: ``at``, el punto relativo al centro, en planta, al que apunta el ratón (lo traduce el rayo sustituido)."""
+    return SimpleNamespace(type=kind, value=value, mouse_x=0, mouse_y=0, at=at)
+
+
+class FakeRows(list):
+    """Una colección de Blender simulada (``add`` y ``clear``)."""
+
+    def add(self) -> SimpleNamespace:
+        row = SimpleNamespace(name="", label="", detail="", use=False)
+        self.append(row)
+        return row
+
+
+class ProfileToolTest(unittest.TestCase):
+    """La extensión habilitada y un proyecto en escritura para toda la clase."""
+
+    origin: ClassVar[np.ndarray]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        blender_ext.release()
+        blender_ext.enable()
+        cls.addClassCleanup(blender_ext.release)
+        cls.addClassCleanup(blender_ext.load_file)
+        folder = Path(tempfile.mkdtemp(prefix="gb-p09-"))
+        cls.addClassCleanup(remove_tree, folder)
+        (folder / "proyectos").mkdir()
+        cls.ps = _module("bl.scene.project_session")
+        cls.session = _module("bl.ops.core_provenance")
+        cls.tool = _module("bl.ops.gis_profile")
+        cls.drawn = _module("bl.draw.profile")
+        cls.switcher = _module("bl.ui.switcher")
+        cls.gis_store = _module("gis.store")
+        cls.i18n = _module("core.i18n")
+        core_project = _module("core.project")
+        settings = core_project.ProjectSettings(**settings_values(window=(CENTER[0] - HALF_M, CENTER[1] - HALF_M, CENTER[0] + HALF_M,
+                                                                          CENTER[1] + HALF_M), grid_step_m=STEP_M))
+        cls.project = core_project.create_project(folder / "proyectos", settings, cls.ps.session(), cls.ps.userdata()).project
+        cls.addClassCleanup(cls.project.close)
+        contract = _module("core.provenance.contract")
+        contract.register_operation(contract.OperationDef(LAYERS_TYPE, "1.0", "gis", "Layers of the tests", False))
+        cls.addClassCleanup(contract.unregister_operation, LAYERS_TYPE)
+        grid = _module("gis.grid").project_grid(cls.project.record.window, STEP_M)
+        x, y = grid.centers()
+        second = plane_b(x, y)
+        second[:, (x[0] >= CENTER[0] + 10.0) & (x[0] < CENTER[0] + 30.0)] = np.nan
+        cls.surfaces = (cls.write_grid("suelo perfil", plane_a(x, y)), cls.write_grid("techo perfil", second))
+        cls.write_layer()
+        cls.ps.attach(cls.project)
+        cls.addClassCleanup(cls.ps.close)
+        for _ in range(2000):  # la comprobación de apertura (sin temporizadores en blender -b)
+            if cls.session.check_tick() is None:
+                break
+        georef = _module("bl.scene.georef").project_georeference()
+        cls.origin = np.array(georef.origin, dtype=np.float64)
+
+    @classmethod
+    def write_grid(cls, name: str, values: np.ndarray) -> str:
+        record = cls.project.record
+        grid = _module("gis.grid").project_grid(record.window, float(record.grid_step_m))
+        crs, vertical = cls.gis_store.project_references(cls.project)
+        handle = _module("core.provenance.operations").begin_operation(cls.project, _module("gis.provenance").RESAMPLE, settings={"nombre": name},
+                                                                       executor="blender")
+        library, library_version = _module("gis.crs").crs_library()
+        with cls.gis_store.ResultWriter(cls.project, handle) as out:
+            out.raster(name, _module("gis.raster").Raster(grid, values, crs, vertical))
+            records = out.commit(software={library: library_version}, message=REASON)
+        return str(records[0].name)
+
+    @classmethod
+    def write_layer(cls) -> None:
+        """La capa ``gis_fea_ejes_perfil`` con una línea, «Eje norte» (como la deja la 006)."""
+        vector, datasets, builtin = _module("gis.vector"), _module("core.datasets"), _module("core.content.builtin")
+        srs = int(cls.project.record.crs_epsg)
+        columns = (vector.FieldColumn("nombre", "nombre", "TEXT"),)
+        line = np.asarray(AXIS, dtype=np.float64) + np.asarray(CENTER)
+        layer = vector.FeatureLayer("line", (1,), (((line,),),), columns, {"nombre": ("Eje norte",)})
+        rows = cls.gis_store.feature_rows(layer, srs)
+        handle = _module("core.provenance.operations").begin_operation(cls.project, LAYERS_TYPE, settings={"name": AXES}, executor="blender")
+        with cls.project.write_transaction() as conn:
+            conn.execute(f'CREATE TABLE "{AXES}" (fid INTEGER PRIMARY KEY NOT NULL, geom {layer.geometry_type}, "nombre" TEXT)')
+            conn.execute("INSERT INTO gpkg_contents (table_name, data_type, identifier, description, srs_id) VALUES (?, 'features', ?, '', ?)", (AXES, AXES, srs))
+            conn.execute("INSERT INTO gpkg_geometry_columns (table_name, column_name, geometry_type_name, srs_id, z, m) VALUES (?, 'geom', ?, ?, 0, 0)",
+                         (AXES, layer.geometry_type, srs))
+            conn.executemany(f'INSERT INTO "{AXES}" VALUES (?, ?, ?)', rows)
+            handle.complete(conn, outputs=(datasets.DatasetSpec(AXES, "gis", "vector", datasets.Store.GPKG, AXES, reader=builtin.GPKG_LAYER.id, role="features",
+                                                                crs_epsg=srs, input_uid=None, immutable=False),), message="Capa de prueba del perfil")
+
+    def setUp(self) -> None:
+        self.addCleanup(self.i18n.set_language, self.i18n.language())
+        self.i18n.set_language("es")
+        self.status: list[Any] = []
+        self.workspace = SimpleNamespace(name="Geoblender · Diseño y perfil", status_text_set=self.status.append)
+        self.context = SimpleNamespace(scene=bpy.context.scene, evaluated_depsgraph_get=bpy.context.evaluated_depsgraph_get, workspace=self.workspace,
+                                       window=None, window_manager=SimpleNamespace(modal_handler_add=lambda op: None))
+        self.area = SimpleNamespace(as_pointer=lambda: 90909, tag_redraw=lambda: None, type="VIEW_3D", regions=())
+        self.restored: list[str] = []
+        patches = {
+            "view_ray": mock.patch.object(self.tool, "view_ray", side_effect=self.ray),
+            "pick_tolerance_m": mock.patch.object(self.tool, "pick_tolerance_m", return_value=5.0),
+            "open_layout": mock.patch.object(self.tool, "open_layout", return_value=(self.workspace.name, "Principal")),
+            "elevation_area": mock.patch.object(self.tool, "elevation_area", return_value=self.area),
+            "restore_layout": mock.patch.object(self.tool, "restore_layout", side_effect=lambda context, name: self.restored.append(name)),
+        }
+        for patcher in patches.values():
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.addCleanup(self.tool.close_all)
+        self.reports: list[tuple[str, str]] = []
+
+    def ray(self, _context: Any, event: Any, _skip: int = 0) -> Any:
+        """El rayo vertical de la vista en planta que pasa por el punto ``event.at`` (relativo al centro, en locales), desde arriba."""
+        if event.at is None:
+            return None
+        x, y = (np.asarray(event.at, dtype=np.float64) + np.asarray(CENTER) - self.origin[:2]).tolist()
+        return (x, y, 2000.0 - self.origin[2]), (0.0, 0.0, -1.0)
+
+    def operator(self, **values: Any) -> Any:
+        cls = self.tool.GEOBLENDER_OT_gis_draw_profile
+        found = operator_self(cls, report=lambda kind, text: self.reports.append((next(iter(kind)), text)), bl_idname=cls.bl_idname,
+                              **{**_defaults(cls), **values})
+        found.surfaces = FakeRows()
+        return found
+
+    def start(self) -> Any:
+        """La orden abierta: la lista propuesta (``invoke``, con el diálogo sustituido) y, al aceptarla, el modal (``execute``)."""
+        tool = self.operator()
+        dialogs: list[Any] = []
+        context = SimpleNamespace(**{**vars(self.context), "window_manager": SimpleNamespace(
+            modal_handler_add=lambda op: None, invoke_props_dialog=lambda op, **options: dialogs.append(options) or {"RUNNING_MODAL"})})
+        self.assertEqual(tool.invoke(context, None), {"RUNNING_MODAL"})
+        self.assertEqual(len(dialogs), 1)
+        self.assertEqual(tool.execute(self.context), {"RUNNING_MODAL"})
+        return tool
+
+    def project_print(self) -> tuple[Any, ...]:
+        """Lo que el proyecto tiene: el hash de cada fichero (el GeoPackage incluido) y los registros de la procedencia."""
+        files = {}
+        for path in sorted(Path(self.project.root).rglob("*")):
+            if path.is_file() and not path.name.endswith(("-journal", "-wal", "-shm")):
+                files[str(path.relative_to(self.project.root))] = hashlib.sha256(path.read_bytes()).hexdigest()
+        with self.project.read() as conn:
+            counts = tuple(int(conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]) for table in ("gb_operation", "gb_dataset"))
+        return (files, counts)
+
+    def click(self, tool: Any, *points: tuple[float, float]) -> None:
+        for at in points:
+            self.assertEqual(tool.modal(self.context, press("LEFTMOUSE", at=at)), {"RUNNING_MODAL"})
+
+    # --- (a) La lista de superficies ------------------------------------------------------------------------------------------------------
+
+    def test_a_the_list_of_surfaces(self) -> None:
+        """UI-04: la lista con el nombre, la versión («Del proyecto») y el estado («vigente») de cada superficie; sin versión activa, las del
+        proyecto propuestas; el diálogo las enseña. Sin ninguna elegida, no empieza y lo dice, sin dibujo ni texto en la barra."""
+        tool = self.operator()
+        context = SimpleNamespace(**{**vars(self.context), "window_manager": SimpleNamespace(invoke_props_dialog=lambda op, **options: {"RUNNING_MODAL"})})
+        self.assertEqual(tool.invoke(context, None), {"RUNNING_MODAL"})
+        self.assertEqual([row.label for row in tool.surfaces], list(self.surfaces))
+        self.assertEqual({row.detail for row in tool.surfaces}, {"Del proyecto · vigente"})
+        self.assertTrue(all(row.use for row in tool.surfaces))
+        self.tool.GEOBLENDER_OT_gis_draw_profile.draw(tool, context)
+        shown = [item for item in tool.layout.items if item.kind == "prop" and item.target == "use"]
+        self.assertEqual([item.text for item in shown], list(self.surfaces))
+        self.assertIn("Del proyecto · vigente", tool.layout.texts())
+        for row in tool.surfaces:
+            row.use = False
+        self.assertEqual(tool.execute(self.context), {"CANCELLED"})
+        self.assertIn("al menos una superficie", self.reports[-1][1])
+        self.assertFalse(self.tool.TRACE.active)
+        self.assertIsNone(self.drawn.shown())
+
+    # --- (b) Los clics, el alzado y la caché ----------------------------------------------------------------------------------------------
+
+    def test_b_each_vertex_updates_the_elevation_from_windows_cached_by_hash(self) -> None:
+        """RF-028-10, P-1, P-2, UI-14: cada clic añade un vértice y el alzado (en su área) se actualiza con el perfil muestreado en proceso:
+        las cotas del plano a ≤ 10⁻⁹ m en cada estación, el hueco de la segunda sin cota; las rejillas, leídas por ventana y guardadas por
+        su hash; Retroceso quita el último. La barra dice que el perfil es provisional y las teclas. Nada cambia en el proyecto."""
+        before = self.project_print()
+        tool = self.start()
+        self.assertTrue(self.tool.TRACE.active)
+        self.assertIn("Esc: cancelar", self.status[-1])
+        self.assertIn("L:", self.status[-1])
+        self.assertIn("sin guardar", self.status[-1])
+        self.click(tool, (-70.0, -60.0))
+        self.assertIsNone(self.drawn.shown())  # con un vértice no hay perfil
+        self.click(tool, (40.0, -60.0))
+        first = self.drawn.shown()
+        self.assertIsNotNone(first)
+        self.assertEqual(first.names, self.surfaces)
+        self.assertAlmostEqual(float(first.stations.s[-1]), 110.0, delta=1e-9)
+        self.assertLessEqual(float(np.max(np.abs(first.z[0] - plane_a(first.stations.x, first.stations.y)))), 1e-9)
+        self.assertTrue(np.isnan(first.z[1][(first.stations.x > CENTER[0] + 12.0) & (first.stations.x < CENTER[0] + 28.0)]).all())
+        self.assertTrue(first.holes[1])
+        self.assertEqual(self.drawn._STATE.note, "Perfil provisional (sin guardar)")  # UI-14: en el alzado
+        self.click(tool, (40.0, 50.0))
+        third = self.drawn.shown()
+        self.assertAlmostEqual(float(third.stations.s[-1]), 220.0, delta=1e-9)
+        self.assertLessEqual(float(np.max(np.abs(third.z[0] - plane_a(third.stations.x, third.stations.y)))), 1e-9)
+        self.assertIn("3 vértices", self.status[-1])
+        self.assertIn("220,00 m", self.status[-1])
+        cached = self.tool.CACHE.entries()
+        self.assertEqual(len(cached), 2)
+        full = (HALF_M * 2 / STEP_M) ** 2
+        for raster in cached:
+            self.assertLess(raster.grid.ncols * raster.grid.nrows, full)  # por ventana, no la rejilla entera
+        tool.modal(self.context, press("BACK_SPACE"))
+        again = self.drawn.shown()
+        self.assertAlmostEqual(float(again.stations.s[-1]), 110.0, delta=1e-9)
+        self.assertTrue(np.array_equal(again.z, first.z, equal_nan=True))
+        self.assertEqual(tool.modal(self.context, press("MIDDLEMOUSE")), {"PASS_THROUGH"})  # orbitar y encuadrar siguen
+        self.assertEqual(tool.modal(self.context, press("LEFTMOUSE", value="RELEASE")), {"PASS_THROUGH"})
+        self.assertEqual(len(tool._points), 2)
+        tool.modal(self.context, press("BACK_SPACE"))
+        self.assertIsNone(self.drawn.shown())  # un vértice: sin perfil
+        self.assertEqual(tool.modal(self.context, press("ESC")), {"CANCELLED"})
+        self.assertEqual(self.project_print(), before)
+
+    # --- (c) La línea de una capa ---------------------------------------------------------------------------------------------------------
+
+    def test_c_l_takes_the_line_of_a_layer(self) -> None:
+        """RF-028-10: ``L`` con el ratón junto a la línea de una capa la toma como traza (sus vértices, su capa y su número); lejos de toda
+        línea, nada cambia y lo dice. Un clic después la convierte en una traza dibujada."""
+        before = self.project_print()
+        tool = self.start()
+        self.click(tool, (-90.0, 90.0))
+        self.assertEqual(tool.modal(self.context, press("L", at=(80.0, -80.0))), {"RUNNING_MODAL"})
+        self.assertIn("ninguna línea", self.status[-1])
+        self.assertEqual(len(tool._points), 1)
+        self.assertEqual(tool.modal(self.context, press("L", at=(-1.0, -9.0))), {"RUNNING_MODAL"})
+        line = np.asarray(AXIS) + np.asarray(CENTER)
+        self.assertTrue(np.array_equal(np.array(tool._points), line))
+        self.assertEqual(tool._source, (AXES, 1))
+        shown = self.drawn.shown()
+        length = float(np.sum(np.hypot(*np.diff(line, axis=0).T)))
+        self.assertAlmostEqual(float(shown.stations.s[-1]), length, delta=1e-9)
+        self.assertIn("Eje norte", self.status[-1])
+        self.click(tool, (60.0, 60.0))
+        self.assertIsNone(tool._source)
+        self.assertEqual(len(tool._points), 4)
+        tool.modal(self.context, press("ESC"))
+        self.assertEqual(self.project_print(), before)
+
+    # --- (d) Cancelar, conmutar y cambiar de proyecto -------------------------------------------------------------------------------------
+
+    def test_d_cancel_and_switch_leave_nothing(self) -> None:
+        """RF-028-25, UI-11, UI-16, UI-17: Esc, otro espacio de trabajo (conmutar con Ctrl+F10), el aviso del conmutador y otro proyecto
+        quitan la traza, el alzado y el texto de la barra, vacían la caché (sin memoria retenida) y no escriben nada; con Esc vuelve la
+        disposición de antes, y al conmutar no se toca."""
+        before = self.project_print()
+        for how in ("esc", "switch", "hook", "project"):
+            with self.subTest(como=how):
+                del self.restored[:]
+                tool = self.start()
+                self.click(tool, (-50.0, 0.0), (50.0, 10.0))
+                self.assertIsNotNone(self.drawn.shown())
+                self.assertTrue(self.drawn.drawing())
+                self.assertEqual(len(self.tool.CACHE), 2)
+                if how == "esc":
+                    result = tool.modal(self.context, press("ESC"))
+                elif how == "switch":
+                    switched = SimpleNamespace(**{**vars(self.context), "workspace": SimpleNamespace(name="Layout", status_text_set=self.status.append)})
+                    result = tool.modal(switched, press("MOUSEMOVE"))
+                elif how == "hook":
+                    for hook in self.switcher.blender_hooks():
+                        hook()
+                    self.assertFalse(self.drawn.drawing())  # en el acto, sin esperar a otro evento
+                    result = tool.modal(self.context, press("MOUSEMOVE"))
+                else:
+                    with mock.patch.object(self.tool, "current_project", return_value=object()):
+                        result = tool.modal(self.context, press("MOUSEMOVE"))
+                self.assertEqual(result, {"CANCELLED"})
+                self.assertEqual(self.restored, ["Principal"] if how == "esc" else [])
+                self.assertFalse(self.tool.TRACE.active)
+                self.assertIsNone(self.drawn.shown())
+                self.assertFalse(self.drawn.drawing())
+                self.assertIsNone(self.status[-1])
+                self.assertEqual(len(self.tool.CACHE), 0)
+                self.assertEqual(self.switcher.blender_hooks().count(tool._hook), 0)
+                self.assertEqual(self.project_print(), before)
+
+    # --- (e) Intro y la orden -------------------------------------------------------------------------------------------------------------
+
+    def test_e_enter_writes_nothing_and_the_order_is_real(self) -> None:
+        """RF-028-10, UI-18: Intro con una traza válida no escribe nada en el proyecto (guardar es de «Guardar perfil») y la herramienta sigue;
+        con un solo vértice lo dice. La orden es la real del catálogo (no la provisional), con su nombre y disponible con el proyecto abierto."""
+        before = self.project_print()
+        tool = self.start()
+        self.click(tool, (-30.0, 0.0))
+        self.assertEqual(tool.modal(self.context, press("RET")), {"RUNNING_MODAL"})
+        self.assertIn("dos vértices", self.status[-1])
+        self.click(tool, (30.0, 20.0))
+        self.assertEqual(tool.modal(self.context, press("RET")), {"RUNNING_MODAL"})
+        self.assertIsNotNone(self.drawn.shown())
+        self.assertEqual(self.project_print(), before)
+        tool.modal(self.context, press("ESC"))
+        commands = _module("bl.ui.commands")
+        cls = commands.registered_class(DRAW_PROFILE)
+        self.assertIs(cls, self.tool.GEOBLENDER_OT_gis_draw_profile)
+        self.assertFalse(commands.is_provisional(cls))
+        self.assertEqual(cls.bl_label, "Perfil de superficies")  # el texto del catálogo, en el idioma activo
+        self.assertTrue(bpy.ops.geoblender.gis_draw_profile.poll())
+
+
+if __name__ == "__main__":
+    unittest.main()

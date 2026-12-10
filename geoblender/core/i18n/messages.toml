@@ -16734,3 +16734,79 @@ es = "H = V (sin exageración vertical)"
 
 ["Vertical exaggeration ×{factor}"]
 es = "Exageración vertical ×{factor}"
+
+# Spec 028, T09: la herramienta de perfil (bl/ops/gis_profile.py).
+["Profile of the surfaces along a polyline: choose the surfaces, click in plan to add vertices (L takes the line of a layer, Backspace removes the last) and see the elevation in the second view of «Design and profile»; Esc closes it without saving anything"]
+es = "Perfil de las superficies a lo largo de una polilínea: elija las superficies, haga clic en planta para añadir vértices (L toma la línea de una capa, Retroceso quita el último) y vea el alzado en la segunda vista de «Diseño y perfil»; Esc la cierra sin guardar nada"
+
+["Use"]
+es = "Usar"
+
+["Draw this surface in the profile"]
+es = "Dibujar esta superficie en el perfil"
+
+["Surfaces of the profile, with their version and status"]
+es = "Superficies del perfil, con su versión y su estado"
+
+["Distance between stations in metres (0: the step of the finest grid chosen)"]
+es = "Distancia entre estaciones en metros (0: el paso de la rejilla más fina de las elegidas)"
+
+["Surfaces of the profile"]
+es = "Superficies del perfil"
+
+["Draw the trace"]
+es = "Dibujar la traza"
+
+["{version} · {status}"]
+es = "{version} · {status}"
+
+["current"]
+es = "vigente"
+
+["stale"]
+es = "obsoleta"
+
+["missing"]
+es = "falta"
+
+["blocked"]
+es = "bloqueada"
+
+["damaged"]
+es = "dañada"
+
+["There are no surfaces in the project or in the active version for a profile"]
+es = "No hay superficies del proyecto ni de la versión activa para un perfil"
+
+["Choose at least one surface for the profile"]
+es = "Elija al menos una superficie para el perfil"
+
+["Click: add a vertex · L: take the line of a layer under the mouse · Backspace: remove the last · Enter: save · Esc: cancel"]
+es = "Clic: añadir un vértice · L: tomar la línea de una capa bajo el ratón · Retroceso: quitar el último · Intro: guardar · Esc: cancelar"
+
+["Provisional profile (not saved): {vertices} vertices, {length}"]
+es = "Perfil provisional (sin guardar): {vertices} vértices, {length}"
+
+["Provisional profile (not saved)"]
+es = "Perfil provisional (sin guardar)"
+
+["line «{line}» of «{layer}»"]
+es = "línea «{line}» de «{layer}»"
+
+["There is no line of a layer under the mouse: point at one and press L"]
+es = "No hay ninguna línea de una capa bajo el ratón: apunte a una y pulse L"
+
+["Drawn trace"]
+es = "Traza dibujada"
+
+["A profile needs at least two vertices"]
+es = "Un perfil necesita al menos dos vértices"
+
+["The trace is not valid: change it before saving"]
+es = "La traza no vale: cámbiela antes de guardar"
+
+["Saving the profile is not available yet: Esc discards it"]
+es = "Guardar el perfil aún no está disponible: Esc lo descarta"
+
+["Profile closed: nothing has been saved"]
+es = "Perfil cerrado: no se ha guardado nada"

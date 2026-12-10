@@ -264,11 +264,11 @@ def _frame(profile: Profile, frame: Sequence[float] | None) -> tuple[float, floa
 
 def build(profile: Profile, size: Sequence[float], *, measure: Callable[[str], float], exaggeration: float = 1.0,
           scale: float = 1.0, insets: Sequence[float] = (0.0, 0.0, 0.0, 0.0),
-          frame: Sequence[float] | None = None) -> Elevation:
+          frame: Sequence[float] | None = None, note: str = "") -> Elevation:
     """El alzado de ``profile`` en una región de ``size`` (ancho, alto) px, sin la parte que tapan otras regiones (``insets``:
     izquierda, abajo, derecha, arriba), a la escala de la interfaz ``scale`` y con la exageración vertical ``exaggeration`` (1:
     H = V). ``measure`` da el ancho en px de un texto a esa escala. ``frame`` (``s0, s1, z_bot, z_top``) es el encuadre; sin él, el
-    perfil entero. Solo usa las abscisas y las cotas del perfil (nunca X ni Y) y no lo modifica. Una exageración, una escala o un
+    perfil entero. ``note``, si lo hay, va en la primera fila de la leyenda (el perfil sin guardar de la herramienta, UI-14; T09). Solo usa las abscisas y las cotas del perfil (nunca X ni Y) y no lo modifica. Una exageración, una escala o un
     encuadre imposibles, ``ValueError``."""
     e = _positive("la exageración vertical", exaggeration)
     scale = _positive("la escala de la interfaz", scale)
@@ -285,8 +285,9 @@ def build(profile: Profile, size: Sequence[float], *, measure: Callable[[str], f
     # izquierda; los nombres de las superficies a la derecha.
     exaggeration_text = _exaggeration_text(e)
     sample, gap = SAMPLE_PX * scale, LABEL_GAP_PX * scale
-    legend_w = max([measure(exaggeration_text)] + [sample + gap + measure(name) for name in names])
-    legend_h = (1 + len(names)) * row
+    heads = (note, exaggeration_text) if note else (exaggeration_text,)
+    legend_w = max([measure(text) for text in heads] + [sample + gap + measure(name) for name in names])
+    legend_h = (len(heads) + len(names)) * row
     z_span = max(z_top - z_bot, 0.0)
     z_lo, z_hi = z_bot - z_span - 1.0, z_top + z_span + 1.0
     left = (max(measure(magnitudes.format("length", value)) for value in (z_lo, z_hi)) + tick + 2.0 * pad
@@ -400,9 +401,10 @@ def build(profile: Profile, size: Sequence[float], *, measure: Callable[[str], f
     lx1, ly1 = inner[2] - pad, inner[3] - pad
     lx0 = max(lx1 - legend_w, inner[0] + pad)
     items.append(Box(lx0 - pad / 2.0, ly1 - legend_h - pad / 2.0, lx1 + pad / 2.0, ly1 + pad / 2.0, PANEL))
-    items.append(Text(lx0, ly1 - row + baseline, exaggeration_text, TEXT_COLOR))
+    for index, text in enumerate(heads):
+        items.append(Text(lx0, ly1 - (index + 1) * row + baseline, text, TEXT_COLOR))
     for index, name in enumerate(names):
-        low = ly1 - (index + 2) * row
+        low = ly1 - (index + 1 + len(heads)) * row
         middle = low + row / 2.0
         pattern = DASHES[strokes[index]]
         dashes = None if pattern is None else tuple(part * scale for part in pattern)
@@ -424,6 +426,7 @@ class _State:
         self.area = 0
         self.exaggeration = 1.0
         self.frame: tuple[float, ...] | None = None
+        self.note = ""
         self.serial = 0
         self.key: tuple[Any, ...] | None = None
         self.built: Elevation | None = None
@@ -456,13 +459,14 @@ def _redraw(pointer: int) -> None:
                 area.tag_redraw()
 
 
-def show(profile: Profile, area: Any, *, exaggeration: float = 1.0, frame: Sequence[float] | None = None) -> None:
+def show(profile: Profile, area: Any, *, exaggeration: float = 1.0, frame: Sequence[float] | None = None, note: str = "") -> None:
     """Dibuja el alzado de ``profile`` en ``area`` (una Vista 3D: la segunda de «Diseño y perfil») con la exageración vertical
-    ``exaggeration`` y el encuadre ``frame`` (por defecto, el perfil entero); sustituye al que hubiera. Pone el manejador si no
-    estaba. Una exageración que no es positiva y finita, ``ValueError`` sin cambiar nada."""
+    ``exaggeration``, el encuadre ``frame`` (por defecto, el perfil entero) y ``note`` en la leyenda (:func:`build`); sustituye al
+    que hubiera. Pone el manejador si no estaba. Una exageración que no es positiva y finita, ``ValueError`` sin cambiar nada."""
     e = _positive("la exageración vertical", exaggeration)
     framed = None if frame is None else tuple(float(value) for value in frame)
     _STATE.profile, _STATE.area, _STATE.exaggeration, _STATE.frame = profile, int(area.as_pointer()), e, framed
+    _STATE.note = str(note)
     _STATE.serial += 1
     _STATE.key, _STATE.built, _STATE.failed = None, None, False
     if _STATE.handle is None:
@@ -476,7 +480,7 @@ def hide() -> None:
     if handle is not None:
         bpy.types.SpaceView3D.draw_handler_remove(handle, "WINDOW")
     pointer = _STATE.area
-    _STATE.profile, _STATE.area, _STATE.frame, _STATE.key, _STATE.built = None, 0, None, None, None
+    _STATE.profile, _STATE.area, _STATE.frame, _STATE.key, _STATE.built, _STATE.note = None, 0, None, None, None, ""
     if handle is not None and pointer:
         try:
             _redraw(pointer)
@@ -499,7 +503,7 @@ def paint_region(area: Any, region: Any, *, scale: float) -> Elevation | None:
     if _STATE.key != key or _STATE.built is None:
         blf.size(FONT_ID, FONT_PX * scale)
         _STATE.built = build(profile, size, measure=_measure, exaggeration=_STATE.exaggeration, scale=scale, insets=insets,
-                             frame=_STATE.frame)
+                             frame=_STATE.frame, note=_STATE.note)
         _STATE.key = key
     dh_overlay.paint(_STATE.built.items, size, scale=scale)
     return _STATE.built

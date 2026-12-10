@@ -24,6 +24,10 @@ float64.
 - :func:`area_between` (RF-028-14, P3): el área (m²) de una superficie del perfil por encima y por debajo de otra, por trapecios
   entre estaciones consecutivas, partiendo el tramo en el cruce exacto si la diferencia cambia de signo dentro de él; los tramos
   donde a una de las dos le falta la cota no se integran (RF-028-04: los huecos no se unen).
+
+- Lo que pide la herramienta de perfil (spec 028, T09; RF-028-10; A2 y P-2): :func:`trace_window`, las filas y columnas de una
+  rejilla que cubren la caja de la traza más una celda (lo que ``bl`` lee por ventana; la bilineal no necesita más), y
+  :func:`nearest_line`, la línea más cercana a un punto dentro de una tolerancia (la tecla ``L``).
 """
 
 from __future__ import annotations
@@ -36,6 +40,7 @@ import numpy as np
 
 from ..core.georef import Window
 from ..core.i18n import format_number
+from .grid import Grid
 from .messages import GisError, render
 from .raster import Raster, sample
 from .reports import Rejection
@@ -49,10 +54,12 @@ __all__ = [
     "Transversal",
     "VERTEX_TOL_M",
     "area_between",
+    "nearest_line",
     "pk_name",
     "sample_profile",
     "series",
     "stations",
+    "trace_window",
     "validate_trace",
 ]
 
@@ -446,3 +453,58 @@ def series(axis: np.ndarray, start_m: float, step_m: float, left_m: float, right
     found = tuple(Transversal(pk_name(float(pk)), float(pk), traces[n].copy(), tangents[n].copy())
                   for n, pk in enumerate(pks))
     return Series(found, points.copy() if longitudinal else None, _crossings(pks, traces), total)
+
+
+# --- Lo que pide la herramienta de perfil (spec 028, T09; RF-028-10; A2 y P-2) ----------------------------------------------------
+
+
+def trace_window(grid: Grid, low: Sequence[float], high: Sequence[float], *, margin: int = 1) -> tuple[slice, slice]:
+    """Las filas y las columnas de ``grid`` (``slice`` sin paso, fila 0 al norte) de las celdas que tocan la caja absoluta de ``low``
+    (X e Y mínimas) a ``high`` (máximas), más ``margin`` celdas a cada lado, recortadas a la rejilla: lo que se lee por ventana para
+    muestrear la traza (con una celda más, la bilineal de cada estación tiene sus cuatro centros). Una caja fuera de la rejilla da la
+    celda más cercana (nunca una ventana vacía: lo de fuera se muestrea como NaN). Una caja o un margen imposibles, ``ValueError``."""
+    west, south, east, north = (float(value) for value in (*low[:2], *high[:2]))
+    if not all(math.isfinite(value) for value in (west, south, east, north)) or east < west or north < south:
+        raise ValueError(f"la caja de la traza va de su mínimo a su máximo, finitos, no de {(west, south)!r} a {(east, north)!r}")
+    if isinstance(margin, bool) or not isinstance(margin, int) or margin < 0:
+        raise ValueError(f"el margen de la ventana es un número de celdas no negativo, no {margin!r}")
+
+    def span(start: float, stop: float, size: int) -> slice:
+        first = math.floor(start) - margin
+        last = math.floor(stop) + 1 + margin
+        first, last = max(first, 0), min(last, size)
+        if first >= last:  # entera fuera: la celda más cercana
+            first = min(max(first, 0), size - 1)
+            last = first + 1
+        return slice(first, last)
+
+    cols = span((west - grid.west) / grid.dx, (east - grid.west) / grid.dx, grid.ncols)
+    rows = span((grid.north - north) / grid.dy, (grid.north - south) / grid.dy, grid.nrows)
+    return rows, cols
+
+
+def nearest_line(lines: Sequence[np.ndarray], point: Sequence[float], tolerance_m: float) -> int | None:
+    """El índice en ``lines`` (polilíneas ``(k, 2)`` absolutas, ``k`` ≥ 1) de la más cercana en planta a ``point`` (X e Y) si está a
+    ``tolerance_m`` o menos (la distancia a sus tramos o, con un solo vértice, a él); con dos igual de cerca, la primera; ``None`` si
+    ninguna lo está o no hay líneas. Una tolerancia que no es positiva y finita, ``ValueError``."""
+    tolerance = float(tolerance_m)
+    if not math.isfinite(tolerance) or tolerance <= 0.0:
+        raise ValueError(f"la tolerancia es positiva y finita, no {tolerance_m!r}")
+    p = np.asarray(point, dtype=np.float64)[:2]
+    best: tuple[float, int] | None = None
+    for index, line in enumerate(lines):
+        points = _points(line)
+        if not len(points):
+            continue
+        a, b = points[:-1], points[1:]
+        if not len(a):
+            distance = float(np.hypot(*(points[0] - p)))
+        else:
+            d = b - a
+            length2 = np.einsum("ij,ij->i", d, d)
+            t = np.where(length2 > 0.0, np.einsum("ij,ij->i", p - a, d) / np.where(length2 > 0.0, length2, 1.0), 0.0)
+            closest = a + np.clip(t, 0.0, 1.0)[:, None] * d
+            distance = float(np.min(np.hypot(closest[:, 0] - p[0], closest[:, 1] - p[1])))
+        if distance <= tolerance and (best is None or distance < best[0]):
+            best = (distance, index)
+    return None if best is None else best[1]

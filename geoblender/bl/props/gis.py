@@ -14,6 +14,11 @@ cada fila).
 exporta (``selected``). Desde un guion, ``items=[{"name": "gis_pts_taludes", "selected":
 True}, …]``.
 
+:class:`GEOBLENDER_PG_gis_profile_surface` es una fila de la lista de «Perfil de superficies»
+(``geoblender.gis_draw_profile``, spec 028, T09; UI-04): una superficie que se ofrece al perfil
+(el uid de su dato, ``name``), lo que la lista dice de ella, ya traducido (``label``, su nombre;
+``detail``, su versión y su estado) y si se dibuja (``use``).
+
 No se anima (``options=set()``).
 """
 
@@ -22,7 +27,7 @@ from __future__ import annotations
 from types import MappingProxyType
 
 import bpy
-from bpy.props import BoolProperty, EnumProperty, IntProperty
+from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
 
 NOT_IMPORTED = "NONE"
 COLUMN_ROLE_ITEMS = [
@@ -63,5 +68,16 @@ class GEOBLENDER_PG_gis_export_item(bpy.types.PropertyGroup):
     )
 
 
-classes: tuple[type, ...] = (GEOBLENDER_PG_gis_column, GEOBLENDER_PG_gis_export_item)
+class GEOBLENDER_PG_gis_profile_surface(bpy.types.PropertyGroup):
+    """Una superficie que se ofrece a un perfil y si se dibuja (spec 028, T09; RF-028-01, RF-028-02)."""
+
+    label: StringProperty(default="", options=_STATIC)  # type: ignore[valid-type]
+    detail: StringProperty(default="", options=_STATIC)  # type: ignore[valid-type]
+    use: BoolProperty(  # type: ignore[valid-type]
+        name="Use", description="Draw this surface in the profile", default=False, options=_STATIC,
+    )
+
+
+classes: tuple[type, ...] = (GEOBLENDER_PG_gis_column, GEOBLENDER_PG_gis_export_item,
+                             GEOBLENDER_PG_gis_profile_surface)
 """Los grupos de propiedades de ``gis``."""

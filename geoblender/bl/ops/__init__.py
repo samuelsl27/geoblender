@@ -55,6 +55,7 @@ from . import (
     element,
     geo,
     gis,
+    gis_profile,
     io,
     jobs,
     res,
@@ -94,6 +95,7 @@ classes += res_plan_ramp.classes  # «Quitar una rampa de un avance…» (spec 0
 classes += res_plan_findings.classes  # «Hallazgos del plan…» (T44), la ventana de los hallazgos con «Ir a», tras las anteriores
 classes += des_dump.classes  # los destinos del estéril y el balance de tierras (spec 031, T28): sus órdenes con su clase real (el cuerpo, de la T29 a la T31), tras las de la 022
 classes += res_balance.classes  # «Balance de tierras…» (T28), tras las de des_dump
+classes += gis_profile.classes  # «Perfil de superficies» (spec 028, T09): la herramienta de perfil, tras las anteriores
 
 # «Importar un fichero» y su manejador (spec 006, T32), que abre los de la topografía.
 classes += io.classes
@@ -136,7 +138,8 @@ def cancel_running() -> tuple[str, ...]:
 def unregister() -> None:
     """Deshace lo propio de ``des``, de ``core_constraints``, de ``res``, de ``dh``, de ``gis``, de
     ``jobs`` y de ``core_provenance`` y desregistra ``classes`` en orden inverso; omite lo que no
-    está registrado."""
+    está registrado. La herramienta de perfil (spec 028, T09), la primera: sin traza, alzado ni caché."""
+    gis_profile.unregister()
     res_balance.unregister()
     des_dump.unregister()
     res_plan.unregister()
