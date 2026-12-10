@@ -139,6 +139,8 @@ BRANCHES: dict[str, tuple[tuple[str, str], ...]] = {
     "BREAKLINES": _TOPOGRAPHY,
     "CONTOURS": _TOPOGRAPHY,
     "BOUNDARY": _TOPOGRAPHY,
+    # La traza de un perfil guardado (spec 028, T11): del proyecto o de su versión, con la topografía.
+    "PROFILE": _TOPOGRAPHY,
     "DRILLHOLES": (("drillholes", "Drillholes"),),
     # La rejilla de diferencias de una cubicación (spec 011, T22): siempre de una versión, va
     # en la colección de su versión; sin ella, en «Cubicación».

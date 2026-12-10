@@ -88,6 +88,8 @@ KINDS: dict[str, KindSpec] = {
     "BREAKLINES": KindSpec(("label", "color", "visible", "line_width"), "#CC79A7"),
     "CONTOURS": KindSpec(("label", "color", "visible", "line_width"), "#E69F00"),
     "BOUNDARY": KindSpec(("label", "color", "visible", "line_width"), "#F0E442"),
+    # Spec 028 (T11): la traza de un perfil guardado, una línea en planta, del color de la traza de la herramienta de perfil (3:1 en los dos temas).
+    "PROFILE": KindSpec(("label", "color", "visible", "line_width"), "#FFD940"),
     "DRILLHOLES": KindSpec(("label", "color", "transparency", "visible", "point_size", "labels"),
                            DRILLHOLE_NO_DATA_COLOR, legend_driven=True),
     "VOLUME_DIFFERENCE": KindSpec(("label", "transparency", "visible", "wire"), None, legend_driven=True),
@@ -133,6 +135,7 @@ INVENTORY: tuple[LoaderPaint, ...] = (
     LoaderPaint("(Blender)", "BREAKLINES", "sin color propio: alambre de 1 px con el color del objeto"),
     LoaderPaint("(Blender)", "CONTOURS", "sin color propio: alambre de 1 px con el color del objeto"),
     LoaderPaint("(Blender)", "BOUNDARY", "sin color propio: alambre de 1 px con el color del objeto"),
+    LoaderPaint("(Blender)", "PROFILE", "sin color propio: alambre de 1 px con el color del objeto"),
     LoaderPaint("(Blender)", "DESIGN", "sin color propio la envolvente ni la superficie de diseño: color del objeto"),
 )
 """Lo que pinta cada cargador, por tipo de elemento (el inventario de T02; lo usan T07 y T10)."""

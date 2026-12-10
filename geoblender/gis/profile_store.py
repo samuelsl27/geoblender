@@ -69,7 +69,7 @@ from ..core.gpkg.connection import GpkgConnection
 from ..core.gpkg.wkb import decode_geometry, encode_geometry
 from ..core.inputs.guard import GuardProject, check_write_target
 from ..core.paths import ReadOnlyDirs, check_path_length
-from ..core.provenance.contract import OperationDef, SettingDef
+from ..core.provenance.contract import OperationDef
 from ..core.provenance.operations import Consumed, OperationHandle, Use
 from ..core.provenance.operations import operation as run_operation
 from ..core.provenance.recompute import RecomputeRequest
@@ -78,6 +78,21 @@ from ..core.versions.model import version_locator
 from .geotiff.reader import read_geotiff
 from .geotiff.writer import target_locked, temporary_path, write_failed
 from .messages import GisError
+from .profile_provenance import (
+    COMMANDS,
+    DRAW_COMMAND,
+    FAMILY,
+    MODULE,
+    OP_TYPES,
+    OP_VERSION,
+    PREFIX,
+    PROFILE,
+    PROFILE_VERSION,
+    SERIES_COMMAND,
+    SETTINGS,
+    TRACE_SUFFIX,
+    operation_defs,
+)
 from .profiles import Profile, Stations, sample_profile, series, stations
 from .provenance import dataset_slug, export_locator, inside_project
 from .raster import Raster
@@ -88,6 +103,7 @@ __all__ = [
     "COMMANDS",
     "CSV_SUFFIXES",
     "CSV_TITLES",
+    "DRAW_COMMAND",
     "FAMILY",
     "KIND_PROFILE",
     "KIND_SERIES",
@@ -98,6 +114,7 @@ __all__ = [
     "PREFIX",
     "PROFILE",
     "PROFILE_VERSION",
+    "SERIES_COMMAND",
     "SETTINGS",
     "STATIONS",
     "STATUSES",
@@ -106,6 +123,7 @@ __all__ = [
     "TABLES_BY_PART",
     "TRACE",
     "TRACE_ROLE",
+    "TRACE_SUFFIX",
     "ExportProject",
     "ProfileTable",
     "Section",
@@ -126,7 +144,9 @@ __all__ = [
     "profile_csv_rows",
     "profile_inputs",
     "profile_settings",
+    "profile_stale_text",
     "read_profile",
+    "read_profile_of",
     "read_tables",
     "recompute_profile",
     "save_profile",
@@ -135,28 +155,14 @@ __all__ = [
     "series_settings",
     "station_rows",
     "surface_role",
+    "trace_points",
     "trace_rows",
     "write_profile",
     "write_table",
 ]
 
-MODULE = "gis"
-OP_VERSION = "1.0"
-"""La versión del algoritmo de los dos tipos (sube cuando un cambio puede mover una cota, RF-008-24)."""
-PROFILE = "gis.profile"
-"""El perfil (o la serie) **del proyecto**: todas sus superficies y la capa de su traza son del proyecto."""
-PROFILE_VERSION = "gis.profile_version"
-"""El perfil (o la serie) **de una versión**: alguna superficie (o la capa) es de la versión activa o está congelada en la revisión de
-la que parte (DIFF-028c); sus tablas llevan ``_<vNN>``."""
-OP_TYPES: tuple[str, ...] = (PROFILE, PROFILE_VERSION)
-DRAW_COMMAND = "geoblender.gis_draw_profile"
-SERIES_COMMAND = "geoblender.gis_create_profile_series"
-COMMANDS: tuple[str, ...] = (DRAW_COMMAND, SERIES_COMMAND)
-"""Las órdenes que guardan un perfil o una serie (plan §5.3; aún provisionales: T09 y T12)."""
-
-FAMILY = "prf"
-PREFIX = f"{MODULE}_{FAMILY}_"
-"""El comienzo del nombre de los datos de un perfil: ``gis_prf_``."""
+# Los tipos de operación, sus ajustes, sus órdenes y el comienzo de sus nombres son la parte ligera, ``gis.profile_provenance`` (T11):
+# ``bl`` la registra al habilitar sin importar este módulo.
 TRACE = "trace"
 STATIONS = "st"
 SURFACES = "srf"
@@ -774,6 +780,43 @@ def profile_causes(project: StoreProject, name: str, *, version_uid: str = "") -
     return frozenset(found)
 
 
+def profile_stale_text(project: StoreProject, name: str, *, version_uid: str = "", language: str = "es") -> str | None:
+    """«Obsoleto: cambió …» del perfil ``name`` (RF-028-06) en ``language``, con las causas por su nombre
+    (``core.provenance.stale.item_text`` de su tabla de trazas: las tres son de la misma operación); ``None`` si está al día. Solo lee."""
+    from ..core.provenance.stale import item_text
+
+    with project.read() as conn:
+        records = _records(conn, name, version_uid)
+        return item_text(conn, "dataset", records[0].uid, language=language)
+
+
+def read_profile_of(project: StoreProject, dataset_uid: str) -> StoredProfile | None:
+    """El perfil o la serie a los que pertenece el dato ``dataset_uid`` (una de sus tres tablas, del proyecto o de una versión), como
+    :func:`read_profile`; ``None`` si ese dato no es de un perfil o el perfil ya no está. Solo lee."""
+    with project.read() as conn:
+        row = conn.execute("SELECT d.version_uid, o.op_type, o.settings FROM gb_dataset AS d JOIN gb_operation AS o "
+                           "ON o.uid = d.operation_uid WHERE d.uid = ?", (dataset_uid,)).fetchone()
+    if row is None or str(row[1]) not in OP_TYPES:
+        return None
+    try:
+        return read_profile(project, str(json.loads(row[2])["name"]), version_uid=str(row[0] or ""))
+    except GisError:
+        return None
+
+
+def trace_points(section: Section, fallback_z: float) -> np.ndarray:
+    """Los vértices de la traza de ``section`` en 3D, absolutos (float64 ``(k, 3)``): cada uno con la cota de la primera superficie que
+    la tiene en él y, sin ninguna, ``fallback_z``. Lo que dibuja la vista de la traza de un perfil guardado."""
+    trace = np.asarray(section.trace, dtype=np.float64)
+    z = np.full(len(trace), float(fallback_z))
+    at = np.asarray(section.profile.stations.vertex, dtype=bool)
+    if int(at.sum()) == len(trace):
+        for row in np.asarray(section.profile.z, dtype=np.float64)[::-1]:
+            values = row[at]
+            z = np.where(np.isfinite(values), values, z)
+    return np.column_stack((trace, z))
+
+
 # --- El CSV (spec 028, T07; RF-028-12) --------------------------------------------------------------------------------
 
 CSV_SUFFIXES: tuple[str, ...] = (".csv",)
@@ -949,22 +992,7 @@ def export_profile_csv(project: ExportProject, name: str, path: str | os.PathLik
     return target
 
 
-SETTINGS: tuple[SettingDef, ...] = (
-    SettingDef("step_m", "Sampling step", unit="m"),
-    SettingDef("start_m", "Initial chainage", unit="m"),
-    SettingDef("spacing_m", "Spacing between cross sections", unit="m"),
-    SettingDef("left_m", "Half-width to the left", unit="m"),
-    SettingDef("right_m", "Half-width to the right", unit="m"),
-    SettingDef("longitudinal", "Longitudinal profile", choices=((True, "Yes"), (False, "No"))),
-)
-"""Los ajustes que enseña la procedencia de un perfil (RF-008-29): el paso de muestreo y, de una serie, la abscisa inicial, el paso entre
-transversales, los semianchos y el longitudinal. Ni el nombre, ni la traza, ni las superficies (son sus entradas)."""
-
-OPERATIONS: tuple[OperationDef, ...] = (
-    OperationDef(PROFILE, OP_VERSION, MODULE, "Profile of surfaces", True, commands=COMMANDS, recompute=recompute_profile,
-                 settings=SETTINGS),
-    OperationDef(PROFILE_VERSION, OP_VERSION, MODULE, "Profile of surfaces of a version", True, scope="version",
-                 commands=COMMANDS, recompute=recompute_profile, settings=SETTINGS),
-)
-"""Los dos tipos de operación de un perfil (DIFF-028c), repetibles con :func:`recompute_profile` y sin función de reproducir (al
-reproducir una revisión se toma lo congelado). Los registra ``bl`` (T11); las pruebas, a mano."""
+OPERATIONS: tuple[OperationDef, ...] = operation_defs(recompute_profile)
+"""Los dos tipos de operación de un perfil (DIFF-028c; ``gis.profile_provenance.operation_defs``), repetibles con
+:func:`recompute_profile` y sin función de reproducir (al reproducir una revisión se toma lo congelado). ``bl`` registra los mismos con
+su recálculo, que importa este módulo al usarlo (T11); las pruebas, estos, a mano."""

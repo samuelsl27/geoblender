@@ -58,9 +58,9 @@ class LayerTinTest(TinOperatorsCase):
                 self.assertIsNotNone(cls)
                 self.assertFalse(commands.is_provisional(cls))
                 self.assertTrue(commands.is_available(idname))
-        # La compilación de las restricciones (spec 012, T21) es de la 012: se prueba aparte.
+        # La compilación de las restricciones (spec 012, T21) es de la 012 y los perfiles guardados (spec 028, T11), de la 028: se prueban aparte.
         self.assertEqual(sorted(key for key in contract.OPERATIONS if key.startswith("gis.")
-                                and key != "gis.compile_constraints"), OPERATIONS)
+                                and key not in ("gis.compile_constraints", "gis.profile", "gis.profile_version")), OPERATIONS)
         self.assertEqual(sorted(key for key in contract.IMPORTERS if key.startswith("gis.")),
                          IMPORTERS)
         for op_type in OPERATIONS:

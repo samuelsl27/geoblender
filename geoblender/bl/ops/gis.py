@@ -222,6 +222,7 @@ from ...gis.contours import (
     ContourLine,
 )
 from ...gis.grid import Grid, project_grid
+from ...gis import profile_provenance
 from ...gis.masks import provenance as masks_provenance
 from ...gis.messages import GisError
 from ...gis.placement import extent_in, outside_window
@@ -351,7 +352,7 @@ def register() -> None:
             job_catalog.register_worker(info)
             _UNDO.append(_unregister_if(job_catalog.WORKERS, info.name, info,
                                         job_catalog.unregister_worker))
-    for definition in (*OPERATION_DEFS, MASKS_OPERATION_DEF):
+    for definition in (*OPERATION_DEFS, MASKS_OPERATION_DEF, *PROFILE_OPERATION_DEFS):
         if definition.op_type not in contract.OPERATIONS:
             contract.register_operation(definition)
             _UNDO.append(_unregister_if(contract.OPERATIONS, definition.op_type, definition,
@@ -4416,6 +4417,21 @@ MASKS_OPERATION_DEF: contract.OperationDef = masks_provenance.operation_def(
 """El ``OperationDef`` de ``gis.compile_constraints``: de la versión, repetible, con
 :func:`recompute_compile`, :func:`reproduce_compile` (la reproducción de ``gis.masks.store``) y la
 tolerancia de sus cifras (10⁻⁹, D-37)."""
+
+
+def recompute_profile(request: RecomputeRequest) -> OperationHandle:
+    """El recálculo de ``gis.profile`` y ``gis.profile_version`` (spec 028, T11; RF-028-06): el de
+    ``gis.profile_store.recompute_profile``, que se importa al usarlo (habilitar no carga el
+    almacén de los perfiles ni el muestreo). Solo lo llama «Recalcular lo obsoleto»."""
+    from ...gis import profile_store  # al usarlo: habilitar no lo carga
+
+    return profile_store.recompute_profile(request)
+
+
+PROFILE_OPERATION_DEFS: tuple[contract.OperationDef, ...] = profile_provenance.operation_defs(
+    recompute_profile)
+"""Los dos tipos de operación de los perfiles guardados (spec 028, T11; DIFF-028c): del proyecto
+y de la versión, repetibles con :func:`recompute_profile` y sin función de reproducir."""
 
 
 # --- Compilar las máscaras y exportarlas (spec 012, T23; RF-012-04, RF-012-06, RF-012-11,

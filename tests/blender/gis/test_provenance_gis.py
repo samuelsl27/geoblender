@@ -55,11 +55,13 @@ CONTOUR_PARAMS = ["gis.contours.index_every_m", "gis.contours.index_offset_m",
                   "gis.contours.min_length_m", "gis.contours.simplify_m"]
 OURS = ("gis.", "gis_")  # las claves de la 006 en los registros de core
 COMPILE_CONSTRAINTS = "gis.compile_constraints"  # la de la 012 (T21), con sus pruebas aparte
+PROFILES = ("gis.profile", "gis.profile_version")  # los de los perfiles guardados de la 028 (T11), con sus pruebas aparte
 TABLE_READER = "lector de tablas"
 COUNTS = {"parámetros": 17, "familias": 0, "lectores": 5, TABLE_READER: 0, "trabajos": 13,
-          "operaciones": 12, "grupos": 0, "cifras": 10, "importadores": 5}
+          "operaciones": 14, "grupos": 0, "cifras": 10, "importadores": 5}
 """Lo de ``gis`` en ``core``: con la 012 (T21), la compilación de las restricciones
-(``gis.compile_constraints``, 12.ª operación) y sus 10 cifras."""
+(``gis.compile_constraints``, 12.ª operación) y sus 10 cifras; con la 028 (T11), las dos de los perfiles
+guardados (``gis.profile`` y ``gis.profile_version``)."""
 
 
 def _other_table_reader(*args: Any, **kwargs: Any) -> Any:
@@ -309,7 +311,7 @@ class GisProvenanceTest(TinOperatorsCase):
         cat = commands.catalog()
         aware = self.session.ProvenanceAwareOperator
         found = {op_type: defn for op_type, defn in self.contract.OPERATIONS.items()
-                 if defn.module == "gis" and op_type != COMPILE_CONSTRAINTS}  # la 012, aparte
+                 if defn.module == "gis" and op_type != COMPILE_CONSTRAINTS and op_type not in PROFILES}  # la 012 y la 028, aparte
         self.assertEqual(sorted(found),
                          sorted(declared.op_type for declared in self.provenance.OPERATION_TYPES))
         launched: dict[str, set[str]] = {}

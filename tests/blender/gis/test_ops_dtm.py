@@ -303,9 +303,9 @@ class DtmImportTest(DtmOperatorsCase):
                      "gis.xyz_grid"])
 
         def ours() -> tuple[list[str], list[str]]:
-            # La compilación de las restricciones (spec 012, T21) es de la 012: se prueba aparte.
+            # La compilación de las restricciones (spec 012, T21) es de la 012 y los perfiles guardados (spec 028, T11), de la 028: se prueban aparte.
             return (sorted(key for key in contract.OPERATIONS if key.startswith("gis.")
-                           and key != "gis.compile_constraints"),
+                           and key not in ("gis.compile_constraints", "gis.profile", "gis.profile_version")),
                     sorted(key for key in contract.IMPORTERS if key.startswith("gis.")))
 
         self.assertEqual(ours(), expected)

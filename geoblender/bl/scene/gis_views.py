@@ -64,6 +64,7 @@ from ...gis.provenance import (
     SOURCE_GRID,
     TIN,
 )
+from ...gis.profile_provenance import PREFIX as PROFILE_PREFIX
 from ...gis.raster import Raster
 from ...gis.tin import Tin, raster_to_tin_steps
 from . import views
@@ -75,7 +76,7 @@ from .mesh import (
     set_edge_flags,
 )
 
-__all__ = ["CONTOURS_KIND", "INDEX_ATTRIBUTE", "LOADERS", "load_grid", "load_lines",
+__all__ = ["CONTOURS_KIND", "INDEX_ATTRIBUTE", "LOADERS", "PROFILE_KIND", "load_grid", "load_lines", "load_profile",
            "load_points", "load_tin", "raster_view_steps", "register", "unregister"]
 
 INDEX_ATTRIBUTE = "is_index"
@@ -276,6 +277,28 @@ def load_lines(request: views.ViewRequest) -> views.ViewParts:
     return _object(request.name, mesh)
 
 
+PROFILE_KIND = "PROFILE"
+"""El tipo (``Object.geoblender.kind``) del objeto de la traza de un perfil guardado (spec 028, T11)."""
+
+
+def load_profile(request: views.ViewRequest) -> views.ViewParts:
+    """La traza de un perfil o de una serie guardados (``gis_prf_<nombre>_trace``; spec 028, T11, RF-028-09) como aristas, una polilínea
+    por perfil, cada vértice a la cota guardada de la primera superficie que la tiene en él (o la del GeoOrigin): lo guardado, sin
+    recalcular. Las otras dos tablas del perfil (estaciones y superficies) no se dibujan: ``gis.profile_table_not_viewable``."""
+    from ...gis import profile_store
+    from ...gis.messages import GisError
+
+    stored = (profile_store.read_profile_of(request.project, request.record.uid)
+              if request.record.name.endswith(profile_store.TRACE_SUFFIX) else None)
+    if stored is None:
+        raise GisError("gis.profile_table_not_viewable", obj="Perfil", field="dato",
+                       value=request.record.name)
+    origin = request.origin
+    geometries = [profile_store.trace_points(section, float(origin.z0)) for section in stored.sections]
+    vertices, edges, _owners = _polylines(geometries)
+    return _object(request.name, mesh_from_arrays(request.name, vertices, edges=edges, origin=origin))
+
+
 LOADERS: tuple[tuple[str, str, str, views.ViewLoader], ...] = (
     (SOURCE_GRID, "DTM", "Source DTM", load_grid),
     (PROJECT_GRID, "DTM", "DTM", load_grid),
@@ -289,18 +312,24 @@ tipo en su nombre generado y función."""
 
 
 def register() -> None:
-    """Registra los cargadores de la topografía que aún no están; idempotente."""
+    """Registra los cargadores de la topografía que aún no están, y el de las trazas de los perfiles guardados (``gis_prf_``, T11 de la
+    028); idempotente."""
     current = views.loaders()
     for family, kind, label, load in LOADERS:
         prefix = FAMILIES_BY_CODE[family].prefix
         if prefix not in current:
             views.register_loader(prefix, kind, label, load)
+    if PROFILE_PREFIX not in current:
+        views.register_loader(PROFILE_PREFIX, PROFILE_KIND, "Profile", load_profile)
 
 
 def unregister() -> None:
     """Quita los cargadores de la topografía (los de otro con el mismo comienzo, no);
     idempotente."""
     current = views.loaders()
+    found = current.get(PROFILE_PREFIX)
+    if found is not None and found.load is load_profile:
+        views.unregister_loader(PROFILE_PREFIX)
     for family, _kind, _label, load in reversed(LOADERS):
         prefix = FAMILIES_BY_CODE[family].prefix
         found = current.get(prefix)

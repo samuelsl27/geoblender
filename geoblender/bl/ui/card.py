@@ -30,6 +30,10 @@ ROW_FINDINGS = "findings"
 """Una fila con el botón que abre la ventana de hallazgos (``geoblender.res_show_plan_findings``; ``uid`` = ``origen;código;versión;fase o periodo``, texto): la de la ficha de una fase y de un avance con
 hallazgos (spec 022, T44; RF-022-30)."""
 SHOW_FINDINGS = "geoblender.res_show_plan_findings"
+ROW_OPEN = "profile_open"
+"""Una fila con el botón que abre un perfil guardado en el alzado (``geoblender.gis_open_profile``; ``uid`` = ``nombre;versión``): la de la
+ficha de un perfil (spec 028, T11; RF-028-09)."""
+OPEN_PROFILE = "geoblender.gis_open_profile"
 BOX_MARGIN_PX = 12.0
 """Lo que quitan a las etiquetas el borde y el relleno de una caja (``layout.box()``)."""
 
@@ -108,6 +112,13 @@ def _draw_rows(layout: Any, rows: Any, obj: Any, width: float) -> None:
                 line.alignment = "LEFT"
                 button = line.operator(SHOW_FINDINGS, text=row.text, icon="VIEWZOOM", translate=False)
                 button.source, button.code, button.version, button.subject = parts
+            continue
+        if row.kind == ROW_OPEN:  # el botón que abre el perfil guardado en el alzado, en su propia fila
+            name, _sep, version = str(row.uid).partition(";")
+            line = layout.row()
+            line.alignment = "LEFT"
+            button = line.operator(OPEN_PROFILE, text=row.text, icon="FCURVE", translate=False)
+            button.profile_name, button.version_uid = name, version
             continue
         if row.kind == ROW_HEADING:
             layout.separator()

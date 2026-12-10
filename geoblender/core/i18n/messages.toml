@@ -16736,8 +16736,8 @@ es = "H = V (sin exageración vertical)"
 es = "Exageración vertical ×{factor}"
 
 # Spec 028, T09: la herramienta de perfil (bl/ops/gis_profile.py).
-["Profile of the surfaces along a polyline: choose the surfaces, click in plan to add vertices (L takes the line of a layer, Backspace removes the last) and see the elevation in the second view of «Design and profile»; Esc closes it without saving anything"]
-es = "Perfil de las superficies a lo largo de una polilínea: elija las superficies, haga clic en planta para añadir vértices (L toma la línea de una capa, Retroceso quita el último) y vea el alzado en la segunda vista de «Diseño y perfil»; Esc la cierra sin guardar nada"
+["Profile of the surfaces along a polyline: choose the surfaces, click in plan to add vertices (L takes the line of a layer, Backspace removes the last) and see the elevation in the second view of «Design and profile»; Enter saves it and Esc closes it without saving anything"]
+es = "Perfil de las superficies a lo largo de una polilínea: elija las superficies, haga clic en planta para añadir vértices (L toma la línea de una capa, Retroceso quita el último) y vea el alzado en la segunda vista de «Diseño y perfil»; Intro lo guarda y Esc la cierra sin guardar nada"
 
 ["Use"]
 es = "Usar"
@@ -16805,9 +16805,6 @@ es = "Un perfil necesita al menos dos vértices"
 ["The trace is not valid: change it before saving"]
 es = "La traza no vale: cámbiela antes de guardar"
 
-["Saving the profile is not available yet: Esc discards it"]
-es = "Guardar el perfil aún no está disponible: Esc lo descarta"
-
 ["Profile closed: nothing has been saved"]
 es = "Perfil cerrado: no se ha guardado nada"
 
@@ -16820,3 +16817,85 @@ es = "X {x} · Y {y}"
 
 ["no data"]
 es = "sin dato"
+
+# Spec 028, T11: guardar y abrir un perfil, y su ficha (bl/ops/gis_profile.py, bl/ui/profile_card.py).
+["Saved profile «{name}»"]
+es = "Perfil guardado «{name}»"
+
+["of the version {version}"]
+es = "de la versión {version}"
+
+["{path} redoes it"]
+es = "{path} lo rehace"
+
+["Esc: close"]
+es = "Esc: cerrar"
+
+["Profile «{name}» closed"]
+es = "Perfil «{name}» cerrado"
+
+["Draw a profile with the profile tool first and press Enter"]
+es = "Dibuje antes un perfil con la herramienta de perfil y pulse Intro"
+
+["Save profile: write its name in the dialog"]
+es = "Guardar perfil: escriba su nombre en el diálogo"
+
+["Profile {number}"]
+es = "Perfil {number}"
+
+["Save profile"]
+es = "Guardar perfil"
+
+["It is saved in the version {version}"]
+es = "Se guarda en la versión {version}"
+
+["It is saved in the project"]
+es = "Se guarda en el proyecto"
+
+["With the same name in the same place, it replaces the saved one"]
+es = "Con el mismo nombre en el mismo sitio, sustituye al guardado"
+
+["Write a name for the profile"]
+es = "Escriba un nombre para el perfil"
+
+["Profile «{name}» saved: {text}"]
+es = "Perfil «{name}» guardado: {text}"
+
+["The saved profile «{name}» is empty"]
+es = "El perfil guardado «{name}» está vacío"
+
+["Name of the saved profile, such as «Profile north»"]
+es = "Nombre del perfil guardado, como «Perfil norte»"
+
+["Surface «{name}»: {version} · {status}"]
+es = "Superficie «{name}»: {version} · {status}"
+
+["Profile «{name}»"]
+es = "Perfil «{name}»"
+
+["Profile series «{name}»"]
+es = "Serie de perfiles «{name}»"
+
+["Sampling step: {value}"]
+es = "Paso de muestreo: {value}"
+
+["Length: {value}"]
+es = "Longitud: {value}"
+
+["{count} profiles"]
+es = "{count} perfiles"
+
+["The trace of a saved profile of surfaces"]
+es = "La traza de un perfil guardado de superficies"
+
+["Save the profile drawn with the profile tool with a name: in the project or, if one of its surfaces belongs to the active version, in it"]
+es = "Guarda con un nombre el perfil dibujado con la herramienta de perfil: en el proyecto o, si alguna de sus superficies es de la versión activa, en ella"
+
+["Open a saved profile in the elevation of «Design and profile», as it was saved: if it is stale, it says why (Recompute the stale results redoes it)"]
+es = "Abre un perfil guardado en el alzado de «Diseño y perfil», tal como se guardó: si está obsoleto, dice por qué (Recalcular lo obsoleto lo rehace)"
+
+["Open in the elevation"]
+es = "Abrir en el alzado"
+
+["{profile} · {stale}"]
+es = "{profile} · {stale}"

@@ -162,7 +162,7 @@ APPLIERS: dict[str, dict[str, _Applier]] = {
     "VOLUME_DIFFERENCE": {**_COMMON, "transparency": _set_transparency, "wire": _set_wire},
     "COMPLIANCE_GRID": {**_COMMON, "transparency": _set_transparency, "wire": _set_wire},
     "POINTS": {**_LINES, "labels": _set_labels, "point_size": _redraw_views},
-    "BREAKLINES": dict(_STROKED), "CONTOURS": dict(_STROKED), "BOUNDARY": dict(_STROKED),
+    "BREAKLINES": dict(_STROKED), "CONTOURS": dict(_STROKED), "BOUNDARY": dict(_STROKED), "PROFILE": dict(_STROKED),
     "CLIENT_INTENTION": dict(_STROKED), "CONSTRAINT": dict(_STROKED),
     "PHASE": dict(_STROKED), "ADVANCE": dict(_STROKED),
 }

@@ -1,0 +1,369 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Guardar y abrir un perfil, y su ficha (spec 028, T11; HU-028-1; RF-028-05, RF-028-06, RF-028-09; plan 028 §5.2 y §5.5; D-7 con la
+DIFF-028c; UI-13, UI-14, UI-18, UI-36; ADR-0032).
+
+Un proyecto propio (200 × 200 m en celdas de 2 m) con una superficie del proyecto, ``gis_dtm_suelo``, y la versión V01 con otra suya,
+``des_srf_diseno``; dos planos inventados. Como en ``test_gis_profile_tool.py``, en ``blender -b`` se sustituyen solo el rayo de la vista,
+la disposición «Diseño y perfil», su segunda área y el diálogo que abre Intro (``gis_profile.open_save_dialog``); lo demás es de verdad
+(la herramienta, «Guardar perfil», el almacén de ``gis.profile_store``, la procedencia y el proyecto). Los valores son **de prueba**.
+
+- RF-028-05, D-7 (a): Intro con una traza válida abre «Guardar perfil» sin escribir; guardarlo con un nombre lo deja **en el proyecto**
+  (``gis.profile``) con las cotas del alzado bit a bit; la herramienta pasa a enseñar el perfil guardado (ya no provisional, UI-14).
+- RF-028-05, DIFF-028c (b): con una superficie de V01, en la versión (``gis.profile_version``, tablas ``_v01``); el diálogo lo dice antes
+  (UI-18).
+- RF-028-06, RF-028-09, UI-36 (c): un perfil guardado se abre en el alzado; si cambió una superficie, **obsoleto con su causa** y con lo
+  guardado (no se recalcula solo); su ficha dice el nombre, las superficies con su versión y su estado, el paso, la longitud y el obsoleto, y
+  lleva el botón que lo abre; la traza se carga en la vista como objeto ``PROFILE``. «Recalcular lo obsoleto» (los tipos que registra ``bl``)
+  lo rehace con la superficie nueva.
+- UI-13 (d): con la versión activa no editable, guardar uno de la versión está en gris con su causa; uno del proyecto, no.
+- UI-13 (e): con el proyecto en solo lectura, guardar está en gris con su causa, Intro lo dice sin abrir nada y la herramienta sigue.
+
+Se ejecuta con ``tools/run_blender_tests.py``.
+"""
+
+import importlib
+import tempfile
+import unittest
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from typing import Any, ClassVar
+from unittest import mock
+
+import bpy
+import numpy as np
+
+from tests.blender.test_ui_dialogs import _defaults
+from tests.support import blender_ext
+from tests.support.blender_ext import module_name
+from tests.support.core_fixtures import settings_values
+from tests.support.fake_layout import operator_self
+from tests.support.trees import remove_tree
+
+CENTER = (523000.0, 4387000.0)
+HALF_M, STEP_M = 100.0, 2.0
+SURFACE_OP = "core.test_profile_store_ui"
+VERSION_OP = "core.test_profile_store_ui_version"
+GROUND, DESIGN = "gis_dtm_suelo", "des_srf_diseno"
+
+
+def _module(name: str) -> ModuleType:
+    return importlib.import_module(f"{module_name()}.{name}")
+
+
+def ground(x: Any, y: Any, level: float = 410.0) -> Any:
+    return level + 0.12 * (np.asarray(x) - CENTER[0]) - 0.05 * (np.asarray(y) - CENTER[1])
+
+
+def design(x: Any, y: Any) -> Any:
+    return 395.0 + 0.02 * (np.asarray(x) - CENTER[0]) + 0.03 * (np.asarray(y) - CENTER[1])
+
+
+def press(kind: str, *, at: tuple[float, float] | None = None, value: str = "PRESS") -> SimpleNamespace:
+    return SimpleNamespace(type=kind, value=value, mouse_x=0, mouse_y=0, at=at)
+
+
+class FakeRows(list):
+    def add(self) -> SimpleNamespace:
+        row = SimpleNamespace(name="", label="", detail="", use=False)
+        self.append(row)
+        return row
+
+
+class ProfileStoreUiTest(unittest.TestCase):
+    """La extensión habilitada y un proyecto con V01 para toda la clase."""
+
+    origin: ClassVar[np.ndarray]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        blender_ext.release()
+        blender_ext.enable()
+        cls.addClassCleanup(blender_ext.release)
+        cls.addClassCleanup(blender_ext.load_file)
+        cls.folder = Path(tempfile.mkdtemp(prefix="gb-p11-"))
+        cls.addClassCleanup(remove_tree, cls.folder)
+        (cls.folder / "proyectos").mkdir()
+        cls.ps = _module("bl.scene.project_session")
+        cls.session = _module("bl.ops.core_provenance")
+        cls.tool = _module("bl.ops.gis_profile")
+        cls.drawn = _module("bl.draw.profile")
+        cls.store = _module("gis.profile_store")
+        cls.contract = _module("core.provenance.contract")
+        cls.i18n = _module("core.i18n")
+        cls.scene_versions = _module("bl.scene.versions")
+        core_project = _module("core.project")
+        settings = core_project.ProjectSettings(**settings_values(window=(CENTER[0] - HALF_M, CENTER[1] - HALF_M, CENTER[0] + HALF_M,
+                                                                          CENTER[1] + HALF_M), grid_step_m=STEP_M))
+        cls.project = core_project.create_project(cls.folder / "proyectos", settings, cls.ps.session(), cls.ps.userdata()).project
+        cls.root = Path(cls.project.root)
+        for op_type, scope in ((SURFACE_OP, "project"), (VERSION_OP, "version")):
+            cls.contract.register_operation(cls.contract.OperationDef(op_type, "1.0", "core", "Surfaces of the tests", False, scope=scope))
+            cls.addClassCleanup(cls.contract.unregister_operation, op_type)
+        with cls.project.write_transaction() as conn:
+            cls.v1, _revision = _module("core.versions.store").create_version(conn, cls.project, feature="perfiles", title="Perfiles",
+                                                                             reason="Prueba de la 028")
+        cls.project.refresh_header()
+        grid = _module("gis.grid").project_grid(cls.project.record.window, STEP_M)
+        cls.x, cls.y = grid.centers()
+        cls.write_surface(GROUND, ground(cls.x, cls.y))
+        cls.write_surface(DESIGN, design(cls.x, cls.y), version=cls.v1)
+        cls.attach(cls.project)
+        cls.addClassCleanup(cls.ps.close)
+        georef = _module("bl.scene.georef").project_georeference()
+        cls.origin = np.array(georef.origin, dtype=np.float64)
+
+    @classmethod
+    def attach(cls, project: Any) -> None:
+        cls.project = project
+        cls.ps.attach(project)
+        for _ in range(2000):  # la comprobación de apertura (sin temporizadores en blender -b)
+            if cls.session.check_tick() is None:
+                break
+
+    @classmethod
+    def write_surface(cls, name: str, values: np.ndarray, *, version: Any = None) -> None:
+        """Escribe (o sustituye) la rejilla ``name`` con una operación de prueba del proyecto o de ``version``."""
+        gis_store, datasets = _module("gis.store"), _module("core.datasets.model")
+        grid = _module("gis.grid").project_grid(cls.project.record.window, STEP_M)
+        crs, vertical = gis_store.project_references(cls.project)
+        locator = f"rasters/{name}.tif"
+        if version is not None:
+            locator = _module("core.versions.model").version_locator(locator, version.code)
+        _module("gis.geotiff.writer").write_geotiff(_module("gis.raster").Raster(grid, values, crs, vertical),
+                                                    Path(cls.project.root, *locator.split("/")), profile="project")
+        spec = datasets.DatasetSpec(name, "gis" if version is None else "des", "raster", datasets.Store.RASTERS, locator,
+                                    reader=_module("gis.content").GEOTIFF.id, role="surface", crs_epsg=crs.epsg)
+        handle = _module("core.provenance.operations").begin_operation(
+            cls.project, SURFACE_OP if version is None else VERSION_OP, settings={"name": name}, executor="blender",
+            version=None if version is None else version.uid)
+        with cls.project.write_transaction() as conn:
+            handle.complete(conn, outputs=[spec])
+
+    def setUp(self) -> None:
+        self.addCleanup(self.i18n.set_language, self.i18n.language())
+        self.i18n.set_language("es")
+        self.status: list[Any] = []
+        self.workspace = SimpleNamespace(name="Geoblender · Diseño y perfil", status_text_set=self.status.append)
+        self.context = SimpleNamespace(scene=bpy.context.scene, evaluated_depsgraph_get=bpy.context.evaluated_depsgraph_get, workspace=self.workspace,
+                                       window=None, window_manager=SimpleNamespace(modal_handler_add=lambda op: None))
+        self.area = SimpleNamespace(as_pointer=lambda: 90911, tag_redraw=lambda: None, type="VIEW_3D", regions=())
+        self.dialogs: list[Any] = []
+        patches = (
+            mock.patch.object(self.tool, "view_ray", side_effect=self.ray),
+            mock.patch.object(self.tool, "pick_tolerance_m", return_value=5.0),
+            mock.patch.object(self.tool, "open_layout", return_value=(self.workspace.name, "Principal")),
+            mock.patch.object(self.tool, "elevation_area", return_value=self.area),
+            mock.patch.object(self.tool, "restore_layout"),
+            mock.patch.object(self.tool, "open_save_dialog", side_effect=lambda context: self.dialogs.append(context)),
+        )
+        for patcher in patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.addCleanup(self.tool.close_all)
+        self.addCleanup(lambda: self.scene_versions.set_active(bpy.context, type(self).project, None, remember=False))
+        self.reports: list[tuple[str, str]] = []
+
+    def ray(self, _context: Any, event: Any, _skip: int = 0) -> Any:
+        if event.at is None:
+            return None
+        x, y = (np.asarray(event.at, dtype=np.float64) + np.asarray(CENTER) - self.origin[:2]).tolist()
+        return (x, y, 2000.0 - self.origin[2]), (0.0, 0.0, -1.0)
+
+    def report(self, kind: set[str], text: str) -> None:
+        self.reports.append((next(iter(kind)), text))
+
+    def start(self, *names: str) -> Any:
+        """La herramienta abierta con las superficies ``names`` marcadas."""
+        cls = self.tool.GEOBLENDER_OT_gis_draw_profile
+        tool = operator_self(cls, report=self.report, bl_idname=cls.bl_idname, **_defaults(cls))
+        tool.surfaces = FakeRows()
+        context = SimpleNamespace(**{**vars(self.context), "window_manager": SimpleNamespace(
+            modal_handler_add=lambda op: None, invoke_props_dialog=lambda op, **options: {"RUNNING_MODAL"})})
+        self.assertEqual(tool.invoke(context, None), {"RUNNING_MODAL"})
+        for row in tool.surfaces:
+            row.use = row.label in names
+        self.assertEqual(tool.execute(self.context), {"RUNNING_MODAL"})
+        return tool
+
+    def click(self, tool: Any, *points: tuple[float, float]) -> None:
+        for at in points:
+            self.assertEqual(tool.modal(self.context, press("LEFTMOUSE", at=at)), {"RUNNING_MODAL"})
+
+    def saver(self, name: str) -> Any:
+        cls = self.tool.GEOBLENDER_OT_gis_save_profile
+        return operator_self(cls, report=self.report, bl_idname=cls.bl_idname, **{**_defaults(cls), "profile_name": name})
+
+    def opener(self, name: str, version_uid: str = "") -> Any:
+        cls = self.tool.GEOBLENDER_OT_gis_open_profile
+        return operator_self(cls, report=self.report, bl_idname=cls.bl_idname,
+                             **{**_defaults(cls), "profile_name": name, "version_uid": version_uid})
+
+    def tables(self) -> set[str]:
+        with self.project.read() as conn:
+            return {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE name LIKE 'gis_prf_%'")}
+
+    # --- (a) Guardar en el proyecto ----------------------------------------------------------------------------------------------------------
+
+    def test_a_save_in_the_project(self) -> None:
+        """RF-028-05, D-7, UI-14, UI-18: Intro abre «Guardar perfil» sin escribir; guardarlo con un nombre lo deja en el proyecto
+        (``gis.profile``, sin sufijo) con las cotas del alzado bit a bit; la herramienta enseña ya el perfil guardado, no el provisional.
+        Las dos operaciones están registradas por ``bl`` con su recálculo."""
+        for op_type in ("gis.profile", "gis.profile_version"):
+            definition = self.contract.OPERATIONS[op_type]
+            self.assertTrue(callable(definition.recompute))
+        tool = self.start(GROUND)
+        self.click(tool, (-70.0, -60.0), (40.0, -60.0), (40.0, 50.0))
+        provisional = tool._profile
+        self.assertEqual(tool.modal(self.context, press("RET")), {"RUNNING_MODAL"})
+        self.assertEqual(len(self.dialogs), 1)
+        self.assertEqual(self.tables(), set())
+        self.assertIsNone(self.tool.save_unavailable())
+        saver = self.saver("Perfil norte")
+        self.tool.GEOBLENDER_OT_gis_save_profile.draw(saver, self.context)
+        self.assertIn("Se guarda en el proyecto", " ".join(saver.layout.texts()))
+        self.assertEqual(saver.execute(self.context), {"FINISHED"}, self.reports)
+        stored = self.store.read_profile(self.project, "Perfil norte")
+        self.assertEqual((stored.op_type, stored.version_uid), ("gis.profile", ""))
+        self.assertEqual(stored.sections[0].profile.z.tobytes(), provisional.z.tobytes())
+        self.assertEqual(self.tables(), {"gis_prf_perfil_norte_trace", "gis_prf_perfil_norte_st", "gis_prf_perfil_norte_srf"})
+        shown = self.drawn.shown()
+        self.assertEqual(shown.z.tobytes(), provisional.z.tobytes())
+        self.assertIn("Perfil norte", self.drawn._STATE.note)
+        self.assertNotIn("sin guardar", self.drawn._STATE.note)
+        self.assertNotIn("sin guardar", self.status[-1])
+        self.assertTrue(self.tool.TRACE.active)
+        self.assertEqual(tool.modal(self.context, press("LEFTMOUSE", at=(0.0, 0.0))), {"PASS_THROUGH"})  # lo guardado no se edita
+        self.assertEqual(tool.modal(self.context, press("ESC")), {"CANCELLED"})
+        self.assertIsNone(self.drawn.shown())
+
+    # --- (b) Guardar en la versión ------------------------------------------------------------------------------------------------------------
+
+    def test_b_save_in_the_version(self) -> None:
+        """RF-028-05, DIFF-028c, UI-18: con una superficie de V01 (la activa), el diálogo dice que se guarda en V01 y el perfil vive en ella
+        (``gis.profile_version``, tablas ``_v01``)."""
+        self.scene_versions.set_active(bpy.context, self.project, self.v1.uid, remember=False)
+        tool = self.start(GROUND, DESIGN)
+        self.click(tool, (-50.0, 0.0), (60.0, 10.0))
+        tool.modal(self.context, press("RET"))
+        self.assertEqual(len(self.dialogs), 1)
+        saver = self.saver("Sección diseño")
+        self.tool.GEOBLENDER_OT_gis_save_profile.draw(saver, self.context)
+        self.assertIn("Se guarda en la versión V01", " ".join(saver.layout.texts()))
+        self.assertEqual(saver.execute(self.context), {"FINISHED"}, self.reports)
+        stored = self.store.read_profile(self.project, "Sección diseño", version_uid=self.v1.uid)
+        self.assertEqual((stored.op_type, stored.version_uid), ("gis.profile_version", self.v1.uid))
+        self.assertEqual([record.locator for record in stored.records],
+                         ["gis_prf_seccion_diseno_trace_v01", "gis_prf_seccion_diseno_st_v01", "gis_prf_seccion_diseno_srf_v01"])
+        self.assertEqual({item.surface: item.version_uid for item in stored.surfaces}, {GROUND: "", DESIGN: self.v1.uid})
+
+    # --- (c) Abrir uno obsoleto, su ficha y recalcular ----------------------------------------------------------------------------------------
+
+    def test_c_open_a_stale_profile_its_card_and_recompute(self) -> None:
+        """RF-028-06, RF-028-09, UI-36: un perfil guardado del proyecto, abierto tras cambiar su superficie, sale en el alzado con lo
+        guardado y «Obsoleto» con su causa (no se recalcula solo); su ficha dice el nombre, la superficie con su versión y su estado, el paso,
+        la longitud y el obsoleto, con el botón que lo abre; su traza se carga como objeto ``PROFILE``. «Recalcular lo obsoleto» lo rehace
+        con la superficie nueva y la ficha deja de decir obsoleto."""
+        trace = np.array([[CENTER[0] - 80.0, CENTER[1]], [CENTER[0] + 80.0, CENTER[1] + 20.0]])
+        surfaces = [self.store.SurfaceInput(GROUND, GROUND)]
+        saved = self.store.save_profile(self.project, "Perfil viejo", surfaces, step_m=4.0, trace=trace)
+        self.write_surface(GROUND, ground(self.x, self.y, level=420.0))
+        self.assertTrue(self.store.profile_causes(self.project, "Perfil viejo"))
+        opener = self.opener("Perfil viejo")
+        self.assertEqual(opener.execute(self.context), {"RUNNING_MODAL"}, self.reports)
+        shown = self.drawn.shown()
+        self.assertEqual(shown.z.tobytes(), saved.sections[0].profile.z.tobytes())  # lo guardado, sin recalcular
+        self.assertIn("Obsoleto", self.drawn._STATE.note)
+        self.assertIn(GROUND, self.status[-1])
+        self.assertEqual(self.store.read_profile(self.project, "Perfil viejo").operation_uid, saved.operation_uid)
+
+        card = _module("bl.ui.profile_card")
+        record = saved.records[0]
+        obj = SimpleNamespace(geoblender=SimpleNamespace(dataset_uid=record.uid, kind="PROFILE"), name="traza")
+        texts = [line.text for line in card.profile_lines(self.project, obj)]
+        joined = "\n".join(texts)
+        for expected in ("«Perfil viejo»", "del proyecto", f"«{GROUND}»", "vigente", "4,00 m", "Obsoleto"):
+            self.assertIn(expected, joined)
+        length = float(np.hypot(*np.diff(trace, axis=0)[0]))
+        self.assertIn(_module("core.magnitudes").format("length", length), joined)
+        opens = [line for line in card.profile_lines(self.project, obj) if line.kind == card.ROW_OPEN]
+        self.assertEqual([line.uid for line in opens], ["Perfil viejo;"])
+
+        views = _module("bl.scene.views")
+        loader = views.loader_for(record.name)
+        self.assertEqual(loader.kind, "PROFILE")
+        parts = loader.load(views.ViewRequest(self.project, record, "Perfil viejo"))
+        try:
+            self.assertEqual(len(parts.objects), 1)
+            self.assertEqual(len(parts.objects[0].data.vertices), 2)
+        finally:
+            for item in parts.objects:
+                bpy.data.meshes.remove(item.data)
+
+        steps = list(_module("core.provenance.recompute").recompute_steps(self.project))
+        self.assertEqual({str(result.status) for result in steps[-1].result.results}, {"done"})
+        self.assertEqual(self.store.profile_causes(self.project, "Perfil viejo"), frozenset())
+        again = self.store.read_profile(self.project, "Perfil viejo")
+        section = again.sections[0].profile
+        self.assertLessEqual(float(np.max(np.abs(section.z[0] - ground(section.stations.x, section.stations.y, level=420.0)))), 1e-9)
+        self.assertNotIn("Obsoleto", "\n".join(line.text for line in card.profile_lines(self.project, obj)
+                                               if line.kind != card.ROW_OPEN))
+
+    # --- (d) La versión no editable --------------------------------------------------------------------------------------------------------
+
+    def test_d_a_version_that_cannot_be_edited(self) -> None:
+        """UI-13: con la versión activa no editable, guardar un perfil con una superficie suya está en gris con su causa e Intro lo dice
+        sin abrir nada (la herramienta sigue); uno solo con superficies del proyecto se guarda en el proyecto y sí se puede."""
+        self.scene_versions.set_active(bpy.context, self.project, self.v1.uid, remember=False)
+        cause = "V01 está en estado SUPERADO: cree una versión nueva a partir de ella"
+        with mock.patch.object(self.scene_versions, "not_editable_text", return_value=cause):
+            tool = self.start(GROUND, DESIGN)
+            self.click(tool, (-50.0, 0.0), (60.0, 10.0))
+            self.assertEqual(self.tool.save_unavailable(), cause)
+            commands = _module("bl.ui.commands")
+            self.assertEqual(commands.not_applicable(None, SimpleNamespace(idname="geoblender.gis_draw_profile")), "")  # dibujar sí
+            self.assertFalse(bpy.ops.geoblender.gis_save_profile.poll())
+            self.assertEqual(tool.modal(self.context, press("RET")), {"RUNNING_MODAL"})
+            self.assertEqual(self.dialogs, [])
+            self.assertIn(cause, self.status[-1])
+            self.click(tool, (70.0, 40.0))
+            self.assertEqual(len(tool._points), 3)
+            tool.modal(self.context, press("ESC"))
+            tool = self.start(GROUND)
+            self.click(tool, (-50.0, 0.0), (60.0, 10.0))
+            self.assertIsNone(self.tool.save_unavailable())
+
+    # --- (e) El proyecto en solo lectura -------------------------------------------------------------------------------------------------------
+
+    def test_e_read_only_project(self) -> None:
+        """UI-13: con el proyecto en solo lectura, la herramienta funciona, guardar está en gris con su causa, Intro lo dice sin abrir el
+        diálogo ni escribir nada y la herramienta sigue (otro clic añade un vértice)."""
+        paths, core_project = _module("core.paths"), _module("core.project")
+        root = self.root
+        self.ps.close()
+        read_only = paths.ReadOnlyDirs.from_sources(str(self.folder / "proyectos"), [])
+        opened = core_project.open_project(root, self.ps.session(), self.ps.userdata(), read_only=read_only).project
+        self.attach(opened)
+
+        def writable() -> None:
+            self.ps.close()
+            type(self).attach(core_project.open_project(root, self.ps.session(), self.ps.userdata()).project)
+
+        self.addCleanup(writable)
+        self.assertFalse(opened.writable)
+        before = self.tables()
+        tool = self.start(GROUND)
+        self.click(tool, (-50.0, 0.0), (60.0, 10.0))
+        reason = self.tool.save_unavailable()
+        self.assertTrue(reason and reason.startswith("Proyecto en solo lectura"), reason)
+        self.assertFalse(bpy.ops.geoblender.gis_save_profile.poll())
+        self.assertEqual(tool.modal(self.context, press("RET")), {"RUNNING_MODAL"})
+        self.assertEqual(self.dialogs, [])
+        self.assertIn("solo lectura", self.status[-1])
+        self.click(tool, (70.0, 40.0))
+        self.assertEqual(len(tool._points), 3)
+        self.assertIsNotNone(self.drawn.shown())
+        self.assertEqual(self.tables(), before)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -228,6 +228,8 @@ OBJECT_KINDS: list[tuple[str, str, str]] = [
     # Spec 022 (T37; RF-022-30; plan 022 §5.5): una fase de una partición y el contorno de un avance (un frente en un periodo), en alambre.
     ("PHASE", "Phase", "A phase of a partition of the enclosure, drawn by its outline"),
     ("ADVANCE", "Advance", "The outline of an advance (a front in a period) of a plan, drawn by its edges"),
+    # Spec 028 (T11; RF-028-09, UI-36): la traza de un perfil guardado, con su ficha (al final: el .blend guarda el número).
+    ("PROFILE", "Profile", "The trace of a saved profile of surfaces"),
 ]
 # El estado del dato al cargarlo (gb_dataset.status de un dato vivo, en mayúsculas).
 OBJECT_STATUSES: list[tuple[str, str, str]] = [

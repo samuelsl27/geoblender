@@ -21,7 +21,7 @@ from ..props.core import OBJECT_PROPERTY
 __all__ = ["HALO_COLOR", "HALO_EXTRA_PX", "LINE_KINDS", "NATIVE_WIDTH", "PLAN_KINDS", "PLAN_WIDTH", "POINT_KINDS", "Stroke", "candidates", "index_factor", "invalidate", "note", "plan",
            "stored"]
 
-LINE_KINDS = frozenset({"BREAKLINES", "CONTOURS", "BOUNDARY", "CLIENT_INTENTION", "CONSTRAINT", "PHASE", "ADVANCE"})
+LINE_KINDS = frozenset({"BREAKLINES", "CONTOURS", "BOUNDARY", "PROFILE", "CLIENT_INTENTION", "CONSTRAINT", "PHASE", "ADVANCE"})
 """Los tipos de objeto de aristas sueltas a los que se les dibuja el grosor de línea guardado."""
 PLAN_KINDS = frozenset({"PHASE", "ADVANCE"})
 """Las fases y los avances (spec 022, T60; H3-4): aristas a la cota del GeoOrigin, **siempre con su trazo propio** (el alambre de Blender en la vista sólida es el negro del tema y no el color del objeto,

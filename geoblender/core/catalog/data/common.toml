@@ -969,3 +969,27 @@ description.es = "Escribe el balance de tierras registrado como CSV para Excel e
 entry = "031"
 action = "D"
 frequency = 1
+
+# Guardar y abrir un perfil de superficies (spec 028, T11; RF-028-05, RF-028-09): «Guardar perfil de superficies…» lo abre Intro en la
+# herramienta de perfil y «Abrir en el alzado», el botón de la ficha de un perfil guardado; no son de un menú de la barra.
+[[command]]
+key = "geoblender.gis_save_profile"
+kind = "internal"
+label.en = "Save surface profile…"
+label.es = "Guardar perfil de superficies…"
+description.en = "Save the profile drawn with the profile tool with a name: in the project or, if one of its surfaces belongs to the active version, in it"
+description.es = "Guarda con un nombre el perfil dibujado con la herramienta de perfil: en el proyecto o, si alguna de sus superficies es de la versión activa, en ella"
+entry = "R-31"
+action = "D"
+frequency = 2
+
+[[command]]
+key = "geoblender.gis_open_profile"
+kind = "internal"
+label.en = "Open in the elevation"
+label.es = "Abrir en el alzado"
+description.en = "Open a saved profile in the elevation of «Design and profile», as it was saved: if it is stale, it says why (Recompute the stale results redoes it)"
+description.es = "Abre un perfil guardado en el alzado de «Diseño y perfil», tal como se guardó: si está obsoleto, dice por qué (Recalcular lo obsoleto lo rehace)"
+entry = "R-31"
+action = "H"
+frequency = 2

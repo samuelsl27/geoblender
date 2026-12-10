@@ -95,7 +95,7 @@ classes += res_plan_ramp.classes  # «Quitar una rampa de un avance…» (spec 0
 classes += res_plan_findings.classes  # «Hallazgos del plan…» (T44), la ventana de los hallazgos con «Ir a», tras las anteriores
 classes += des_dump.classes  # los destinos del estéril y el balance de tierras (spec 031, T28): sus órdenes con su clase real (el cuerpo, de la T29 a la T31), tras las de la 022
 classes += res_balance.classes  # «Balance de tierras…» (T28), tras las de des_dump
-classes += gis_profile.classes  # «Perfil de superficies» (spec 028, T09): la herramienta de perfil, tras las anteriores
+classes += gis_profile.classes  # «Perfil de superficies» (spec 028, T09): la herramienta de perfil, tras las anteriores; T11: guardar y abrir
 
 # «Importar un fichero» y su manejador (spec 006, T32), que abre los de la topografía.
 classes += io.classes
@@ -116,6 +116,7 @@ def register() -> None:
         raise
     try:
         gis.register()
+        gis_profile.register()
         dh.register()
         res.register()
         core_constraints.register()

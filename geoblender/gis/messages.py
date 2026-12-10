@@ -810,6 +810,12 @@ CATALOG: tuple[Message, ...] = (
         "There is no saved profile «{value}» in {scope}; save it first.",
         "No hay ningún perfil guardado «{value}» en {scope}; guárdelo antes.",
     ),
+    # La vista de un perfil guardado (spec 028, T11: RF-028-09) --------------------------
+    Message(
+        "gis.profile_table_not_viewable",
+        "«{value}» is a table of a saved profile: load its traces in the view (the data that ends in «_trace»).",
+        "«{value}» es una tabla de un perfil guardado: cargue en la vista sus trazas (el dato que acaba en «_trace»).",
+    ),
     Message(
         "gis.export_read_only_project",
         "The project «{project}» is open read-only: export «{value}» outside the project; "
