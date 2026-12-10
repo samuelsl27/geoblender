@@ -789,6 +789,21 @@ CATALOG: tuple[Message, ...] = (
         "o alargue el paso si no deben tocarse.",
         "warning",
     ),
+    # Área entre dos superficies de un perfil (spec 028: RF-028-14) ---------------------
+    Message(
+        "gis.profile_area_same_surface",
+        "Area between surfaces: «{value}» has been chosen twice; choose two different "
+        "surfaces of the profile.",
+        "Área entre superficies: se ha elegido dos veces «{value}»; elija dos superficies "
+        "distintas del perfil.",
+    ),
+    Message(
+        "gis.profile_area_surface_missing",
+        "Area between surfaces: the profile has no surface number {value}; its surfaces "
+        "are {surfaces}; choose one of them.",
+        "Área entre superficies: el perfil no tiene la superficie número {value}; sus "
+        "superficies son {surfaces}; elija una de ellas.",
+    ),
     # Los de un parámetro (gis/params.py) los da core.params (core.param_*; plan §5.6.1).
 )
 

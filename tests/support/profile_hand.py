@@ -17,6 +17,10 @@
   es la del tramo y, en un vértice interior, la bisectriz de los dos tramos; la normal izquierda es la tangente girada 90° a la
   izquierda; el transversal va del extremo izquierdo (``p + left·n``, su abscisa 0) al derecho (``p − right·n``). Su nombre, el PK
   (:func:`pk_name`, D-8). Los **cruces** (:func:`crossings`; RF-028-08): pares de transversales que se tocan o se solapan.
+- **El área entre dos superficies** (:func:`area_between`; RF-028-14): en cada tramo entre estaciones consecutivas con las cuatro cotas,
+  la diferencia ``d = zb − za`` es lineal; lo de encima es la integral de su parte positiva y lo de debajo, la de su parte negativa, con
+  las fórmulas cerradas: ``h·(p₀ + p₁)/2`` si no cambia de signo, y ``h·p²/(2·(|d₀| + |d₁|))`` si cambia (``p``, el extremo del signo
+  pedido). Un tramo con una cota que falta no cuenta (RF-028-04: los huecos no se unen).
 - **Plano y cono** (:class:`Plane`, :func:`cone_z`): las superficies analíticas de CE-028-01 y 02 (el cono es el de la referencia de
   la 006, ``tests/referencia/gis/test_ref_cone_contours.py``).
 
@@ -190,6 +194,27 @@ def holes(s: np.ndarray, z: np.ndarray) -> list[tuple[float, float]]:
     if start is not None:
         found.append((start, last))
     return found
+
+
+def area_between(s: Sequence[float] | np.ndarray, za: Sequence[float] | np.ndarray,
+                 zb: Sequence[float] | np.ndarray) -> tuple[float, float]:
+    """El área (m²) de ``zb`` por encima y por debajo de ``za`` en las estaciones ``s``, tramo a tramo y con un bucle."""
+    above = below = 0.0
+    s_list = [float(v) for v in s]
+    a_list, b_list = [float(v) for v in za], [float(v) for v in zb]
+    for k in range(len(s_list) - 1):
+        cotas = (a_list[k], a_list[k + 1], b_list[k], b_list[k + 1])
+        if any(math.isnan(v) for v in cotas):
+            continue
+        h = s_list[k + 1] - s_list[k]
+        d0, d1 = b_list[k] - a_list[k], b_list[k + 1] - a_list[k + 1]
+        if d0 * d1 < 0.0:
+            above += h * max(d0, d1) ** 2 / (2.0 * (abs(d0) + abs(d1)))
+            below += h * min(d0, d1) ** 2 / (2.0 * (abs(d0) + abs(d1)))
+        else:
+            above += h * (max(d0, 0.0) + max(d1, 0.0)) / 2.0
+            below += h * (max(-d0, 0.0) + max(-d1, 0.0)) / 2.0
+    return above, below
 
 
 def pk_name(pk_m: float) -> str:

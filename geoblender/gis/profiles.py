@@ -21,7 +21,9 @@ float64.
   **cruces**, pares de PK de transversales que se tocan o se solapan, que se avisan (``gis.profile_series_crossings``) sin recortar
   ni mover nada. Un paso mayor que el eje se rechaza con su valor (``gis.profile_series_step_too_long``).
 
-El área entre dos superficies (P3) llega en la tarea T04 de la 028.
+- :func:`area_between` (RF-028-14, P3): el área (m²) de una superficie del perfil por encima y por debajo de otra, por trapecios
+  entre estaciones consecutivas, partiendo el tramo en el cruce exacto si la diferencia cambia de signo dentro de él; los tramos
+  donde a una de las dos le falta la cota no se integran (RF-028-04: los huecos no se unen).
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ __all__ = [
     "Stations",
     "Transversal",
     "VERTEX_TOL_M",
+    "area_between",
     "pk_name",
     "sample_profile",
     "series",
@@ -259,6 +262,54 @@ def sample_profile(stations: Stations, surfaces: Sequence[NamedSurface]) -> Prof
         z[row] = sample(surface, xy, method="bilinear") if isinstance(surface, Raster) else sample_tin(surface, xy)
     holes = tuple(_holes(stations.s, z[row]) for row in range(len(items)))
     return Profile(stations, tuple(name for name, _ in items), z, holes)
+
+
+# --- El área entre dos superficies (RF-028-14, P3) -------------------------------------------------------------------------------
+
+
+def _surface_index(profile: Profile, index: object, field: str) -> int:
+    """``index`` como número de superficie de ``profile``; uno que el perfil no tiene es ``gis.profile_area_surface_missing``."""
+    if isinstance(index, bool) or not isinstance(index, int | np.integer):
+        raise TypeError(f"area_between: el número de superficie «{field}» es un entero, no {index!r}")
+    number = int(index)
+    if not 0 <= number < len(profile.names):
+        surfaces = ", ".join(f"{k} «{name}»" for k, name in enumerate(profile.names))
+        raise GisError("gis.profile_area_surface_missing", obj=_PROFILE, field=field, value=number, surfaces=surfaces)
+    return number
+
+
+def area_between(profile: Profile, a: int, b: int) -> tuple[float, float]:
+    """El área (m², CALCULADO) de la superficie ``b`` de ``profile`` por encima y por debajo de la superficie ``a`` (la primera
+    elegida), como ``(above_m2, below_m2)``, las dos no negativas (RF-028-14). En cada tramo entre estaciones consecutivas la
+    diferencia ``d = z_b − z_a`` es lineal en la abscisa: si no cambia de signo, su trapecio va entero a un lado; si cambia, el
+    tramo se parte en el cruce exacto, ``s_k + h·d_k / (d_k − d_{k+1})``, y cada triángulo va a su lado. Un tramo con una de las
+    cuatro cotas sin dato no se integra (RF-028-04). Coste O(n).
+
+    Errores para el usuario: ``gis.profile_area_same_surface`` (``a == b``) y ``gis.profile_area_surface_missing`` (un número que
+    el perfil no tiene; también uno negativo). Un número que no es entero es un error del programa (``TypeError``). Nada de lo
+    recibido se modifica."""
+    if not isinstance(profile, Profile):
+        raise TypeError(f"area_between: se esperaba un Profile, no {type(profile).__name__}")
+    first, second = _surface_index(profile, a, "a"), _surface_index(profile, b, "b")
+    if first == second:
+        raise GisError("gis.profile_area_same_surface", obj=_PROFILE, field="b", value=profile.names[second])
+    s = np.asarray(profile.stations.s, dtype=np.float64)
+    d = np.asarray(profile.z[second], dtype=np.float64) - np.asarray(profile.z[first], dtype=np.float64)
+    d0, d1, h = d[:-1], d[1:], np.diff(s)
+    known = ~(np.isnan(d0) | np.isnan(d1))
+    d0, d1, h = d0[known], d1[known], h[known]
+    crossing = d0 * d1 < 0.0
+    same = ~crossing
+    above = float(np.sum(h[same] * (np.maximum(d0[same], 0.0) + np.maximum(d1[same], 0.0)) / 2.0))
+    below = float(np.sum(h[same] * (np.maximum(-d0[same], 0.0) + np.maximum(-d1[same], 0.0)) / 2.0))
+    c0, c1, ch = d0[crossing], d1[crossing], h[crossing]
+    if ch.size:
+        x = ch * c0 / (c0 - c1)
+        first_part, second_part = x * np.abs(c0) / 2.0, (ch - x) * np.abs(c1) / 2.0
+        starts_above = c0 > 0.0
+        above += float(np.sum(np.where(starts_above, first_part, second_part)))
+        below += float(np.sum(np.where(starts_above, second_part, first_part)))
+    return above, below
 
 
 # --- La serie desde un eje (A3; RF-028-07 y 08) ----------------------------------------------------------------------------------

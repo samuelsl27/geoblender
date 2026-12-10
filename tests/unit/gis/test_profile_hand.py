@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""El oráculo a mano de los perfiles (spec 028, T01; RF-028-01, 03, 04, 07 y 08; CE-028-01 a 03): se prueba a sí mismo contra casos
+"""El oráculo a mano de los perfiles (spec 028, T01 y T04; RF-028-01, 03, 04, 07, 08 y 14; CE-028-01 a 03): se prueba a sí mismo contra casos
 triviales con su forma cerrada (trazas rectas y en L, rejillas de un plano, ejes rectos y en arco) a ≤ 10⁻⁹ m."""
 
 from __future__ import annotations
@@ -97,6 +97,30 @@ class HolesTest(unittest.TestCase):
         z = np.array([1.0, np.nan, np.nan, 2.0, 3.0, np.nan, 4.0, np.nan])
         self.assertEqual(hand.holes(s, z), [(1.0, 2.0), (5.0, 5.0), (7.0, 7.0)])
         self.assertEqual(hand.holes(s, np.ones(8)), [])
+
+
+class AreaTest(unittest.TestCase):
+    def test_constant_difference_is_a_rectangle(self) -> None:
+        """RF-028-14: con 2,5 m de diferencia constante en 12 m, 30 m² por encima de la primera y nada por debajo (y al revés)."""
+        s, za = [0.0, 3.0, 7.5, 12.0], [100.0, 101.0, 99.0, 104.0]
+        zb = [z + 2.5 for z in za]
+        self.assertEqual(hand.area_between(s, za, zb), (30.0, 0.0))
+        self.assertEqual(hand.area_between(s, zb, za), (0.0, 30.0))
+
+    def test_crossing_inside_a_segment(self) -> None:
+        """RF-028-14: una diferencia de +4 a −4 en 10 m se cruza a 5 m: dos triángulos de 10 m²."""
+        self.assertEqual(hand.area_between([0.0, 10.0], [100.0, 100.0], [104.0, 96.0]), (10.0, 10.0))
+        # +2 → −1 en 4 m y −1 → +3 en 6 m: encima 8/3 + 27/4 y debajo 2/3 + 3/4.
+        above, below = hand.area_between([0.0, 4.0, 10.0], [0.0, 0.0, 0.0], [2.0, -1.0, 3.0])
+        self.assertAlmostEqual(above, 8.0 / 3.0 + 27.0 / 4.0, delta=TOL_M)
+        self.assertAlmostEqual(below, 2.0 / 3.0 + 3.0 / 4.0, delta=TOL_M)
+
+    def test_holes_are_not_joined(self) -> None:
+        """RF-028-04: los tramos con una cota que falta, en cualquiera de las dos, no cuentan."""
+        s, za = [0.0, 1.0, 2.0, 3.0, 4.0], [0.0, 0.0, 0.0, np.nan, 0.0]
+        zb = [1.0, np.nan, 1.0, 1.0, 1.0]
+        self.assertEqual(hand.area_between(s, za, zb), (0.0, 0.0))
+        self.assertEqual(hand.area_between(s[:3] + [3.0], [0.0] * 4, [1.0, np.nan, 1.0, 1.0]), (1.0, 0.0))
 
 
 class SeriesTest(unittest.TestCase):
