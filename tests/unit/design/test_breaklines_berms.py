@@ -32,6 +32,7 @@ from tests.support.package import import_geoblender
 breaklines = import_geoblender("design.breaklines")
 gis = import_geoblender("gis")
 messages = import_geoblender("design.messages")
+model = import_geoblender("design.model")
 provenance = import_geoblender("design.provenance")
 
 X0, Y0 = 702_310.0, 4_398_640.0
@@ -176,6 +177,74 @@ class FromBermGridTest(unittest.TestCase):
         self.assertEqual((berm.values.tobytes(), surface.values.tobytes()), before)
 
 
+START_BAND = slice(20, 26)
+"""Las columnas de la berma de arriba de las terrazas (1 303,4 m), que en :func:`terrace_design` **no se mueven**: la partida ya estaba
+ahí."""
+MOVED_M = 0.02
+"""El espesor mínimo con que una celda tiene movimiento (el de la 012)."""
+
+
+def terrace_design() -> tuple[Any, np.ndarray]:
+    """Las terrazas como la superficie de un escalonado calculado (sin su rejilla de bermas) y su partida: 2 m por encima en todas las
+    celdas salvo las de la berma de arriba (:data:`START_BAND`), donde ya estaba."""
+    _berm, surface = terraces()
+    start = surface.values + 2.0
+    start[:, START_BAND] = surface.values[:, START_BAND]
+    return surface, start
+
+
+def hand_berm_grid(surface: Any, levels: dict[float, tuple[int, int]], rows: slice = slice(None)) -> Any:
+    """La rejilla de cotas de berma hecha a mano: la cota de la superficie en las columnas de ``levels`` (en sus filas ``rows``), ``NaN``
+    fuera."""
+    berm = np.full(surface.values.shape, NAN)
+    for first, stop in levels.values():
+        berm[rows, first:stop] = surface.values[rows, first:stop]
+    return dfx.raster(surface.grid, berm)
+
+
+class ProfileBermGridTest(unittest.TestCase):
+    """T36 (RF-028-16): la rejilla de cotas de berma de una superficie escalonada **calculada al vuelo** con el perfil y el ancla
+    registrados (``profile_berm_grid``, con ``design.berms.berms_steps`` de la 013, RF-013-28): la de una cantera de la 014, que no guarda
+    ``des_brm_``."""
+
+    def test_the_berms_of_the_profile_with_movement_and_nothing_else(self) -> None:
+        """RF-028-16, RF-013-28: con bancos de 8 m anclados a 1 287,4 m, las bermas son las celdas planas a 1 287,4 y 1 295,4 m que se
+        mueven; la de 1 303,4 m está a una cota de anclaje pero no se mueve (la partida ya estaba ahí: no es una berma del diseño) y las dos
+        celdas llanas a 1 300 m no están a una cota de anclaje: ninguna de las dos es berma. Sus roturas son las de esa rejilla hecha a
+        mano, bit a bit."""
+        surface, start = terrace_design()
+        found = breaklines.profile_berm_grid(surface, start, 8.0, 1287.4, MOVED_M)
+        wanted = hand_berm_grid(surface, {1287.4: (0, 8), 1295.4: (10, 18)})
+        self.assertTrue(found.grid.same_geometry(surface.grid))
+        self.assertTrue(np.array_equal(found.values, wanted.values, equal_nan=True))
+        lines = breaklines.from_berm_grid(found, surface)
+        self.assertEqual([(line.kind, line.level_m, line.xyz.tobytes()) for line in lines.lines],
+                         [(line.kind, line.level_m, line.xyz.tobytes()) for line in breaklines.from_berm_grid(wanted, surface).lines])
+        self.assertEqual({line.level_m for line in lines.lines}, {1287.4, 1295.4})
+
+    def test_the_profile_and_the_anchor_cell_by_cell(self) -> None:
+        """RF-013-28 (el perfil de cada sector y la rejilla de anclas): con la altura y el ancla como mapas por celda, las filas del sur
+        ancladas a 1 287,9 m no tienen bermas a 1 287,4 ni a 1 295,4 m; las del norte, sí."""
+        surface, start = terrace_design()
+        anchor = np.full(surface.values.shape, 1287.4)
+        anchor[6:, :] = 1287.9
+        found = breaklines.profile_berm_grid(surface, start, np.full(surface.values.shape, 8.0), anchor, MOVED_M)
+        wanted = hand_berm_grid(surface, {1287.4: (0, 8), 1295.4: (10, 18)}, slice(0, 6))
+        self.assertTrue(np.array_equal(found.values, wanted.values, equal_nan=True))
+
+    def test_errors_and_the_inputs_are_not_modified(self) -> None:
+        """Errores del programa: una superficie que no es un ``Raster`` (``TypeError``) o una partida de otra forma (``ValueError``); las
+        entradas no se modifican."""
+        surface, start = terrace_design()
+        before = (surface.values.tobytes(), start.tobytes())
+        breaklines.profile_berm_grid(surface, start, 8.0, 1287.4, MOVED_M)
+        self.assertEqual((surface.values.tobytes(), start.tobytes()), before)
+        with self.assertRaises(TypeError):
+            breaklines.profile_berm_grid(surface.values, start, 8.0, 1287.4, MOVED_M)
+        with self.assertRaises(ValueError):
+            breaklines.profile_berm_grid(surface, start[:, :-1], 8.0, 1287.4, MOVED_M)
+
+
 class DeclarationsTest(unittest.TestCase):
     def test_the_source_of_the_berms(self) -> None:
         """Plan §5.3 (T17): la fuente de las bermas va detrás de la de la corta; los ajustes la aceptan, y las entradas llevan la rejilla de
@@ -190,6 +259,29 @@ class DeclarationsTest(unittest.TestCase):
         self.assertEqual([(use.item, use.role, use.frozen) for use in uses],
                          [("des_srf_bancos", "surface", None), ("des_brm_bancos", provenance.FAMILIES_BY_CODE[provenance.BERMS_GRID].role, None)])
         self.assertEqual(breaklines.discard_text("berms_not_live"), "rejilla de cotas de berma descartada o sin calcular")
+
+    def test_what_defines_the_benching_of_a_quarry(self) -> None:
+        """T36 (RF-028-16, RF-008-24): de una superficie de una cantera de la 014, las roturas consumen además lo que define su escalonado
+        y que leen al vuelo: la superficie de partida (``start_surface``: qué celdas se mueven), la rejilla de anclas del lado con el ancla
+        en rejilla (``anchors``), los fondos y los corredores del lado anclado «al fondo de cada muro» y la tabla de los sectores si está
+        registrada (el perfil de cada celda); el perfil y el ancla anotados van en la propia superficie (si cambian, la cantera se
+        recalcula y la superficie cambia)."""
+        request = model.QuarryRequest(
+            name="Cantera Q", start="gis_dtm_partida", final=model.QuarrySide("p1", anchor="grid", anchor_grid="gis_dtm_anclas"),
+            exploitation=model.QuarrySide("p2", {"sector_2": "p1"}, anchor="nearest_floor"),
+            floors=model.LayerField("gis_fea_fondos", "cota"),
+            corridors=model.CorridorFields("gis_fea_corredores", "ancho", level_field="cota"))
+        values = {"res.verify.min_thickness_m": 0.02}
+        final = breaklines.QuarryBenching("des_fin_cantera_q", request, model.Surface.FINAL, values)
+        exploitation = breaklines.QuarryBenching("des_exp_cantera_q", request, model.Surface.EXPLOITATION, values)
+        self.assertEqual([(use.item, use.role) for use in final.uses()],
+                         [("gis_dtm_partida", "start_surface"), ("gis_dtm_anclas", "anchors")])
+        self.assertEqual([(use.item, use.role) for use in exploitation.uses(("core_sector", "core_untouchable_search"))],
+                         [("gis_dtm_partida", "start_surface"), ("gis_fea_fondos", "floors_layer"), ("gis_fea_corredores", "corridors_layer"),
+                          ("core_sector", "sectors")])
+        uses = breaklines.breakline_inputs("des_fin_cantera_q", benching=final.uses())
+        self.assertEqual([(use.item, use.role) for use in uses],
+                         [("des_fin_cantera_q", "surface"), ("gis_dtm_partida", "start_surface"), ("gis_dtm_anclas", "anchors")])
 
     def test_the_rejection_without_registered_benching(self) -> None:
         """RF-028-17: el rechazo dice por qué (sin escalonado registrado: ni rejilla de cotas de berma ni corta), que nunca se deducen bermas

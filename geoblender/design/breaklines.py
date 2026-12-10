@@ -35,14 +35,23 @@ tabla de bermas). Se mide en la propia rejilla porque es lo que se construyó: n
 qué sector es) ni el perfil (la berma de encima puede faltar o estar anclada a otra cota) dan la cara real. **El banco** cuenta las cotas de
 berma de la rejilla desde abajo, desde 0: el pie a la *i*-ésima es del banco *i* y su cabeza, del *i* − 1 (la de la más baja, de ninguno).
 
+**Una cantera de la 014** (T36) no guarda ``des_brm_``, pero su operación registró cómo escalonó cada una de sus dos superficies
+(:class:`QuarryBenching`, :func:`quarry_benching_of`): el perfil base y el de cada sector de su lado y su ancla (la del perfil, una rejilla
+de anclas o «al fondo de cada muro») en sus ajustes, y la altura y el ancla de cada perfil y el espesor mínimo **anotados** (no los de hoy).
+Con eso la rejilla de cotas de berma se calcula **al vuelo** (:func:`quarry_berm_grid`, :func:`profile_berm_grid`: ``design.berms`` de la
+013, como la mide la cantera al escalonar) y no se guarda; las roturas salen de ella con :func:`from_berm_grid`. No se deduce nada de las
+curvas: lo que define las bermas son parámetros registrados (RF-028-17).
+
 Las pistas (T18), los bordes (T19) y los filtros (T20) son **otras fuentes** que se añaden a :data:`SOURCES` y a ``_SOURCE_LINES`` con su
 función, sus entradas y sus motivos de descarte; la operación, la tabla y el recuento no cambian.
 
 **La operación** ``des.breaklines`` (de versión; ``design.provenance``): sus ajustes (:func:`breakline_settings`: el nombre, la
 superficie, las fuentes y las cortas por código), lo que consume (:func:`breakline_inputs`: la superficie con el papel ``surface``, de
-cada corta, sus polilíneas y sus rampas, y la rejilla de cotas de berma del escalonado que hizo la superficie, :func:`berm_grid_of`) y nada
-de parámetros (los filtros de D-5 son de la T20). Las fuentes salen de lo que tiene la versión: la corta, si hay cortas; las bermas, si la
-superficie tiene su rejilla. **Sin escalonado registrado** (ni lo uno ni lo otro), se rechaza (RF-028-17, ``des.breaklines_no_benching``):
+cada corta, sus polilíneas y sus rampas, y la rejilla de cotas de berma del escalonado que hizo la superficie, :func:`berm_grid_of`, o, de
+una cantera de la 014, lo que leen al vuelo para su escalonado, :meth:`QuarryBenching.uses`: la superficie de partida, la rejilla de anclas
+o los fondos y corredores, y los sectores; el perfil y el ancla anotados van con la superficie, que la cantera reescribe al recalcularse) y
+nada de parámetros (los filtros de D-5 son de la T20). Las fuentes salen de lo que tiene la versión: la corta, si hay cortas; las bermas, si
+la superficie tiene su rejilla o es de una cantera con su escalonado registrado. **Sin escalonado registrado** (nada de eso), se rechaza (RF-028-17, ``des.breaklines_no_benching``):
 dice por qué y qué superficies de la versión lo tienen (:func:`benched_surfaces`), y no deduce bermas de las curvas; las curvas y los
 bordes se siguen pidiendo aparte. Guardar (:func:`save_breaklines`) y
 recalcular (:func:`recompute_breaklines`) hacen lo mismo con la operación «en curso» (:func:`write_breaklines`): leen las fuentes,
@@ -55,10 +64,11 @@ mano (RF-008-56). Este módulo es **perezoso** (``design.provenance`` declara la
 
 from __future__ import annotations
 
+import json
 import math
 import sqlite3
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
@@ -69,6 +79,7 @@ from ..core.datasets import registry as dataset_registry
 from ..core.datasets.model import DatasetRecord, DatasetSpec
 from ..core.gpkg.base import ColumnDef, create_feature_table
 from ..core.gpkg.wkb import decode_geometry, encode_geometry
+from ..core.project.model import Progress
 from ..core.provenance.operations import OperationHandle, Use
 from ..core.provenance.operations import operation as run_operation
 from ..core.provenance.recompute import RecomputeRequest
@@ -76,14 +87,20 @@ from ..core.versions import read as versions_read
 from ..core.versions.model import Version
 from ..gis.contours import contours_from_raster
 from ..gis.grid import Grid
+from ..gis.masks.store import available_tables, search_sectors
 from ..gis.raster import Raster
-from ..gis.store import StoreProject, insert_rows, project_references
-from . import entities, entity_store, pit_layer, provenance
-from .berms import ANCHOR_TOLERANCE_M
+from ..gis.store import StoreProject, insert_rows, load_features, project_references
+from ..gis.vector import FeatureLayer
+from . import entities, entity_store, pit_layer, provenance, quarry
+from .berms import ANCHOR_TOLERANCE_M, Berms, BermScope, berms_steps
 from .messages import DesignError
+from .model import AnchorMode, QuarryRequest, QuarrySide, Surface
+from .params import VERIFY_MIN_THICKNESS, BenchParam, bench_key
 from .pit_layer import PitLayerRow
-from .store import require_version
+from .report import moved_cells
+from .store import design_surface_of, require_version
 from .surfaces import read_surface
+from .zones import sector_labels
 
 __all__ = [
     "COLUMNS",
@@ -95,8 +112,10 @@ __all__ = [
     "SOURCES",
     "SOURCE_BERMS",
     "SOURCE_PIT",
+    "START_SURFACE_ROLE",
     "Breakline",
     "Breaklines",
+    "QuarryBenching",
     "RampSides",
     "benched_surfaces",
     "berm_breaklines",
@@ -111,6 +130,9 @@ __all__ = [
     "from_berm_grid",
     "from_pit",
     "pit_breaklines",
+    "profile_berm_grid",
+    "quarry_benching_of",
+    "quarry_berm_grid",
     "read_breaklines",
     "read_breaklines_table",
     "read_ramp_sides",
@@ -150,6 +172,9 @@ COLUMNS: tuple[ColumnDef, ...] = (
 """Las columnas de ``des_dbk_`` además de la geometría (plan §5.2): el tipo, la cota (vacía si es variable), la altura de banco, el banco, la
 longitud en planta (m) y la pendiente (%, de las de cota variable)."""
 COLUMN_NAMES: tuple[str, ...] = tuple(column.name for column in COLUMNS)
+START_SURFACE_ROLE = "start_surface"
+"""El papel de la superficie de partida de una cantera de la 014 en las roturas de una de sus superficies (T36): dice qué celdas se
+mueven, y solo las que se mueven son bermas (RF-013-28)."""
 _SAME_M = 1e-9
 
 
@@ -587,6 +612,34 @@ def from_berm_grid(berms: Raster, surface: Raster) -> Breaklines:
     return Breaklines(tuple(found), MappingProxyType(dict(sorted(discarded.items()))))
 
 
+def _result(steps: Iterator[Progress]) -> Any:
+    """El resultado del último paso de ``steps``, llevados de una vez (sin ceder el hilo)."""
+    last = None
+    for last in steps:
+        pass
+    if last is None:
+        raise ValueError("unos pasos sin ningún paso")
+    return last.result
+
+
+def profile_berm_grid(surface: Raster, start: np.ndarray, height: float | np.ndarray, anchor: float | np.ndarray,
+                      min_thickness_m: float) -> Raster:
+    """La rejilla de cotas de berma (como ``des_brm_``: la cota real en las celdas de berma, ``NaN`` fuera) de la superficie escalonada
+    ``surface`` **calculada al vuelo** con el escalonado que la hizo (T36; RF-028-16, RF-013-28): ``design.berms.berms_steps`` con la altura
+    de banco ``height`` y el ancla ``anchor`` (m; un número o un mapa por celda: el perfil de cada sector, la rejilla de anclas o «al fondo
+    de cada muro») y, como movimiento, las celdas que difieren de la partida ``start`` (m, de la forma de la superficie) más que
+    ``min_thickness_m`` (``design.report.moved_cells``): lo mismo que mide la 013 al escalonar. ``TypeError`` si ``surface`` no es un
+    ``Raster``; ``ValueError`` (los de ``berms_steps`` y ``moved_cells``) si las formas no casan o el perfil no vale en una celda que se
+    mueve. Las entradas no se modifican."""
+    if not isinstance(surface, Raster):
+        raise TypeError("la rejilla de bermas al vuelo sale de un Raster: la superficie escalonada")
+    values = np.asarray(surface.values, dtype=np.float64)
+    moved = moved_cells(start, values, min_thickness_m)
+    measured: Berms = _result(berms_steps(values, surface.grid, height, anchor, np.zeros(values.shape, dtype=np.int8),
+                                          (BermScope("", ""),), moved=moved))
+    return Raster(surface.grid, measured.grid, surface.crs, surface.vertical)
+
+
 # --- La operación -----------------------------------------------------------------------------------------------------------
 
 
@@ -607,17 +660,20 @@ def breakline_settings(name: str, surface: str, *, sources: Sequence[str] = SOUR
             "pits": sorted(codes, key=entities.code_order)}
 
 
-def breakline_inputs(surface: str, pits: Iterable[tuple[str, str]] = (), *, berms: str | None = None, frozen: str | None = None) -> tuple[Use, ...]:
+def breakline_inputs(surface: str, pits: Iterable[tuple[str, str]] = (), *, berms: str | None = None, benching: Iterable[Use] = (),
+                     frozen: str | None = None) -> tuple[Use, ...]:
     """Lo que consume ``des.breaklines``: la superficie (el nombre o el uid de su dato) con el papel ``surface`` (con ``frozen``, la de esa
-    revisión congelada), de cada corta, el nombre de sus polilíneas (``des_pbl_``) y de sus rampas (``des_prl_``) con sus papeles y, si se
-    da, la rejilla de cotas de berma ``berms`` (``des_brm_``) con el papel de su familia."""
+    revisión congelada), de cada corta, el nombre de sus polilíneas (``des_pbl_``) y de sus rampas (``des_prl_``) con sus papeles, si se
+    da, la rejilla de cotas de berma ``berms`` (``des_brm_``) con el papel de su familia y, de una superficie de una cantera de la 014, lo
+    que define su escalonado (``benching``, :meth:`QuarryBenching.uses`; T36)."""
     found = [Use(surface, provenance.SURFACE_ROLE, frozen=frozen)]
     for polylines, ramps in pits:
         found.append(Use(polylines, provenance.PIT_POLYLINES_ROLE))
         found.append(Use(ramps, provenance.PIT_RAMPS_ROLE))
     if berms is not None:
         found.append(Use(berms, provenance.FAMILIES_BY_CODE[provenance.BERMS_GRID].role))
-    return tuple(found)
+    found.extend(benching)
+    return tuple(dict.fromkeys(found))
 
 
 def _berm_names(conn: sqlite3.Connection, version: Version) -> dict[str, list[str]]:
@@ -645,6 +701,150 @@ def berm_grid_of(project: StoreProject, version: Version, surface: str) -> str |
     return names[0] if names else None
 
 
+_QUARRY_SIDES: tuple[tuple[str, Surface], ...] = (
+    (provenance.FAMILIES_BY_CODE[provenance.EXPLOITATION_GRID].prefix, Surface.EXPLOITATION),
+    (provenance.FAMILIES_BY_CODE[provenance.FINAL_GRID].prefix, Surface.FINAL))
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class QuarryBenching:
+    """El escalonado **registrado** de una superficie de una cantera de la 014 (T36; RF-028-16, RF-028-17): la cantera no guarda su rejilla
+    de cotas de berma (``des_brm_``), pero su operación registró cómo escalonó cada superficie. ``surface``, el nombre del dato
+    (``des_exp_`` o ``des_fin_``); ``request``, la cantera (sus ajustes: el perfil base y el de cada sector de cada lado, su ancla, sus
+    fondos y corredores y su superficie de partida); ``side``, de qué lado es; ``values``, lo que **anotó** la operación (clave → valor): la
+    altura y el ancla de cada perfil del lado y el espesor mínimo de la 012."""
+
+    surface: str
+    request: QuarryRequest
+    side: Surface
+    values: Mapping[str, object]
+
+    @property
+    def stepping(self) -> QuarrySide:
+        """El lado de la cantera que hizo la superficie."""
+        return self.request.side(self.side)
+
+    def uses(self, available: Collection[str] = ()) -> tuple[Use, ...]:
+        """Lo que las roturas leen al vuelo para su escalonado (entradas de ``des.breaklines``): la superficie de partida
+        (:data:`START_SURFACE_ROLE`), la rejilla de anclas del lado con el ancla en rejilla (``anchors``), los fondos y los corredores del
+        lado anclado «al fondo de cada muro» (sus papeles de la 014) y la tabla de los sectores si está en ``available`` (los datos
+        registrados del proyecto: el perfil de cada celda sale de su sector). La altura y el ancla anotadas no son una entrada: van con la
+        superficie, que la cantera reescribe al recalcularse con otros."""
+        side = self.stepping
+        found = [Use(self.request.start, START_SURFACE_ROLE)]
+        if AnchorMode(side.anchor) is AnchorMode.GRID and side.anchor_grid is not None:
+            found.append(Use(side.anchor_grid, provenance.ANCHORS_ROLE))
+        if AnchorMode(side.anchor) is AnchorMode.NEAREST_FLOOR:
+            if self.request.floors is not None:
+                found.append(Use(self.request.floors.layer, provenance.FLOORS_LAYER_ROLE))
+            if self.request.corridors is not None:
+                found.append(Use(self.request.corridors.layer, provenance.CORRIDORS_LAYER_ROLE))
+        found.extend(use for use in provenance.sector_inputs(available) if use.role == provenance.SECTORS_ROLE)
+        return tuple(dict.fromkeys(found))
+
+
+def _recorded_number(rows: Mapping[str, Any], key: str, positive: bool) -> float | None:
+    """El valor anotado ``key`` como número finito (> 0 con ``positive``), o ``None`` si no lo anotó o no vale."""
+    text = rows.get(key)
+    if text is None:
+        return None
+    try:
+        value = json.loads(text)
+    except (TypeError, ValueError):
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or (positive and value <= 0.0):
+        return None
+    return float(value)
+
+
+def _quarry_benching(conn: sqlite3.Connection, version: Version, surface: str) -> QuarryBenching | None:
+    """:func:`quarry_benching_of` con una conexión abierta."""
+    origin = design_surface_of(conn, surface, version.uid)
+    if origin is None or origin.op_type != provenance.QUARRY:
+        return None
+    side = next((found for prefix, found in _QUARRY_SIDES if origin.record.name.startswith(prefix)), None)
+    if side is None:
+        return None
+    try:
+        request = provenance.quarry_request(origin.settings)
+    except ValueError:
+        return None
+    stepping = request.side(side)
+    rows = {str(key): value for key, value in conn.execute(
+        "SELECT key, value FROM gb_operation_param WHERE operation_uid = ?", (origin.operation_uid,))}
+    values: dict[str, object] = {}
+    for code in (stepping.base_profile, *(profile for _sector, profile in stepping.sector_profiles)):
+        for param, positive in ((BenchParam.HEIGHT, True), (BenchParam.ANCHOR, False)):
+            key = bench_key(code, param)
+            value = _recorded_number(rows, key, positive)
+            if value is None:
+                return None
+            values[key] = value
+    thickness = _recorded_number(rows, VERIFY_MIN_THICKNESS, False)
+    if thickness is None or thickness < 0.0:
+        return None
+    values[VERIFY_MIN_THICKNESS] = thickness
+    return QuarryBenching(origin.record.name, request, side, MappingProxyType(values))
+
+
+def quarry_benching_of(project: StoreProject, version: Version, surface: str) -> QuarryBenching | None:
+    """El escalonado registrado (:class:`QuarryBenching`) de la superficie ``surface`` (su nombre o su uid) de la versión ``version`` si es
+    una de las dos de una cantera de la 014 (``des_exp_`` o ``des_fin_``, viva, de ``des.quarry``) cuya operación anotó la altura y el ancla
+    de cada perfil de su lado y el espesor mínimo (T36); ``None`` si no (otra superficie, una importada, o una cantera sin ese perfil
+    anotado: RF-028-17). Solo lee."""
+    with project.read() as conn:
+        return _quarry_benching(conn, version, surface)
+
+
+def _per_label(values: Sequence[float], labels: np.ndarray) -> float | np.ndarray:
+    """Un valor por etiqueta como un número, si es el mismo en todas, o un mapa por celda (como el escalonado de la 013)."""
+    table = np.asarray(values, dtype=np.float64)
+    return float(table[0]) if bool(np.all(table == table[0])) else table[labels]
+
+
+def _features(project: StoreProject, name: str) -> FeatureLayer:
+    layer = load_features(project, name)
+    if not isinstance(layer, FeatureLayer):
+        raise ValueError(f"«{name}» no es una capa de entidades del proyecto (gis_fea_)")
+    return layer
+
+
+def quarry_berm_grid(project: StoreProject, version: Version, benching: QuarryBenching, *, surface: Raster | None = None) -> Raster:
+    """La rejilla de cotas de berma de la superficie de una cantera de la 014 **calculada al vuelo** (T36; RF-028-16) con lo que registró
+    su operación (``benching``, :func:`quarry_benching_of`), como la mide la cantera al escalonar cada lado (``design.pipeline``): la altura y
+    el ancla anotadas del perfil de cada celda (el del sector, por los sectores de búsqueda de la versión, o el base), o el ancla del lado
+    (la rejilla de anclas leída o «al fondo de cada muro»: la cota del fondo más próximo de sus fondos y corredores,
+    ``design.quarry.floor_anchor_steps``), y el movimiento frente a su superficie de partida con el espesor mínimo anotado
+    (:func:`profile_berm_grid`). ``surface``, la superficie ya leída (si no, se lee). **No se guarda.** Solo lee."""
+    request, side = benching.request, benching.stepping
+    found = surface if surface is not None else read_surface(project, benching.surface, version_uid=version.uid)
+    grid = found.grid
+    start = read_surface(project, request.start, version_uid=version.uid)
+    if not start.grid.same_geometry(grid):
+        raise ValueError(f"la superficie de partida «{request.start}» no es de la rejilla de «{benching.surface}»")
+    with project.read() as conn:
+        sectors = tuple(sector for sector, _source in search_sectors(conn, project, version.uid))
+    labels = sector_labels(sectors, grid).astype(np.intp)
+    assigned = dict(side.sector_profiles)
+    by_label = [side.base_profile, *(assigned.get(sector.code, side.base_profile) for sector in sectors)]
+    values = benching.values
+    heights = _per_label([float(values[bench_key(code, BenchParam.HEIGHT)]) for code in by_label], labels)  # type: ignore[arg-type]
+    mode = AnchorMode(side.anchor)
+    anchor: float | np.ndarray
+    if mode is AnchorMode.GRID and side.anchor_grid is not None:
+        anchor = read_surface(project, side.anchor_grid, version_uid=version.uid).values
+    elif mode is AnchorMode.NEAREST_FLOOR:
+        floors = None if request.floors is None else quarry.floor_map(_features(project, request.floors.layer), request.floors,
+                                                                       start.values, grid)
+        corridors = None if request.corridors is None else quarry.corridor_cells(_features(project, request.corridors.layer),
+                                                                                  request.corridors, grid, start=start.values)
+        joined = quarry.join_floors(floors, corridors)
+        anchor = np.full(grid.shape, np.nan) if joined is None else _result(quarry.floor_anchor_steps(joined, grid)).grid
+    else:
+        anchor = _per_label([float(values[bench_key(code, BenchParam.ANCHOR)]) for code in by_label], labels)  # type: ignore[arg-type]
+    return profile_berm_grid(found, start.values, heights, anchor, float(values[VERIFY_MIN_THICKNESS]))  # type: ignore[arg-type]
+
+
 def benched_surfaces(project: StoreProject, version: Version) -> tuple[str, ...]:
     """Las superficies de la versión ``version`` con escalonado registrado por una rejilla de cotas de berma (las rejillas vivas que escribió
     la operación de una rejilla de bermas viva, sin ella), por nombre: las que se nombran al rechazar las roturas de una que no lo tiene
@@ -658,7 +858,8 @@ def benched_surfaces(project: StoreProject, version: Version) -> tuple[str, ...]
             if str(name).startswith(prefix):
                 continue
             record = dataset_registry.get(conn, str(name), version_uid=version.uid)
-            if record is not None and record.live and record.operation_uid in operations:
+            if record is not None and record.live and (record.operation_uid in operations
+                                                       or _quarry_benching(conn, version, record.name) is not None):
                 found.append(record.name)
     return tuple(found)
 
@@ -717,12 +918,17 @@ def _pit_source(project: StoreProject, version: Version, settings: Mapping[str, 
 
 def berm_breaklines(project: StoreProject, version: Version, surface: str) -> Breaklines:
     """Las roturas de la superficie ``surface`` de la versión ``version`` desde su rejilla de cotas de berma (la fuente
-    :data:`SOURCE_BERMS`): la de :func:`berm_grid_of` y la propia superficie, leídas, por :func:`from_berm_grid`; si ya no la tiene viva (se
-    descartó el escalonado), nada, contado (``berms_not_live``). Solo lee."""
+    :data:`SOURCE_BERMS`): la de :func:`berm_grid_of` y la propia superficie, leídas, por :func:`from_berm_grid`; de una superficie de una
+    cantera de la 014, la calculada al vuelo con su escalonado registrado (:func:`quarry_berm_grid`, T36); si ya no tiene ninguna de las dos
+    (se descartó el escalonado), nada, contado (``berms_not_live``). Solo lee."""
     grid = berm_grid_of(project, version, surface)
-    if grid is None:
+    if grid is not None:
+        return from_berm_grid(read_surface(project, grid, version_uid=version.uid), read_surface(project, surface, version_uid=version.uid))
+    benching = quarry_benching_of(project, version, surface)
+    if benching is None:
         return Breaklines((), MappingProxyType({"berms_not_live": 1}))
-    return from_berm_grid(read_surface(project, grid, version_uid=version.uid), read_surface(project, surface, version_uid=version.uid))
+    found = read_surface(project, surface, version_uid=version.uid)
+    return from_berm_grid(quarry_berm_grid(project, version, benching, surface=found), found)
 
 
 def _berm_source(project: StoreProject, version: Version, settings: Mapping[str, Any]) -> Breaklines:
@@ -808,20 +1014,23 @@ def save_breaklines(project: StoreProject, surface: str, *, version: str, name: 
                     frozen: str | None = None) -> tuple[DatasetRecord, ...]:
     """Las roturas de la superficie ``surface`` (el nombre de su dato; congelada si se da ``frozen``) en la versión ``version`` (uid o
     código; editable), con el nombre ``name`` (por defecto, el de la superficie), de las cortas ``pits`` (por código; ninguna: todas las
-    calculadas y vivas de la versión) y de la rejilla de cotas de berma de la superficie (:func:`berm_grid_of`), si la tiene: las fuentes
-    son las que hay. Con el mismo nombre en la misma versión, sustituye su contenido. Rechazos sin escribir nada: los de
+    calculadas y vivas de la versión) y de la rejilla de cotas de berma de la superficie (:func:`berm_grid_of`), si la tiene, o de su
+    escalonado registrado de cantera de la 014 (:func:`quarry_benching_of`, T36): las fuentes son las que hay. Con el mismo nombre en la misma versión, sustituye su contenido. Rechazos sin escribir nada: los de
     ``design.store.require_version`` (RF-009-21), ``ValueError`` si se pide una corta que no está, ``des.breaklines_no_benching`` si no hay
-    escalonado registrado (ni cortas ni rejilla de bermas; RF-028-17) y los de la procedencia."""
+    escalonado registrado (ni cortas, ni rejilla de bermas, ni cantera con su perfil; RF-028-17) y los de la procedencia."""
     found_version = require_version(project, version, provenance.BREAKLINES)
     codes, names = _pit_inputs(project, found_version, list(pits))
     berms = berm_grid_of(project, found_version, surface)
-    sources = [source for source, present in ((SOURCE_PIT, bool(codes)), (SOURCE_BERMS, berms is not None)) if present]
+    benching = None if berms is not None else quarry_benching_of(project, found_version, surface)
+    stepped = berms is not None or benching is not None
+    sources = [source for source, present in ((SOURCE_PIT, bool(codes)), (SOURCE_BERMS, stepped)) if present]
     shown = surface if name is None else name
     if not sources:
         raise _no_benching(project, found_version, shown, surface)
     settings = breakline_settings(shown, surface, sources=sources, pits=codes)
     provenance.dataset_name(provenance.BREAKLINES_TABLE, settings["name"])  # un nombre sin letras ni cifras no vale
-    with run_operation(project, provenance.BREAKLINES, settings=settings, inputs=breakline_inputs(surface, names, berms=berms, frozen=frozen),
+    with run_operation(project, provenance.BREAKLINES, settings=settings, inputs=breakline_inputs(
+            surface, names, berms=berms, benching=() if benching is None else benching.uses(available_tables(project)), frozen=frozen),
                        version=found_version.uid) as handle:
         return write_breaklines(project, handle)
 
