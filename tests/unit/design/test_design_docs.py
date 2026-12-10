@@ -126,7 +126,7 @@ EXAMPLES = (
     "Semillas: celdas de «Topografía_2026» · zona de «Limite_legal»",
     # Términos que la guía explica y no son un texto de la interfaz.
     "No resuelto por la rejilla", "no resuelto por la rejilla",
-    "NaN", "sin dato", "de diseño", "de cuadrícula",
+    "NaN", "de diseño", "de cuadrícula",
     "límite legal ∪ lo que hay que sostener",
     # Lo que la guía dice que es de otra entrada (R-34).
     "ancla al fondo de cada muro", "solo donde corresponde",

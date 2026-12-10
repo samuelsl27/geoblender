@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""La herramienta de perfil, con eventos simulados (spec 028, T09; HU-028-1; RF-028-10, RF-028-25; plan 028 §5.5, P-1, P-2 y P-3;
-UI-04, UI-11, UI-14, UI-16, UI-17, UI-18).
+"""La herramienta de perfil, con eventos simulados (spec 028, T09 y T10; HU-028-1; RF-028-10, RF-028-11, RF-028-25; plan 028 §5.5, P-1,
+P-2 y P-3; UI-04, UI-07, UI-11, UI-14, UI-16, UI-17, UI-18).
 
 Un proyecto propio (200 × 200 m en celdas de 2 m, sin versiones) con dos superficies inventadas —un plano inclinado y otro con un
 bloque sin dato— y una capa de líneas con un eje. En ``blender -b`` no hay regiones ni se aplica un cambio de espacio de trabajo: la
 prueba sustituye solo **el rayo de la vista** bajo el ratón (``gis_profile.view_ray``), la tolerancia de elegir una línea, la
-disposición «Diseño y perfil» (``open_layout``, ``restore_layout``) y su segunda área (``elevation_area``); lo demás es de verdad (la
+disposición «Diseño y perfil» (``open_layout``, ``restore_layout``), su segunda área (``elevation_area``), el punto del ratón en ella
+(``elevation_point``) y lo que pinta la GPU (``bl.draw.dh_overlay.paint``); lo demás es de verdad (la
 lista de superficies, la lectura por ventana, el muestreo, el alzado de ``bl.draw.profile`` y el proyecto). Los valores son **de
 prueba**, inventados.
 
@@ -20,6 +21,10 @@ prueba**, inventados.
   quitan la traza, el alzado y el texto de la barra, vacían la caché y no escriben nada; con Esc vuelve la disposición de antes.
 - RF-028-10, UI-18 (e): Intro con una traza válida no escribe nada (guardar llega con «Guardar perfil»); la orden es la real del
   catálogo, no la provisional.
+- RF-028-11, UI-07, UI-11 (f): con el ratón sobre el alzado, la abscisa, X, Y y la cota de cada superficie en ese punto (m con
+  dos decimales y coma; el hueco, «sin dato») y su marca en planta sobre la traza; el cursor y su marca **nunca** entran en lo que se
+  guardaría o exportaría (el perfil de la herramienta, sus filas de estaciones y el CSV de la T07 no cambian) ni en el alzado construido,
+  y se quitan al salir del alzado, al cambiar la traza y al cerrar.
 
 Se ejecuta con ``tools/run_blender_tests.py``.
 """
@@ -69,6 +74,26 @@ def plane_b(x: Any, y: Any) -> Any:
 def press(kind: str, *, at: tuple[float, float] | None = None, value: str = "PRESS") -> SimpleNamespace:
     """Un evento simulado: ``at``, el punto relativo al centro, en planta, al que apunta el ratón (lo traduce el rayo sustituido)."""
     return SimpleNamespace(type=kind, value=value, mouse_x=0, mouse_y=0, at=at)
+
+
+def write_grid(project: Any, name: str, values: np.ndarray) -> str:
+    """La rejilla ``values`` del proyecto (su ventana y su paso) como superficie ``name``, con la operación de remuestreo de la 006."""
+    gis_store = _module("gis.store")
+    record = project.record
+    grid = _module("gis.grid").project_grid(record.window, float(record.grid_step_m))
+    crs, vertical = gis_store.project_references(project)
+    handle = _module("core.provenance.operations").begin_operation(project, _module("gis.provenance").RESAMPLE, settings={"nombre": name},
+                                                                   executor="blender")
+    library, library_version = _module("gis.crs").crs_library()
+    with gis_store.ResultWriter(project, handle) as out:
+        out.raster(name, _module("gis.raster").Raster(grid, values, crs, vertical))
+        records = out.commit(software={library: library_version}, message=REASON)
+    return str(records[0].name)
+
+
+def measure(text: str) -> float:
+    """El ancho de un texto sin ``blf`` (7 px por carácter)."""
+    return 7.0 * len(text)
 
 
 class FakeRows(list):
@@ -125,16 +150,7 @@ class ProfileToolTest(unittest.TestCase):
 
     @classmethod
     def write_grid(cls, name: str, values: np.ndarray) -> str:
-        record = cls.project.record
-        grid = _module("gis.grid").project_grid(record.window, float(record.grid_step_m))
-        crs, vertical = cls.gis_store.project_references(cls.project)
-        handle = _module("core.provenance.operations").begin_operation(cls.project, _module("gis.provenance").RESAMPLE, settings={"nombre": name},
-                                                                       executor="blender")
-        library, library_version = _module("gis.crs").crs_library()
-        with cls.gis_store.ResultWriter(cls.project, handle) as out:
-            out.raster(name, _module("gis.raster").Raster(grid, values, crs, vertical))
-            records = out.commit(software={library: library_version}, message=REASON)
-        return str(records[0].name)
+        return write_grid(cls.project, name, values)
 
     @classmethod
     def write_layer(cls) -> None:
@@ -368,6 +384,91 @@ class ProfileToolTest(unittest.TestCase):
         self.assertFalse(commands.is_provisional(cls))
         self.assertEqual(cls.bl_label, "Perfil de superficies")  # el texto del catálogo, en el idioma activo
         self.assertTrue(bpy.ops.geoblender.gis_draw_profile.poll())
+
+    # --- (f) El cursor sobre el alzado -----------------------------------------------------------------------------------------------------
+
+    def saved(self, tool: Any) -> tuple[Any, ...]:
+        """Lo que la herramienta guardaría y exportaría hoy con su traza: el perfil (sus estaciones, sus cotas y sus huecos), las filas de la
+        tabla de estaciones (``gis.profile_store.station_rows``) y el CSV de la T07 (``profile_csv_rows`` y ``profile_csv_bytes``)."""
+        store = _module("gis.profile_store")
+        profile, trace = tool._profile, np.array(tool._points, dtype=np.float64)
+        section = store.Section(0, "Perfil de prueba", None, trace, profile)
+        stored = store.StoredProfile("Perfil de prueba", store.KIND_PROFILE, "", "", "", {}, (section,), (), ())
+        points = profile.stations
+        arrays = tuple(np.array(item, copy=True) for item in (points.s, points.x, points.y, points.vertex, profile.z))
+        return (trace.tobytes(), profile.names, profile.holes, tuple(item.tobytes() for item in arrays), store.station_rows([section]),
+                store.profile_csv_bytes(store.profile_csv_rows(stored)))
+
+    def painted(self, region: Any) -> tuple[Any, tuple[Any, ...]]:
+        """Un redibujo del alzado sin GPU: lo construido y lo que se pintaría."""
+        overlay = _module("bl.draw.dh_overlay")
+        with mock.patch.object(overlay, "paint") as paint, mock.patch.object(self.drawn, "_measure", measure):
+            built = self.drawn.paint_region(self.area, region, scale=1.0)
+        self.assertIsNotNone(built)
+        return built, tuple(paint.call_args[0][0])
+
+    def hover(self, tool: Any, at: tuple[float, float] | None) -> None:
+        with mock.patch.object(self.tool, "elevation_point", return_value=at):
+            self.assertEqual(tool.modal(self.context, press("MOUSEMOVE", value="NOTHING")), {"PASS_THROUGH"})
+
+    def test_f_the_cursor_over_the_elevation_is_never_saved(self) -> None:
+        """RF-028-11, UI-07, UI-11: con el ratón sobre el alzado, su abscisa, X, Y y la cota de cada superficie en ese punto (m con
+        dos decimales y coma; en el hueco, «sin dato») y su marca en planta sobre la traza; lo que se guardaría o exportaría (el perfil, sus
+        filas y el CSV) y el alzado construido no cambian con el cursor encima; salir del alzado, cambiar la traza y Esc lo quitan."""
+        magnitudes = _module("core.magnitudes")
+        georef = _module("core.georef")
+        before = self.project_print()
+        tool = self.start()
+        self.click(tool, (-70.0, -60.0), (40.0, -60.0), (40.0, 50.0))
+        profile, saved = tool._profile, self.saved(tool)
+        region = SimpleNamespace(type="WINDOW", x=0, y=0, width=1200, height=480)
+        self.area.regions = (region,)
+        built, items = self.painted(region)
+        y = (built.plot[1] + built.plot[3]) / 2.0
+        for s, hole in ((50.0, False), (90.0, True)):
+            with self.subTest(abscisa=s):
+                self.hover(tool, (float(built.mapping.to_px(s, 0.0)[0]), y))
+                found = self.drawn.cursor()
+                self.assertIsNotNone(found)
+                x_abs, y_abs = CENTER[0] - 70.0 + s, CENTER[1] - 60.0
+                self.assertAlmostEqual(found.s, s, delta=1e-9)
+                self.assertAlmostEqual(found.x, x_abs, delta=1e-9)
+                self.assertAlmostEqual(found.y, y_abs, delta=1e-9)
+                self.assertAlmostEqual(found.z[0], float(plane_a(x_abs, y_abs)), delta=1e-9)
+                if hole:
+                    self.assertTrue(np.isnan(found.z[1]))
+                else:
+                    self.assertAlmostEqual(found.z[1], float(plane_b(x_abs, y_abs)), delta=1e-9)
+                again, shown = self.painted(region)
+                self.assertIs(again, built)  # el alzado construido no cambia: el cursor va aparte
+                self.assertEqual(shown[:len(items)], items)
+                texts = [item.text for item in shown[len(items):] if hasattr(item, "text")]
+                second = "sin dato" if hole else magnitudes.format("length", float(plane_b(x_abs, y_abs)))
+                self.assertEqual(texts, [f"Abscisa {magnitudes.format('length', s)}",
+                                         f"X {magnitudes.format('coordinate', x_abs)} · Y {magnitudes.format('coordinate', y_abs)}",
+                                         f"{self.surfaces[0]}: {magnitudes.format('length', float(plane_a(x_abs, y_abs)))}",
+                                         f"{self.surfaces[1]}: {second}"])
+                mark = self.tool.TRACE.mark
+                self.assertIsNotNone(mark)
+                local = georef.world_to_local(np.array([[x_abs, y_abs, float(plane_a(x_abs, y_abs))]]), georef.GeoOrigin(*(int(value) for value in self.origin)))[0]
+                self.assertTrue(np.allclose(mark[:2], local[:2], atol=1e-3))
+                self.assertIs(tool._profile, profile)
+                self.assertEqual(self.saved(tool), saved)  # nada del cursor en lo guardado ni en el CSV
+        self.hover(tool, None)  # fuera del alzado
+        self.assertIsNone(self.drawn.cursor())
+        self.assertIsNone(self.tool.TRACE.mark)
+        self.assertEqual(self.painted(region)[1], items)
+        self.hover(tool, (float(built.mapping.to_px(50.0, 0.0)[0]), y))
+        self.click(tool, (60.0, 60.0))  # otra traza: sin cursor ni marca hasta volver al alzado
+        self.assertIsNone(self.drawn.cursor())
+        self.assertIsNone(self.tool.TRACE.mark)
+        built, _items = self.painted(region)
+        self.hover(tool, (float(built.mapping.to_px(20.0, 0.0)[0]), y))
+        self.assertIsNotNone(self.drawn.cursor())
+        self.assertEqual(tool.modal(self.context, press("ESC")), {"CANCELLED"})
+        self.assertIsNone(self.drawn.cursor())
+        self.assertIsNone(self.tool.TRACE.mark)
+        self.assertEqual(self.project_print(), before)
 
 
 if __name__ == "__main__":

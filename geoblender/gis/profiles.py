@@ -28,6 +28,8 @@ float64.
 - Lo que pide la herramienta de perfil (spec 028, T09; RF-028-10; A2 y P-2): :func:`trace_window`, las filas y columnas de una
   rejilla que cubren la caja de la traza más una celda (lo que ``bl`` lee por ventana; la bilineal no necesita más), y
   :func:`nearest_line`, la línea más cercana a un punto dentro de una tolerancia (la tecla ``L``).
+- Lo que dice el cursor sobre el alzado (spec 028, T10; RF-028-11): :func:`probe`, el :class:`Probe` de una abscisa —X e Y sobre la
+  traza y la cota de cada superficie como la dibuja el alzado, NaN en un hueco—. Solo se lee el perfil: el cursor nunca entra en él.
 """
 
 from __future__ import annotations
@@ -48,6 +50,7 @@ from .tin import Tin, sample_tin
 
 __all__ = [
     "MERGE_M",
+    "Probe",
     "Profile",
     "Series",
     "Stations",
@@ -56,6 +59,7 @@ __all__ = [
     "area_between",
     "nearest_line",
     "pk_name",
+    "probe",
     "sample_profile",
     "series",
     "stations",
@@ -508,3 +512,45 @@ def nearest_line(lines: Sequence[np.ndarray], point: Sequence[float], tolerance_
         if distance <= tolerance and (best is None or distance < best[0]):
             best = (distance, index)
     return None if best is None else best[1]
+
+
+# --- Lo que dice el cursor sobre el alzado (spec 028, T10; RF-028-11) ---------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Probe:
+    """Lo que dice el cursor en la abscisa ``s`` (m) de un perfil: ``x`` e ``y`` absolutas sobre la traza y, por superficie (``names``,
+    en el orden del perfil), su cota ``z`` (m, float64; NaN sin dato)."""
+
+    s: float
+    x: float
+    y: float
+    names: tuple[str, ...]
+    z: tuple[float, ...]
+
+
+def probe(profile: Profile, s_m: float) -> Probe | None:
+    """El :class:`Probe` de ``profile`` en la abscisa ``s_m`` (RF-028-11): X e Y, lineales entre las dos estaciones que la rodean (las
+    estaciones incluyen cada vértice, así que caen sobre la traza), y cada cota, **la del alzado**: la lineal entre esas dos estaciones,
+    NaN si a una le falta (el alzado no une a través de un hueco, RF-028-04); en una estación, sus valores tal cual. Fuera de la primera
+    y la última abscisa, ``None``; una abscisa que no es finita, ``ValueError``. Coste O(log n); ``profile`` no se modifica."""
+    s = float(s_m)
+    if not math.isfinite(s):
+        raise ValueError(f"la abscisa del cursor es finita, no {s_m!r}")
+    at = np.asarray(profile.stations.s, dtype=np.float64)
+    if not len(at) or s < float(at[0]) or s > float(at[-1]):
+        return None
+    z = np.asarray(profile.z, dtype=np.float64)
+    right = int(np.searchsorted(at, s, side="left"))
+    if right < len(at) and float(at[right]) == s:
+        x, y = float(profile.stations.x[right]), float(profile.stations.y[right])
+        return Probe(s, x, y, tuple(profile.names), tuple(float(value) for value in z[:, right]))
+    left = right - 1
+    t = (s - float(at[left])) / (float(at[right]) - float(at[left]))
+
+    def between(values: np.ndarray) -> float:
+        a, b = float(values[left]), float(values[right])
+        return a + (b - a) * t
+
+    heights = tuple(between(row) if math.isfinite(row[left]) and math.isfinite(row[right]) else math.nan for row in z)
+    return Probe(s, between(profile.stations.x), between(profile.stations.y), tuple(profile.names), heights)

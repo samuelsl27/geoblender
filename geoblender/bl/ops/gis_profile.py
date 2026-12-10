@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""La herramienta de perfil de superficies (spec 028, T09; HU-028-1; RF-028-10, RF-028-25; plan 028 §5.5, P-1, P-2 y P-3; UI-04,
-UI-11, UI-14, UI-16, UI-17, UI-18).
+"""La herramienta de perfil de superficies (spec 028, T09 y T10; HU-028-1; RF-028-10, RF-028-11, RF-028-25; plan 028 §5.5, P-1, P-2
+y P-3; UI-04, UI-07, UI-11, UI-14, UI-16, UI-17, UI-18).
 
 «Perfil de superficies» (:class:`GEOBLENDER_OT_gis_draw_profile`, ``geoblender.gis_draw_profile``, Mayús+Alt+P) es una orden
 **modal**:
@@ -17,6 +17,10 @@ UI-11, UI-14, UI-16, UI-17, UI-18).
   ``gis.profiles.trace_window``— y se guardan **por su hash** en :data:`CACHE` mientras la herramienta está abierta (P-2): una ventana
   que ya cubre la traza no se vuelve a leer, y una mayor sustituye a la anterior. La traza provisional se dibuja en la planta en
   **coordenadas locales** (ADR-0005) y el alzado lleva «Perfil provisional (sin guardar)» en su leyenda y en la barra de estado (UI-14).
+- **El cursor sobre el alzado** (T10; RF-028-11): al mover el ratón por la región del alzado (:func:`elevation_point`), ``bl.draw.profile.hover``
+  dice la abscisa, X, Y y la cota de cada superficie en ese punto, y la planta lleva su **marca** sobre la traza (``TRACE.mark``). Los dos
+  se quitan al salir del alzado, al cambiar la traza y al cerrar, y **nunca** entran en el perfil, en lo guardado ni en lo exportado
+  (RF-028-11): la orden solo pasa el píxel; la abscisa y las cotas son del dominio.
 - **Nada se escribe en el proyecto** (RF-028-10, UI-18): la traza dibujada no es una capa (P-3) y guardar es «Guardar perfil» (T11).
   Intro comprueba la traza y, hasta que esa orden exista, lo dice sin escribir nada; la herramienta sigue.
 - **Esc** quita la traza, el alzado, el texto de la barra y la caché, y vuelve a la disposición de antes si la orden la cambió
@@ -24,13 +28,14 @@ UI-11, UI-14, UI-16, UI-17, UI-18).
   proyecto** lo quitan igual, sin tocar la disposición (UI-11, UI-17). Al desactivar Geoblender, :func:`unregister`.
 
 En ``blender -b`` no hay regiones ni se aplica un cambio de espacio de trabajo: las pruebas sustituyen :func:`view_ray`,
-:func:`pick_tolerance_m`, :func:`open_layout`, :func:`elevation_area` y :func:`restore_layout`. El cálculo se importa al usarlo:
+:func:`pick_tolerance_m`, :func:`open_layout`, :func:`elevation_area` y :func:`restore_layout` (y :func:`elevation_point`). El cálculo se importa al usarlo:
 habilitar no carga ni el muestreo ni el alzado.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 import sqlite3
 import sys
 from dataclasses import dataclass
@@ -72,6 +77,7 @@ LINE_KEYS = ("L",)
 UNDO_KEYS = ("BACK_SPACE",)
 SAVE_KEYS = ("RET", "NUMPAD_ENTER")
 CANCEL_KEYS = ("ESC",)
+MOVE_KEYS = ("MOUSEMOVE", "INBETWEEN_MOUSEMOVE")
 """Las teclas (plan 028 §5.5): clic añade, ``L`` toma una línea, Retroceso quita el último, Intro guarda y Esc cancela."""
 PICK_PX = 12.0
 """Lo que puede distar del ratón (px a la escala 1) la línea que toma ``L``."""
@@ -82,6 +88,9 @@ LINE_PX = 2.0
 POINT_PX = 7.0
 LIFT_M = 0.05
 """Lo que se levanta la traza sobre las superficies (m) para que no la tapen."""
+MARK_COLOR = (1.0, 1.0, 1.0, 1.0)
+MARK_PX = 11.0
+"""La marca en planta del cursor sobre el alzado (RF-028-11): un punto blanco mayor que los vértices."""
 _FIELD = {"SKIP_SAVE"}
 _PROPOSED = frozenset({"current", "stale"})
 """Los estados de una superficie que la lista propone marcada (las congeladas y las que faltan, sin marcar)."""
@@ -183,6 +192,7 @@ class _TraceDrawing:
     def __init__(self) -> None:
         self.handle: Any = None
         self.local: np.ndarray | None = None
+        self.mark: np.ndarray | None = None
 
     def start(self) -> None:
         if self.handle is None:
@@ -197,11 +207,22 @@ class _TraceDrawing:
         lifted = np.asarray(points, dtype=np.float64) + np.array((0.0, 0.0, LIFT_M))
         self.local = world_to_local(lifted, origin).astype(np.float32)
 
+    def mark_at(self, point: np.ndarray | None) -> bool:
+        """La marca del cursor en el punto absoluto ``point`` (X, Y, Z en float64) o ninguna (``None``); si cambió."""
+        origin = _origin()
+        if point is None or origin is None:
+            changed, self.mark = self.mark is not None, None
+            return changed
+        lifted = np.asarray(point, dtype=np.float64).reshape(1, 3) + np.array((0.0, 0.0, LIFT_M))
+        self.mark = world_to_local(lifted, origin).astype(np.float32)[0]
+        return True
+
     def stop(self) -> None:
         handle, self.handle = self.handle, None
         if handle is not None:
             bpy.types.SpaceView3D.draw_handler_remove(handle, "WINDOW")
         self.local = None
+        self.mark = None
 
     @property
     def active(self) -> bool:
@@ -217,9 +238,9 @@ def _origin() -> GeoOrigin | None:
 
 
 def _draw_trace() -> None:
-    """El manejador ``POST_VIEW``: la traza y sus vértices."""
+    """El manejador ``POST_VIEW``: la traza, sus vértices y la marca del cursor."""
     try:
-        local = TRACE.local
+        local, mark = TRACE.local, TRACE.mark
         if local is None:
             return
         region = bpy.context.region
@@ -237,6 +258,10 @@ def _draw_trace() -> None:
             gpu.state.point_size_set(POINT_PX * size)
             points.uniform_float("color", TRACE_COLOR)
             batch_for_shader(points, "POINTS", {"pos": [tuple(p) for p in local]}).draw(points)
+            if mark is not None:
+                gpu.state.point_size_set(MARK_PX * size)
+                points.uniform_float("color", MARK_COLOR)
+                batch_for_shader(points, "POINTS", {"pos": [tuple(mark)]}).draw(points)
         finally:
             gpu.state.blend_set(state)
     except Exception:  # una traza por fotograma no ayuda a nadie
@@ -285,6 +310,17 @@ def restore_layout(context: Any, name: str) -> None:
     workspace = bpy.data.workspaces.get(name)
     if window is not None and workspace is not None:
         switcher.activate(window, workspace)
+
+
+def elevation_point(context: Any, event: Any, area: Any) -> tuple[float, float] | None:
+    """El ratón en píxeles de la región ``WINDOW`` de ``area`` (el alzado); ``None`` si no está sobre ella."""
+    if area is None:
+        return None
+    x, y = int(event.mouse_x), int(event.mouse_y)
+    for region in area.regions:
+        if region.type == "WINDOW" and region.x <= x < region.x + region.width and region.y <= y < region.y + region.height:
+            return float(x - region.x), float(y - region.y)
+    return None
 
 
 def _region_under(context: Any, event: Any, skip: int) -> tuple[Any, Any] | None:
@@ -497,6 +533,8 @@ class GEOBLENDER_OT_gis_draw_profile(bpy.types.Operator):
         if self._area is None and self._find_area(context):
             self._show()
         kind, value = getattr(event, "type", ""), getattr(event, "value", "")
+        if kind in MOVE_KEYS:
+            self._hover(context, event)
         if value != "PRESS":
             self._put(context)
             return {"PASS_THROUGH"}
@@ -541,6 +579,26 @@ class GEOBLENDER_OT_gis_draw_profile(bpy.types.Operator):
     def _find_area(self, context: Any) -> bool:
         self._area = elevation_area(context, self._target)
         return self._area is not None
+
+    def _hover(self, context: Any, event: Any) -> None:
+        """El cursor sobre el alzado (RF-028-11): lo que dice (``bl.draw.profile.hover``, desde el píxel) y su marca en planta; fuera del
+        alzado o sin perfil, ninguno. Nada de esto toca el perfil."""
+        found = None
+        if self._profile is not None and self._area is not None:
+            from ..draw import profile as drawn
+
+            found = drawn.hover(elevation_point(context, event, self._area))
+        if self._mark(found):
+            _redraw(context)
+
+    def _mark(self, found: Any) -> bool:
+        """La marca en planta de ``found`` (un ``gis.profiles.Probe``) a la cota de la primera superficie que la tiene (o la del
+        GeoOrigin); ``None``, ninguna. Si cambió."""
+        if found is None:
+            return TRACE.mark_at(None)
+        origin = _origin()
+        z = next((value for value in found.z if math.isfinite(value)), float(origin.z0) if origin is not None else 0.0)
+        return TRACE.mark_at(np.array((found.x, found.y, z), dtype=np.float64))
 
     def _take_line(self, context: Any, event: Any) -> None:
         """``L``: la línea de una capa de líneas del proyecto bajo el ratón pasa a ser la traza (sus vértices, su capa y su número)."""
@@ -599,6 +657,7 @@ class GEOBLENDER_OT_gis_draw_profile(bpy.types.Operator):
                 except (GeoblenderError, sqlite3.Error, OSError) as exc:
                     notice = error_text(exc) if isinstance(exc, GeoblenderError) else str(exc)
                     LOGGER.warning("No se pudo muestrear el perfil", exc_info=True)
+        self._mark(None)
         self._show()
         self._plan()
         self._status(context, notice)
@@ -731,5 +790,5 @@ def unregister() -> None:
 classes: tuple[type, ...] = (GEOBLENDER_OT_gis_draw_profile,)
 
 __all__ = ["CACHE", "DRAW_PROFILE", "GEOBLENDER_OT_gis_draw_profile", "GridCache", "TRACE", "classes",
-           "close_all", "current_project", "elevation_area", "open_layout", "pick_tolerance_m", "plan_point", "restore_layout", "status_text",
+           "close_all", "current_project", "elevation_area", "elevation_point", "open_layout", "pick_tolerance_m", "plan_point", "restore_layout", "status_text",
            "surface_detail", "unregister", "view_ray"]

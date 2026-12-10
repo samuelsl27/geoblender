@@ -4,10 +4,13 @@
 - :func:`gis.profiles.trace_window`: las filas y columnas de una rejilla que cubren una caja de la traza más una celda (lo que se lee
   por ventana), recortadas a la rejilla; una traza fuera de ella da una ventana de una celda.
 - :func:`gis.profiles.nearest_line`: la línea más cercana a un punto dentro de una tolerancia (la tecla ``L``), o ninguna.
+- :func:`gis.profiles.probe` (T10; RF-028-11): lo que dice el cursor sobre el alzado en una abscisa —X, Y y la cota de cada superficie,
+  la del alzado entre dos estaciones, NaN en un hueco—, sin cambiar el perfil; fuera de sus abscisas, nada.
 
 Valores inventados.
 """
 
+import math
 import unittest
 
 import numpy as np
@@ -74,6 +77,51 @@ class NearestLineTest(unittest.TestCase):
     def test_ties_go_to_the_first(self) -> None:
         lines = [np.array([(0.0, 1.0), (10.0, 1.0)]), np.array([(0.0, -1.0), (10.0, -1.0)])]
         self.assertEqual(profiles.nearest_line(lines, (5.0, 0.0), 2.0), 0)
+
+
+
+class ProbeTest(unittest.TestCase):
+    """RF-028-11 (T10): lo que dice el cursor sobre el alzado en una abscisa."""
+
+    def setUp(self) -> None:
+        self.trace = np.array([(WEST, NORTH - 40.0), (WEST + 30.0, NORTH - 40.0), (WEST + 30.0, NORTH)])
+        self.stations = profiles.stations(self.trace, 10.0)
+        s = self.stations.s
+        first = 300.0 + 0.25 * s
+        second = 280.0 + 0.5 * s
+        second[(s > 15.0) & (s < 45.0)] = np.nan  # el hueco de las estaciones 20, 30 y 40
+        self.profile = profiles.Profile(self.stations, ("suelo", "techo"), np.vstack((first, second)), ((), ((20.0, 40.0),)))
+
+    def test_between_two_stations_the_position_on_the_trace_and_the_line_of_the_elevation(self) -> None:
+        """En 35 m (en el segundo tramo, 5 m al norte del codo) X e Y están sobre la traza y cada cota es la del alzado entre sus dos
+        estaciones; la del hueco, NaN («sin dato»)."""
+        found = profiles.probe(self.profile, 35.0)
+        self.assertEqual(found.s, 35.0)
+        self.assertAlmostEqual(found.x, WEST + 30.0, delta=1e-9)
+        self.assertAlmostEqual(found.y, NORTH - 35.0, delta=1e-9)
+        self.assertAlmostEqual(found.z[0], 300.0 + 0.25 * 35.0, delta=1e-9)
+        self.assertTrue(math.isnan(found.z[1]))
+        self.assertEqual(found.names, ("suelo", "techo"))
+
+    def test_at_a_station_its_values_and_next_to_a_hole_no_line_across_it(self) -> None:
+        """En una estación, sus valores tal cual; entre una con cota y una del hueco, NaN (el alzado no une a través de él)."""
+        found = profiles.probe(self.profile, 10.0)
+        self.assertEqual((found.x, found.y), (WEST + 10.0, NORTH - 40.0))
+        self.assertEqual(found.z, (302.5, 285.0))
+        self.assertTrue(math.isnan(profiles.probe(self.profile, 12.0).z[1]))
+        self.assertAlmostEqual(profiles.probe(self.profile, 52.0).z[1], 280.0 + 0.5 * 52.0, delta=1e-9)
+        self.assertEqual(profiles.probe(self.profile, 70.0).y, NORTH)
+
+    def test_outside_the_profile_nothing_and_the_profile_does_not_change(self) -> None:
+        """Antes del principio o después del final, ``None``; una abscisa que no es finita, ``ValueError``. El perfil no cambia."""
+        z = self.profile.z.copy()
+        self.assertIsNone(profiles.probe(self.profile, -0.5))
+        self.assertIsNone(profiles.probe(self.profile, 70.5))
+        with self.assertRaises(ValueError):
+            profiles.probe(self.profile, float("nan"))
+        for s in np.linspace(0.0, 70.0, 141):
+            profiles.probe(self.profile, float(s))
+        self.assertTrue(np.array_equal(self.profile.z, z, equal_nan=True))
 
 
 if __name__ == "__main__":

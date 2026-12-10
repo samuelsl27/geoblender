@@ -16810,3 +16810,13 @@ es = "Guardar el perfil aún no está disponible: Esc lo descarta"
 
 ["Profile closed: nothing has been saved"]
 es = "Perfil cerrado: no se ha guardado nada"
+
+# Spec 028, T10: el cursor sobre el alzado (bl/draw/profile.py; «{name}: {value}» ya está más arriba).
+["Chainage {value}"]
+es = "Abscisa {value}"
+
+["X {x} · Y {y}"]
+es = "X {x} · Y {y}"
+
+["no data"]
+es = "sin dato"
