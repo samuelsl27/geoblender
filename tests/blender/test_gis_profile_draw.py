@@ -16,6 +16,9 @@ norte, con trazas a −81° y a 0°.
 - UI-07 (d): las abscisas y las cotas de los ejes, en m con dos decimales y coma, en su sitio.
 - UI-31, UI-30 (e): cada superficie con su trazo (continuo, discontinuo, punteado) y su color, su rótulo al final de su línea y su
   fila en la leyenda; los colores llegan a 3:1 con el fondo del alzado.
+- RF-028-09, UI-12, UI-28 (g; T34, hallazgo 2 del H1): con 15 superficies de cotas dispares y con una traza de 19 m, la abscisa va
+  de 0 a la longitud y llena el ancho; la exageración que hace legible el alzado se aplica solo en la vista y se rotula; la leyenda
+  (plegada) y los rótulos de las líneas caben y no se pisan.
 - Principio 8, S-2 (f): ``show`` pone un manejador ``POST_PIXEL`` (uno solo aunque se repita), ``hide`` lo quita y desactivar
   Geoblender lo quita también; solo se pinta en el área elegida.
 
@@ -279,6 +282,113 @@ class ProfileDrawTest(unittest.TestCase):
         self.assertGreater(lengths["dotted"][0], lengths["dashed"][0])
         self.assertLess(lengths["dashed"][1], lengths["solid"][1])
         self.assertLess(lengths["dotted"][1], lengths["dashed"][1])
+
+    # --- (g) El encuadre con muchas superficies y cotas dispares (T34, hallazgo 2 del H1) ---------------------------------------
+
+    def _many(self, length_m: float, rows: int = 15, *, relief_m: float = 200.0) -> object:
+        """El perfil del H1 (inventado): ``rows`` superficies a lo largo de una traza recta a −81° de ``length_m`` m, cada metro (o
+        en 20 estaciones si es más corta): las cinco primeras (terreno, corta y avances) acaban todas a la misma cota (198 m) y las
+        demás son bases llanas repartidas en ``relief_m`` m por debajo (cotas muy dispares)."""
+        angle = math.radians(-81.0)
+        trace = np.array([[X0, Y0], [X0 + length_m * math.cos(angle), Y0 + length_m * math.sin(angle)]])
+        stations = self.profiles.stations(trace, min(1.0, length_m / 20.0))
+        t = stations.s / length_m
+        z = np.empty((rows, stations.s.size))
+        for row in range(rows):
+            if row < 5:
+                z[row] = 198.0 - (row * 8.0 + 4.0) * np.sin(np.pi * t)  # se separan dentro y se juntan en los extremos
+            else:
+                z[row] = 198.0 - relief_m * (row - 4) / (rows - 4)
+        names = tuple(f"Superficie de prueba {row + 1:02d} · V01" for row in range(rows))
+        return self.profiles.Profile(stations, names, z, tuple(() for _row in range(rows)))
+
+    def test_chainage_always_from_zero_to_the_length(self) -> None:
+        """RF-028-09, UI-12 (T34): con 15 superficies de cotas muy dispares, en el longitudinal (270 m) y en una traza corta (19 m),
+        a dos tamaños de región, la abscisa va de 0 a la longitud de la traza: ninguna marca negativa ni pasada de la longitud, la
+        primera en 0 y la última a menos de un paso del final; el perfil llena el ancho del rectángulo de las curvas (el sobrante, en
+        vertical) y ninguna curva se sale de él."""
+        for length in (270.0, 19.0):
+            profile = self._many(length)
+            for size in (SIZE, (1400, 380)):
+                with self.subTest(length=length, size=size):
+                    built = self.draw.build(profile, size, measure=_measure)
+                    values = [value for value, _text in built.chainage_ticks]
+                    self.assertTrue(values)
+                    self.assertGreaterEqual(min(values), 0.0)
+                    self.assertLessEqual(max(values), length + 1e-9)
+                    self.assertEqual(values[0], 0.0)
+                    if len(values) > 1:
+                        self.assertGreaterEqual(values[-1], length - (values[1] - values[0]) - 1e-9)
+                    left, bottom, right, top = built.plot
+                    s_left, _ = built.mapping.from_px(left, bottom)
+                    self.assertGreaterEqual(float(s_left), -10.0 / built.mapping.k)  # un margen de píxeles, no de metros
+                    self.assertGreaterEqual(length * built.mapping.k, 0.95 * (right - left))
+                    for curve in built.curves:
+                        for run in curve.runs:
+                            self.assertTrue(((run[:, 0] >= left - 1e-6) & (run[:, 0] <= right + 1e-6)).all())
+                            self.assertTrue(((run[:, 1] >= bottom - 1e-6) & (run[:, 1] <= top + 1e-6)).all())
+
+    def test_the_exaggeration_that_makes_it_legible_is_labelled(self) -> None:
+        """RF-028-09, D-9 (T34): un longitudinal largo y llano (2 000 m con 3 m de relieve) a H = V mediría unos pocos píxeles de
+        alto: el alzado aplica la exageración que lo hace legible (el relieve, a 40 px o más, sin salirse) y la rotula («…, para que
+        se lea»); con cotas tan dispares que a H = V no cabe a lo ancho, la que lo hace caber, rotulada igual. Solo en la vista: el
+        perfil no cambia."""
+        profile = self._many(2000.0, rows=2, relief_m=3.0)
+        z_before = profile.z.copy()
+        built = self._build(profile)
+        e = built.mapping.exaggeration
+        self.assertGreater(e, 1.0)
+        span = float(np.nanmax(profile.z) - np.nanmin(profile.z))
+        self.assertGreaterEqual(span * built.mapping.k * e, 40.0)
+        self.assertLessEqual(span * built.mapping.k * e, built.plot[3] - built.plot[1])
+        factor = self.i18n.format_number(e, 1)
+        self.assertIn(f"Exageración vertical ×{factor}, para que se lea", self._texts(built))
+        self.assertNotIn("H = V (sin exageración vertical)", self._texts(built))
+        np.testing.assert_array_equal(profile.z, z_before)
+        tall = self._build(self._many(19.0))
+        self.assertLess(tall.mapping.exaggeration, 1.0)
+        self.assertTrue([text for text in self._texts(tall) if text.endswith(", para que se lea")])
+
+    def test_legend_and_line_labels_fit_without_overlapping(self) -> None:
+        """UI-28, UI-31 (T34): con 15 superficies (cinco acaban a la misma cota) y dos tamaños de región, a las escalas 1,0 y 1,5556,
+        cada texto (ejes, leyenda plegada en columnas, rótulos al final de las líneas) y el recuadro de la leyenda caben en la región y
+        ningún texto pisa a otro; cada superficie se nombra en la leyenda o al final de su línea, salvo las que resume «… y N más»."""
+        profile = self._many(270.0)
+        for scale in (1.0, 1.5556):
+            def measure(text: str, scale: float = scale) -> float:
+                return 7.0 * scale * len(text)
+
+            for size in (SIZE, (1400, 380)):
+                with self.subTest(scale=scale, size=size):
+                    built = self.draw.build(profile, size, measure=measure, scale=scale)
+                    font = self.overlay.FONT_PX * scale
+                    texts = [item for item in built.items if isinstance(item, self.overlay.Text)]
+                    for item in texts:
+                        self.assertGreaterEqual(item.x, -1e-6, item.text)
+                        self.assertLessEqual(item.x + measure(item.text), size[0] + 1e-6, item.text)
+                        self.assertGreaterEqual(item.y, -1e-6, item.text)
+                        self.assertLessEqual(item.y + font, size[1] + 1e-6, item.text)
+                    for box in built.items[1:]:
+                        if isinstance(box, self.overlay.Box):
+                            self.assertGreaterEqual(min(box.x0, box.y0), -1e-6)
+                            self.assertLessEqual(box.x1, size[0] + 1e-6)
+                            self.assertLessEqual(box.y1, size[1] + 1e-6)
+                    for index, a in enumerate(texts):
+                        for b in texts[index + 1:]:
+                            apart = (a.x + measure(a.text) <= b.x + 1e-6 or b.x + measure(b.text) <= a.x + 1e-6
+                                     or a.y + font <= b.y + 1e-6 or b.y + font <= a.y + 1e-6)
+                            self.assertTrue(apart, f"«{a.text}» pisa a «{b.text}»")
+                    named = [item.text for item in texts]
+                    more = [text for text in named if text.startswith("… y ")]
+                    missing = [name for name in profile.names if name not in named]
+                    self.assertLessEqual(len(missing), int(more[0].split()[2]) if more else 0, missing)
+                    labels = [curve.label for curve in built.curves if curve.label is not None]
+                    if scale == 1.0:  # a 1,5556 en 900 px, los nombres son más anchos que su margen: solo en la leyenda
+                        self.assertTrue(labels)
+                    for curve in built.curves:
+                        if curve.label is not None:
+                            self.assertLessEqual(abs(curve.label.y + 0.35 * font - float(curve.runs[-1][-1][1])),
+                                                 2.0 * self.draw.ROW_PX * scale + 1e-6, curve.name)
 
     # --- (f) El manejador y el área ---------------------------------------------------------------------------------------------
 

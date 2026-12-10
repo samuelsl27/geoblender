@@ -16735,6 +16735,10 @@ es = "H = V (sin exageración vertical)"
 ["Vertical exaggeration ×{factor}"]
 es = "Exageración vertical ×{factor}"
 
+# Spec 028, T34: la exageración que el alzado aplica para que el perfil se lea (solo en la vista, D-9).
+["Vertical exaggeration ×{factor}, so that it can be read"]
+es = "Exageración vertical ×{factor}, para que se lea"
+
 # Spec 028, T09: la herramienta de perfil (bl/ops/gis_profile.py).
 ["Profile of the surfaces along a polyline: choose the surfaces, click in plan to add vertices (L takes the line of a layer, Backspace removes the last) and see the elevation in the second view of «Design and profile»; Enter saves it and Esc closes it without saving anything"]
 es = "Perfil de las superficies a lo largo de una polilínea: elija las superficies, haga clic en planta para añadir vértices (L toma la línea de una capa, Retroceso quita el último) y vea el alzado en la segunda vista de «Diseño y perfil»; Intro lo guarda y Esc la cierra sin guardar nada"
