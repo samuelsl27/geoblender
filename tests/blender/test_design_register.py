@@ -51,7 +51,7 @@ from tests.support.trees import temp_folder
 
 ENTRY = "013"
 ENTRY_TITLE = ("Envelopes and benching", "Envolventes y escalonado")
-COUNTS = {"parámetros": 10, "familias": 213, "operaciones": 32, "grupos": 0, "cifras": 150, "trabajos": 2}  # la 032 (T17) añade «des.draw_pit_guide»; la 028 (T15), el desfase, las curvas y su trabajo; (T18), las roturas y su trabajo
+COUNTS = {"parámetros": 16, "familias": 213, "operaciones": 32, "grupos": 0, "cifras": 150, "trabajos": 2}  # la 032 (T17) añade «des.draw_pit_guide»; la 028 (T15), el desfase, las curvas y su trabajo; (T18), las roturas y su trabajo; (T20), los seis filtros de las roturas
 """Lo de ``des`` en ``core``: 2 + 7 definiciones (013 y 014), 6 + 21 + 69 + 49 familias (013, 015, 016 y 017; la 20.ª de la 015,
 ``discarded``, es de la T25 y la 21.ª, ``stockpile``, de la T21 de la 016; las 69 de la 016 son las de sus cuatro tipos: 25 + 13 + 14 + 17;
 las 49 de la 017, las de la pista, la accesibilidad y el perfil de pista: 26 + 8 + 15), 3 + 5 + 3 + 5 + 4 tipos de
@@ -63,6 +63,7 @@ La 031 (T50): 29 tipos con ``des.dump_layer`` (las capas de los destinos para QG
 La 028 (T15): 10 parámetros con ``des.contours.index_offset_m``, 31 tipos con ``des.design_contours`` (de versión, se repite por su trabajo y no se
 reproduce) y su tipo de trabajo, ``des_design_contours`` (``design.jobs``).
 La 028 (T18): 32 tipos con ``des.breaklines`` (de versión, se repite por su trabajo y no se reproduce) y su tipo de trabajo, ``des_breaklines``.
+La 028 (T20): 16 parámetros con los seis filtros de las líneas de rotura (``des.breaklines.*``, HIPÓTESIS; D-5).
 La 032 (T02): 213 familias = 203 más las 10 de la rampa por guía en ``des.pitramp.{q}.*`` (DIFF-018q); sin tipos ni cifras nuevos.
 La 032 (T13): 150 cifras = 133 más las 17 de cada rampa por guía (``des.pit_guide_*``, RF-032-19 y 20); sin familias ni tipos nuevos."""
 OURS = ("des.", "des_")  # las claves de la 013 en los registros de core
@@ -495,7 +496,8 @@ class DesignRegisteredTest(unittest.TestCase):
         for figure in (*declared.FIGURES, *declared.QUARRY_FIGURES, *declared.ENTITY_FIGURES,
                        *declared.SUPPORTED_FIGURES, *declared.ROAD_FIGURES, *declared.ACCESS_FIGURES, *declared.PIT_FIGURES, *declared.PIT_GUIDE_FIGURES):
             self.assertIs(m.contract.FIGURES[figure.key], figure)
-        for definition in (*m.des_params.DEFINITIONS, *m.des_params.QUARRY_DEFINITIONS, *m.des_params.CONTOUR_DEFINITIONS):
+        for definition in (*m.des_params.DEFINITIONS, *m.des_params.QUARRY_DEFINITIONS, *m.des_params.CONTOUR_DEFINITIONS,
+                           *m.des_params.BREAKLINE_DEFINITIONS):
             self.assertIs(m.params.DEFINITIONS[definition.key], definition)
         for family in (*m.des_params.FAMILIES, *m.des_params.ENTITY_FAMILIES, *m.des_params.SUPPORTED_FAMILIES,
                        *m.des_params.ROAD_FAMILIES, *m.des_params.ACCESS_FAMILIES, *m.des_params.PIT_FAMILIES, *m.des_params.PIT_SECTOR_FAMILIES, *m.des_params.ROSE_FAMILIES, *m.des_params.PITRAMP_FAMILIES, *m.des_params.DUMP_FAMILIES, *m.des_params.DUMP_PERIOD_FAMILIES, *m.des_params.ROAD_PROFILE_FAMILIES):
@@ -509,7 +511,8 @@ class DesignRegisteredTest(unittest.TestCase):
                                                      *declared.ENTITY_FIGURES, *declared.SUPPORTED_FIGURES,
                                                      *declared.ROAD_FIGURES, *declared.ACCESS_FIGURES, *declared.PIT_FIGURES, *declared.PIT_GUIDE_FIGURES)}
         msgids |= {defn.label_msgid for defn in (*m.des_params.DEFINITIONS,
-                                                 *m.des_params.QUARRY_DEFINITIONS, *m.des_params.CONTOUR_DEFINITIONS)}
+                                                 *m.des_params.QUARRY_DEFINITIONS, *m.des_params.CONTOUR_DEFINITIONS,
+                                                 *m.des_params.BREAKLINE_DEFINITIONS)}
         msgids |= {family.template.label_msgid
                    for family in (*m.des_params.FAMILIES, *m.des_params.ENTITY_FAMILIES,
                                   *m.des_params.SUPPORTED_FAMILIES, *m.des_params.ROAD_FAMILIES,

@@ -11,6 +11,9 @@ banco, la rampa pegada al pie con la rasante en el eje).
   un múltiplo de 5** donde no hay berma; la rampa sale **de cota variable** —sus dos bordes, con la Z de la rasante— y con su pendiente,
   sin forzarla a la cota de una berma.
 
+**Con los filtros de D-5** (T20, RF-028-19; :class:`FilteredPitBreaklinesReferenceTest`): lo mismo, simplificado con 0,35 m (las
+polilíneas son exactas: no se miden contra la rejilla) y sin descartar nada (ninguna rotura de la corta es más corta que 6 m).
+
 La parte de la rejilla de bermas de CE-028-04 (la cantera de la 014, con bermas a 1 287,4 m) es de la T17.
 """
 
@@ -76,6 +79,24 @@ class PitBreaklinesReferenceTest(unittest.TestCase):
                 inside = line.xyz[1:-1, 2]
                 self.assertTrue(bool(np.all((inside > foot) & (inside < crest))))
         self.assertEqual(dict(self.found.discarded), {})
+
+
+class FilteredPitBreaklinesReferenceTest(PitBreaklinesReferenceTest):
+    """CE-028-04 con los filtros de D-5 (T20; RF-028-19): las mismas comprobaciones sobre lo que guarda ``des.breaklines``."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls.raw = cls.found
+        cls.found = breaklines.filter_breaklines(cls.raw, breaklines.SOURCE_PIT, breaklines.BreaklineFilters())
+
+    def test_the_filters_only_simplify(self) -> None:
+        """RF-028-19: ninguna rotura de la corta se descarta; cada una conserva un subconjunto de sus vértices, con sus extremos."""
+        self.assertEqual(len(self.found.lines), len(self.raw.lines))
+        for got, want in zip(self.found.lines, self.raw.lines, strict=True):
+            with self.subTest(kind=got.kind, bench=got.bench):
+                self.assertLessEqual({tuple(point) for point in got.xyz.tolist()}, {tuple(point) for point in want.xyz.tolist()})
+                self.assertEqual((got.xyz[0].tolist(), got.xyz[-1].tolist()), (want.xyz[0].tolist(), want.xyz[-1].tolist()))
 
 
 if __name__ == "__main__":

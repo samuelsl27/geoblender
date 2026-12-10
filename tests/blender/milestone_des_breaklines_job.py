@@ -10,7 +10,8 @@ monitor de los trabajos; **el hilo de Blender lee** lo que usan las fuentes y co
 hilo de Blender escribe** lo que deja en ``out/``.
 
 - RF-028-16, RF-028-24 (a): habilitar registra el tipo de trabajo y el tipo de operación con su recálculo de ``bl``; lanzarlo deja la
-  operación «en curso» con su trabajo y, al terminar, ``des_dbk_bancos_v01`` con las roturas del cálculo directo **bit a bit**, la
+  operación «en curso» con su trabajo y, al terminar, ``des_dbk_bancos_v01`` con las roturas del cálculo directo, con los filtros de D-5
+  (T20), **bit a bit**, la
   superficie y la rejilla de bermas como entradas y el ejecutor y el identificador del trabajo; **el worker no abre la base de datos del
   proyecto** ni recibe ninguna ruta suya en la petición.
 - RF-028-24, RF-008-19 (b): cancelado a mitad, la operación queda «cancelada» con su motivo y **el proyecto como estaba**.
@@ -229,6 +230,11 @@ class BreaklinesJobTest(unittest.TestCase):
                              (want.kind, want.level_m, want.bench_height_m, want.bench, want.length_m, want.gradient_pct))
             self.assertEqual(got.xyz.tobytes(), want.xyz.tobytes())
 
+    def berm_lines(self, berms: Any, surface: Any) -> Any:
+        """Las roturas del cálculo directo de la rejilla de bermas con los filtros de D-5 (T20), como las guarda el trabajo."""
+        return self.breaklines.filter_breaklines(self.breaklines.from_berm_grid(berms, surface), self.breaklines.SOURCE_BERMS,
+                                                 self.breaklines.BreaklineFilters(), berms=berms, surface=surface)
+
     # --- Pruebas ------------------------------------------------------------------------------
 
     def test_a_launched_finished_and_written_by_blender(self) -> None:
@@ -272,7 +278,7 @@ class BreaklinesJobTest(unittest.TestCase):
         self.assertEqual(dataset[:3], ("des_dbk_bancos", "des_dbk_bancos_v01", handle.uid))
         self.assertTrue(dataset[3])
         surface, berms = self.rasters
-        expected = self.breaklines.from_berm_grid(berms, surface)
+        expected = self.berm_lines(berms, surface)
         found = self.breaklines.read_breaklines(self.project, "Bancos", version_uid=self.v1.uid)
         self.assertSame(found, expected)
         self.assertEqual({line.level_m for line in found}, {731.4, 739.4, 747.4})
@@ -319,7 +325,7 @@ class BreaklinesJobTest(unittest.TestCase):
         self.assertEqual((status, executor), ("done", "job_thread"))
         self.assertTrue(job_uid)
         self.assertSame(self.breaklines.read_breaklines(self.project, "Recalculada", version_uid=self.v1.uid),
-                        self.breaklines.from_berm_grid(berms, surface))
+                        self.berm_lines(berms, surface))
 
     def test_e_the_edges_with_their_terrain_copied_to_the_job(self) -> None:
         """RF-028-18, RF-028-24 (T19): una superficie de diseño (papel ``design_surface``) con un hoyo de 2 m en el terreno llano del que
@@ -348,7 +354,8 @@ class BreaklinesJobTest(unittest.TestCase):
                            "WHERE io.operation_uid = ? AND io.direction = 'in' ORDER BY io.fid", handle.uid)
         self.assertEqual(inputs, [(CUT, "surface"), (FLAT, self.breaklines.START_SURFACE_ROLE)])
         found = self.breaklines.read_breaklines(self.project, "Corte", version_uid=self.v1.uid)
-        self.assertSame(found, self.breaklines.edges(design, terrain))
+        self.assertSame(found, self.breaklines.filter_breaklines(self.breaklines.edges(design, terrain), self.breaklines.SOURCE_EDGES,
+                                                                 self.breaklines.BreaklineFilters()))
         self.assertEqual([line.kind for line in found], ["edge_cut"])
 
     def test_d_without_benching_it_is_refused_before_starting(self) -> None:

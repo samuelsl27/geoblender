@@ -4,9 +4,10 @@
 
 - :func:`start_breaklines` empieza la operación ``des.breaklines`` («en curso», de la versión; sus ajustes y sus entradas, los de
   ``design.breaklines.breakline_request``: las cortas, las bermas —también las de una cantera de la 014, al vuelo—, las pistas y, si se
-  piden, los bordes, T19) y lanza
+  piden, los bordes, T19; lee los umbrales de D-5, ``des.breaklines.*``, T20) y lanza
   su trabajo ``des_breaklines`` (``design.jobs``) por el monitor de los trabajos (barra de estado, cancelable). **El hilo de Blender lee**
-  lo que usan las fuentes (``design.breaklines.read_breakline_sources``: va en la petición y como arrays de ``in/``) y copia a ``in/`` la
+  lo que usan las fuentes (``design.breaklines.read_breakline_sources``, con los umbrales que leyó la operación: va en la petición y como
+  arrays de ``in/``) y copia a ``in/`` la
   superficie que consume (viva o congelada) y su rejilla de bermas; **el trabajo calcula** sin abrir el proyecto. Al terminar, **el hilo de
   Blender escribe** ``des_dbk_<nombre>_<vNN>`` con ``design.breaklines.breaklines_writer`` en la transacción de ``ingest_job_result``;
   cancelado o fallido, la operación queda así con su motivo y nada en el proyecto. La orden de la interfaz que la lanza («Curvas y líneas
@@ -55,7 +56,8 @@ def start_breaklines(project: Any, surface: str, *, version: str, name: str | No
 
     found, settings, inputs = breaklines.breakline_request(project, surface, version=version, name=name, pits=pits, roads=roads,
                                                            frozen=frozen, edges=edges)
-    handle = begin_operation(project, provenance.BREAKLINES, settings=settings, inputs=inputs, executor="job_thread", version=found.uid)
+    handle = begin_operation(project, provenance.BREAKLINES, settings=settings, inputs=inputs, params=breaklines.FILTER_PARAMS,
+                             executor="job_thread", version=found.uid)
     return handle, _launch(handle, launch or core_provenance.launch_job)
 
 
@@ -79,7 +81,7 @@ def _launch(handle: OperationHandle, launch: Callable[..., Any]) -> Any:
             version = versions_read.version(conn, handle.version_uid)
         if version is None:
             raise ValueError(f"la operación {handle.uid} no es de una versión")
-        sources = breaklines.read_breakline_sources(project, version, handle.settings)
+        sources = breaklines.read_breakline_sources(project, version, handle.settings, filters=breaklines.filters_of(handle))
         params, arrays = jobs.breakline_job_payload(sources)
         files: dict[str, Any] = {}
         count = 0

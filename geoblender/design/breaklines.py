@@ -26,7 +26,7 @@ celdas de berma y ``NaN`` fuera) y la superficie de la que se midió. Por cada *
 la indicadora de la región: cada vértice, en el punto medio entre una celda de la región y una de fuera) y cada vértice se clasifica por la
 celda de fuera: **más baja**, la cabeza del banco de debajo (``crest``); **más alta**, el pie del banco de encima (``toe``); sin dato o fuera
 de la rejilla, ninguna (donde la berma acaba contra la ladera, su borde también es un cambio de pendiente: cabeza si la ladera queda más
-baja, pie si más alta; trozos cortos que limpiarán los filtros de D-5, T20). Las rachas de vértices de un mismo tipo son las líneas, **con Z = zb en todos sus vértices** (nunca una cota supuesta
+baja, pie si más alta; trozos que, lejos de una cara, limpian los filtros de D-5, T20). Las rachas de vértices de un mismo tipo son las líneas, **con Z = zb en todos sus vértices** (nunca una cota supuesta
 en un múltiplo de nada: RF-028-16); una racha de un solo vértice se cuenta (``berm_edge_point``). **La altura de banco** es la
 diferencia con **la berma contigua**: desde cada vértice se cruza la cara en línea recta (de la celda de dentro a la de fuera) hasta la
 primera celda de berma de otra cota —hacia abajo desde una cabeza, hacia arriba desde un pie; si antes la superficie se da la vuelta, sale de
@@ -47,7 +47,7 @@ estaciones con la rasante en la Z y la anchura de su calzada, de sus datos vigen
 en planta ± ``width_m``/2 con la Z de la rasante en cada estación; cada vértice, un **pie** (``ramp_toe``) si la superficie, una celda más
 allá del borde, queda por encima de la rasante, o una **cabeza** (``ramp_crest``) si queda por debajo: una pista que pasa de desmonte a
 terraplén da un trozo de cada uno. Donde el desplazamiento se cruza a sí mismo (radios menores que la mitad de la anchura), el borde se
-recorta en el cruce y se cuenta. Los filtros (T20) añadirán sus motivos de descarte; la operación, la tabla y el recuento no cambian.
+recorta en el cruce y se cuenta.
 
 **Los bordes** (T19, :func:`edges`, A8; RF-028-18): donde la superficie se separa **del terreno del que parte** (:func:`terrain_of`: la
 partida de la operación que la escribió, siguiendo la cadena de superficies de diseño y de entidades hasta el terreno), *marching squares*
@@ -66,13 +66,19 @@ superficie, las fuentes y las cortas por código), lo que consume (:func:`breakl
 cada corta, sus polilíneas y sus rampas, y la rejilla de cotas de berma del escalonado que hizo la superficie, :func:`berm_grid_of`, o, de
 una cantera de la 014, lo que leen al vuelo para su escalonado, :meth:`QuarryBenching.uses`: la superficie de partida, la rejilla de anclas
 o los fondos y corredores, y los sectores; el perfil y el ancla anotados van con la superficie, que la cantera reescribe al recalcularse) y
-nada de parámetros (los filtros de D-5 son de la T20). Las fuentes salen de lo que tiene la versión: la corta, si hay cortas; las bermas, si
+los seis umbrales de D-5 como parámetros (:data:`FILTER_PARAMS`, T20). Las fuentes salen de lo que tiene la versión: la corta, si hay cortas; las bermas, si
 la superficie tiene su rejilla o es de una cantera con su escalonado registrado. **Sin escalonado registrado** (nada de eso), se rechaza (RF-028-17, ``des.breaklines_no_benching``):
 dice por qué y qué superficies de la versión lo tienen (:func:`benched_surfaces`), y no deduce bermas de las curvas; las curvas y los
 bordes se siguen pidiendo aparte. Guardar (:func:`save_breaklines`) y
 recalcular (:func:`recompute_breaklines`) hacen lo mismo con la operación «en curso» (:func:`write_breaklines`): leen las fuentes,
 calculan y escriben ``des_dbk_<superficie>_<vNN>`` y completan en **una** transacción (:func:`breaklines_writer`, que usará el trabajo de
 la T18 desde el hilo de Blender).
+
+**Los filtros** (T20, :func:`filter_breaklines`; RF-028-19, D-5): las roturas de cada fuente se conservan solo si cumplen los umbrales
+que le tocan (:data:`FILTERED`; parámetros ``des.breaklines.*``, HIPÓTESIS, :class:`BreaklineFilters`): las cabezas y los pies de la
+rejilla de bermas, a no más de una distancia de una celda de berma de su cota y de una celda de cara (más inclinada que un ángulo); las
+trazadas en la rejilla, con un mínimo de vértices; todas, con una longitud mínima; y se simplifican con una tolerancia. Lo que se quita se
+cuenta por motivo, y el mensaje de la operación dice cuántas se descartaron y por qué (:func:`breaklines_message`).
 
 **La tabla** (plan §5.2): una capa de líneas con Z del GeoPackage del proyecto, una fila por rotura, con :data:`COLUMN_NAMES`; no editable a
 mano (RF-008-56). Este módulo es **perezoso** (``design.provenance`` declara la operación). Python puro y numpy (nivel 8).
@@ -112,7 +118,18 @@ from . import entities, entity_layer, entity_store, pit_layer, provenance, quarr
 from .berms import ANCHOR_TOLERANCE_M, Berms, BermScope, berms_steps
 from .messages import DesignError
 from .model import AnchorMode, QuarryRequest, QuarrySide, Surface
-from .params import VERIFY_MIN_THICKNESS, BenchParam, bench_key
+from .params import (
+    BREAKLINE_PARAMS,
+    BREAKLINES_BERM_DIST,
+    BREAKLINES_FACE_DIST,
+    BREAKLINES_FACE_MIN,
+    BREAKLINES_MIN_LENGTH,
+    BREAKLINES_MIN_VERTICES,
+    BREAKLINES_SIMPLIFY,
+    VERIFY_MIN_THICKNESS,
+    BenchParam,
+    bench_key,
+)
 from .pit_layer import PitLayerRow
 from .road_layer import RoadLayerRow
 from .report import moved_cells
@@ -125,6 +142,9 @@ __all__ = [
     "COLUMN_NAMES",
     "DISCARD_REASONS",
     "EDGE_SOURCES",
+    "FILTERED",
+    "FILTER_KEYS",
+    "FILTER_PARAMS",
     "GEOMETRY_TYPE",
     "KINDS",
     "ROAD_CROSSING_WINDOW",
@@ -137,6 +157,7 @@ __all__ = [
     "SOURCE_ROADS",
     "START_SURFACE_ROLE",
     "Breakline",
+    "BreaklineFilters",
     "BreaklineSources",
     "Breaklines",
     "QuarryBenching",
@@ -155,6 +176,8 @@ __all__ = [
     "compute_breaklines",
     "discard_text",
     "edges",
+    "filter_breaklines",
+    "filters_of",
     "from_berm_grid",
     "from_pit",
     "from_roads",
@@ -214,8 +237,13 @@ DISCARD_REASONS: Mapping[str, str] = MappingProxyType({
     "platform_discarded": "plataforma descartada",
     "platform_outside": "tramo del contorno de una plataforma fuera de la superficie",
     "platforms_not_live": "capa de entidades descartada o sin escribir",
+    "far_from_berm": "tramo de cabeza o pie más lejos de una celda de berma de su cota que la distancia máxima",
+    "far_from_face": "tramo de cabeza o pie más lejos de una cara que la distancia máxima",
+    "too_few_vertices": "rotura o trozo con menos vértices que el mínimo",
+    "too_short": "rotura o trozo más corto que la longitud mínima",
 })
-"""Los motivos por los que una fuente no da una rotura, con su texto (plan §5.3); los filtros de D-5 añaden los suyos (T20)."""
+"""Los motivos por los que una fuente no da una rotura, con su texto (plan §5.3); los cuatro últimos, los de los filtros de D-5 (T20;
+RF-028-19)."""
 SIDE_PROBES = 64
 ROAD_CROSSING_WINDOW = 4.0
 """Hasta dónde se busca, a lo largo del eje (en semianchos de la pista, antes y después), el cruce que cierra el lazo de un borde que se
@@ -948,6 +976,223 @@ def edges(design: Raster, terrain: Raster | None = None, platforms: Iterable[Any
     return Breaklines(tuple(found), MappingProxyType({reason: count for reason, count in sorted(discarded.items()) if count}))
 
 
+# --- Los filtros (D-5) ------------------------------------------------------------------------------------------------------
+
+FILTER_KEYS: Mapping[str, str] = MappingProxyType({
+    "berm_dist_m": BREAKLINES_BERM_DIST, "face_dist_m": BREAKLINES_FACE_DIST, "face_min_deg": BREAKLINES_FACE_MIN,
+    "min_length_m": BREAKLINES_MIN_LENGTH, "min_vertices": BREAKLINES_MIN_VERTICES, "simplify_m": BREAKLINES_SIMPLIFY})
+"""Cada umbral de :class:`BreaklineFilters` con la clave de su parámetro (``des.breaklines.*``; D-5)."""
+FILTER_PARAMS: tuple[str, ...] = tuple(FILTER_KEYS.values())
+"""Las claves de los parámetros que lee ``des.breaklines`` (RF-028-19): cambiar uno deja obsoletas las roturas."""
+_GRID_LINES = ("berm_dist_m", "face_dist_m", "face_min_deg")
+FILTERED: Mapping[str, tuple[str, ...]] = MappingProxyType({
+    SOURCE_PIT: ("min_length_m", "simplify_m"),
+    SOURCE_BERMS: (*_GRID_LINES, "min_length_m", "min_vertices", "simplify_m"),
+    SOURCE_ROADS: ("min_length_m", "simplify_m"),
+    SOURCE_EDGES: ("min_length_m", "min_vertices", "simplify_m"),
+    SOURCE_PLATFORMS: ("min_length_m", "simplify_m"),
+})
+"""Qué umbrales de D-5 se aplican a las roturas de cada fuente (RF-028-19; plan §5.4 A6.3):
+
+- las **cabezas y los pies de la rejilla de bermas** (A6; también los de una cantera de la 014 al vuelo), los seis: es donde salen trozos
+  que no son la cabeza ni el pie de un banco (una berma que acaba contra la ladera, una celda suelta);
+- los **bordes de excavación y de relleno** (A8), trazados en la rejilla como las bermas: vértices, longitud y simplificación; las distancias
+  a una berma o a una cara no dicen nada de un borde con el terreno;
+- las **polilíneas exactas** —la corta (A5: las de la 018 y la 032, «sin muestrear nada»), las pistas (A7) y los contornos de las
+  plataformas—: longitud y simplificación. Sus vértices son estaciones del diseño, no celdas (una rampa recta puede tener dos), y no se
+  miden contra la rejilla: la corta se suma aunque la superficie sea otra (T16), y sus celdas no dirían nada de ella."""
+
+
+def _check_filter(field_name: str, value: object) -> Any:
+    return BREAKLINE_PARAMS[FILTER_KEYS[field_name]].check(value)
+
+
+@dataclass(frozen=True, slots=True)
+class BreaklineFilters:
+    """Los umbrales de D-5 con que se filtran las roturas (RF-028-19; parámetros ``des.breaklines.*``, HIPÓTESIS): la distancia máxima de
+    un vértice de una cabeza o un pie a una celda de berma de su cota (``berm_dist_m``, m) y a una celda de cara (``face_dist_m``, m), la
+    pendiente por encima de la cual una celda es de cara (``face_min_deg``, °), la longitud mínima en planta (``min_length_m``, m), los
+    vértices mínimos (``min_vertices``) y la tolerancia de simplificación (``simplify_m``, m). Por defecto, los de D-5; uno fuera de su rango,
+    ``ParamError`` con su clave."""
+
+    berm_dist_m: float = float(BREAKLINE_PARAMS[BREAKLINES_BERM_DIST].default)  # type: ignore[arg-type]
+    face_dist_m: float = float(BREAKLINE_PARAMS[BREAKLINES_FACE_DIST].default)  # type: ignore[arg-type]
+    face_min_deg: float = float(BREAKLINE_PARAMS[BREAKLINES_FACE_MIN].default)  # type: ignore[arg-type]
+    min_length_m: float = float(BREAKLINE_PARAMS[BREAKLINES_MIN_LENGTH].default)  # type: ignore[arg-type]
+    min_vertices: int = int(BREAKLINE_PARAMS[BREAKLINES_MIN_VERTICES].default)  # type: ignore[arg-type]
+    simplify_m: float = float(BREAKLINE_PARAMS[BREAKLINES_SIMPLIFY].default)  # type: ignore[arg-type]
+
+    def __post_init__(self) -> None:
+        for name in FILTER_KEYS:
+            object.__setattr__(self, name, _check_filter(name, getattr(self, name)))
+
+    @classmethod
+    def from_params(cls, values: Mapping[str, Any]) -> BreaklineFilters:
+        """Los filtros de los parámetros ``values`` (clave → valor, los que leyó la operación); los que faltan, los de D-5."""
+        return cls(**{name: values[key] for name, key in FILTER_KEYS.items() if key in values and values[key] is not None})
+
+    def params(self) -> dict[str, float | int]:
+        """Los umbrales por la clave de su parámetro (para la petición del trabajo; :meth:`from_params` lo deshace)."""
+        return {key: getattr(self, name) for name, key in FILTER_KEYS.items()}
+
+
+def filters_of(handle: OperationHandle) -> BreaklineFilters:
+    """Los filtros con que calcula las roturas la operación ``handle``: los parámetros que leyó al empezar (los que no leyó —una operación
+    anterior a la T20 que se recalcula—, los de D-5)."""
+    return BreaklineFilters.from_params({param.key: param.value for param in handle.params})
+
+
+def _cells_near(xy: np.ndarray, grid: Grid, distance: float, hit: Callable[[np.ndarray, np.ndarray], np.ndarray]) -> np.ndarray:
+    """Si cada punto ``xy`` está a no más de ``distance`` (m, en planta) de una celda de ``grid`` (de su cuadrado, no de su centro: un
+    vértice en el borde entre dos celdas está a 0 de las dos) para la que ``hit(filas, columnas)`` es verdad."""
+    nrows, ncols = grid.shape
+    col = np.floor((xy[:, 0] - grid.west) / grid.dx).astype(np.int64)
+    row = np.floor((grid.north - xy[:, 1]) / grid.dy).astype(np.int64)
+    reach_c, reach_r = int(math.ceil(distance / grid.dx)) + 1, int(math.ceil(distance / grid.dy)) + 1
+    found = np.zeros(len(xy), dtype=bool)
+    for d_row in range(-reach_r, reach_r + 1):
+        for d_col in range(-reach_c, reach_c + 1):
+            r, c = row + d_row, col + d_col
+            at = np.flatnonzero(~found & (r >= 0) & (r < nrows) & (c >= 0) & (c < ncols))
+            if len(at) == 0:
+                continue
+            cx = grid.west + (c[at] + 0.5) * grid.dx
+            cy = grid.north - (r[at] + 0.5) * grid.dy
+            gap = np.hypot(np.maximum(np.abs(xy[at, 0] - cx) - 0.5 * grid.dx, 0.0), np.maximum(np.abs(xy[at, 1] - cy) - 0.5 * grid.dy, 0.0))
+            close = gap <= distance + _SAME_M
+            found[at[close]] = hit(r[at[close]], c[at[close]])
+    return found
+
+
+def _slope_deg(surface: Raster) -> np.ndarray:
+    """La pendiente (°) de cada celda de ``surface`` por diferencias centradas (en el borde, de un lado); ``NaN`` sin dato."""
+    values = np.asarray(surface.values, dtype=np.float64)
+    nrows, ncols = values.shape
+    with np.errstate(invalid="ignore"):
+        d_row = np.gradient(values, surface.grid.dy, axis=0) if nrows > 1 else np.zeros_like(values)
+        d_col = np.gradient(values, surface.grid.dx, axis=1) if ncols > 1 else np.zeros_like(values)
+        return np.degrees(np.arctan(np.hypot(d_row, d_col)))
+
+
+def _segment_gap(points: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """La distancia (3D) de cada punto al segmento ``a``–``b``."""
+    d = b - a
+    length2 = float(d @ d)
+    w = points - a
+    if length2 == 0.0:
+        return np.linalg.norm(w, axis=1)
+    t = np.clip((w @ d) / length2, 0.0, 1.0)
+    return np.linalg.norm(w - t[:, None] * d, axis=1)
+
+
+def _simplify(xyz: np.ndarray, tolerance: float) -> np.ndarray:
+    """Douglas–Peucker en 3D de una línea (en una de cota fija, en planta) con ``tolerance`` (m): ningún vértice quitado queda a más de ella
+    de la línea simplificada; los extremos se quedan. Un anillo (su primer vértice repetido al final) se parte en el vértice más lejano del
+    primero y sigue cerrado, con al menos tres vértices distintos."""
+    count = len(xyz)
+    if not tolerance > 0.0 or count <= 2:
+        return xyz
+    closed = count >= 4 and bool(np.array_equal(xyz[0], xyz[-1]))
+    keep = np.zeros(count, dtype=bool)
+    keep[0] = keep[-1] = True
+    stack = [(0, count - 1)]
+    far = 0
+    if closed:
+        far = int(np.argmax(np.linalg.norm(xyz[:-1] - xyz[0], axis=1)))
+        keep[far] = True
+        stack = [(0, far), (far, count - 1)]
+    while stack:
+        first, last = stack.pop()
+        if last - first < 2:
+            continue
+        gaps = _segment_gap(xyz[first + 1:last], xyz[first], xyz[last])
+        at = int(np.argmax(gaps))
+        if gaps[at] > tolerance:
+            middle = first + 1 + at
+            keep[middle] = True
+            stack.extend(((first, middle), (middle, last)))
+    if closed and int(keep.sum()) < 4 and count > 4:
+        gaps = _segment_gap(xyz[:-1], xyz[0], xyz[far])
+        gaps[[0, far]] = -1.0
+        keep[int(np.argmax(gaps))] = True
+    return xyz[keep]
+
+
+def filter_breaklines(found: Breaklines, source: str, filters: BreaklineFilters, *, berms: Raster | None = None,
+                      surface: Raster | None = None) -> Breaklines:
+    """Las roturas ``found`` de la fuente ``source`` (una de :data:`SOURCES`) con los umbrales de D-5 que le tocan (:data:`FILTERED`;
+    RF-028-19), en su orden, con lo que ya traían descartado más lo que descartan los filtros, por motivo:
+
+    1. en las cabezas y los pies de la rejilla de bermas, cada vértice ha de estar a no más de ``berm_dist_m`` de una celda de ``berms`` a su
+       cota (±1 mm; una de cota variable, de cualquier berma) y a no más de ``face_dist_m`` de una celda de ``surface`` de pendiente mayor
+       que ``face_min_deg`` (distancias en planta al cuadrado de la celda); cada tramo seguido que no, se quita y se cuenta (``far_from_berm``
+       si algún vértice suyo está lejos de la berma; si no, ``far_from_face``) y la rotura se parte en trozos (un anillo que queda entero
+       sigue cerrado);
+    2. un trozo con menos de ``min_vertices`` vértices (en las que lo llevan; nunca menos de dos) se cuenta (``too_few_vertices``) y uno de
+       menos de ``min_length_m`` en planta, también (``too_short``);
+    3. lo que queda se simplifica con ``simplify_m`` (:func:`_simplify`), con el tipo, la cota, la altura, el banco y la pendiente de la
+       rotura y la longitud de la línea simplificada.
+
+    ``ValueError`` si la fuente no existe o faltan la rejilla de bermas o la superficie que piden las distancias. Las entradas no se
+    modifican."""
+    if source not in FILTERED:
+        raise ValueError(f"las fuentes de las roturas son {SOURCES}, no {source!r}")
+    if not isinstance(filters, BreaklineFilters):
+        raise TypeError(f"los filtros de las roturas son unos BreaklineFilters, no {filters!r}")
+    applied = FILTERED[source]
+    measured = "berm_dist_m" in applied and any(line.kind in ("crest", "toe") for line in found.lines)
+    face: np.ndarray | None = None
+    berm_values: np.ndarray | None = None
+    if measured:
+        if berms is None or surface is None:
+            raise ValueError("las distancias de las roturas a una berma y a una cara necesitan la rejilla de bermas y la superficie")
+        if not berms.grid.same_geometry(surface.grid):
+            raise ValueError("la rejilla de cotas de berma y la superficie no son de la misma rejilla")
+        with np.errstate(invalid="ignore"):
+            face = _slope_deg(surface) > filters.face_min_deg
+        berm_values = np.asarray(berms.values, dtype=np.float64)
+    least = max(2, filters.min_vertices) if "min_vertices" in applied else 2
+    kept: list[Breakline] = []
+    discarded: Counter[str] = Counter(dict(found.discarded))
+    for line in found.lines:
+        xyz = line.xyz
+        closed = len(xyz) >= 4 and bool(np.array_equal(xyz[0], xyz[-1]))
+        points = xyz[:-1] if closed else xyz
+        state = np.zeros(len(points), dtype=np.int8)  # 0 se queda, 1 lejos de la berma, 2 lejos de una cara
+        if measured and line.kind in ("crest", "toe"):
+            level = line.level_m
+            assert berm_values is not None and face is not None
+
+            def at_level(rows: np.ndarray, cols: np.ndarray, level: float | None = level) -> np.ndarray:
+                values = berm_values[rows, cols]
+                with np.errstate(invalid="ignore"):
+                    return np.isfinite(values) if level is None else np.abs(values - level) <= LEVEL_TOLERANCE_M
+
+            near_berm = _cells_near(points[:, :2], berms.grid, filters.berm_dist_m, at_level)  # type: ignore[union-attr]
+            near_face = _cells_near(points[:, :2], surface.grid, filters.face_dist_m, lambda rows, cols: face[rows, cols])  # type: ignore[union-attr,index]
+            state[~near_berm] = 1
+            state[near_berm & ~near_face] = 2
+        if state.any():
+            for _kind, taken in _runs((state != 0).astype(np.int8), closed):
+                discarded["far_from_berm" if bool(np.any(state[taken] == 1)) else "far_from_face"] += 1
+            pieces = [points[taken] for _kind, taken in _runs((state == 0).astype(np.int8), closed)]
+        else:
+            pieces = [xyz]
+        for piece in pieces:
+            if len(piece) < least:
+                discarded["too_few_vertices"] += 1
+                continue
+            if "min_length_m" in applied and _plan_length(piece) < filters.min_length_m:
+                discarded["too_short"] += 1
+                continue
+            if piece is xyz and not ("simplify_m" in applied and filters.simplify_m > 0.0):
+                kept.append(line)
+                continue
+            simple = _simplify(piece, filters.simplify_m) if "simplify_m" in applied else piece
+            kept.append(Breakline(simple, line.kind, line.level_m, line.bench_height_m, line.bench, None, line.gradient_pct))
+    return Breaklines(tuple(kept), MappingProxyType({reason: count for reason, count in sorted(discarded.items()) if count}))
+
+
 # --- La operación -----------------------------------------------------------------------------------------------------------
 
 
@@ -1401,7 +1646,8 @@ class BreaklineSources:
     rejilla de cotas de berma (``berms``, ``des_brm_``) o lo leído para calcularla al vuelo (``quarry``, :class:`QuarryTerms`), y lo que ya
     se sabe que no se dibujará (``discarded``: las cortas y las pistas pedidas que no están vivas, la rejilla de bermas que ya no está) y, de
     los bordes (T19), el nombre del terreno del que parte la superficie (``terrain``, :func:`terrain_of`) y los contornos de las plataformas
-    (``platforms``, :func:`platform_rings`)."""
+    (``platforms``, :func:`platform_rings`) y, de la operación, los umbrales de D-5 con que se filtran (``filters``, T20; ``None``: las
+    roturas de las fuentes sin filtrar)."""
 
     sources: tuple[str, ...]
     pit_rows: tuple[PitLayerRow, ...] = ()
@@ -1412,6 +1658,7 @@ class BreaklineSources:
     discarded: Mapping[str, int] = field(default_factory=lambda: MappingProxyType({}))
     terrain: str | None = None
     platforms: tuple[np.ndarray, ...] = ()
+    filters: BreaklineFilters | None = None
 
     @property
     def needs_surface(self) -> bool:
@@ -1419,9 +1666,11 @@ class BreaklineSources:
         return self.berms is not None or self.quarry is not None or bool(self.roads) or self.terrain is not None or bool(self.platforms)
 
 
-def read_breakline_sources(project: StoreProject, version: Version, settings: Mapping[str, Any]) -> BreaklineSources:
+def read_breakline_sources(project: StoreProject, version: Version, settings: Mapping[str, Any], *,
+                           filters: BreaklineFilters | None = None) -> BreaklineSources:
     """Lo que leen las fuentes de los ajustes ``settings`` (:func:`breakline_settings`) en la versión ``version``, sin calcular nada ni leer
-    las rejillas que se copian al trabajo (la superficie y la de bermas): :class:`BreaklineSources`. Solo lee."""
+    las rejillas que se copian al trabajo (la superficie y la de bermas), con los umbrales ``filters`` (los de la operación,
+    :func:`filters_of`; sin ellos, los de D-5): :class:`BreaklineSources`. Solo lee."""
     sources = tuple(str(source) for source in settings["sources"])
     discarded: Counter[str] = Counter()
     pit_rows: list[PitLayerRow] = []
@@ -1454,7 +1703,8 @@ def read_breakline_sources(project: StoreProject, version: Version, settings: Ma
         _layer, rings, counted_rings = platform_rings(project, version)
         discarded.update(counted_rings)
     counted = {reason: count for reason, count in sorted(discarded.items()) if count}
-    return BreaklineSources(sources, tuple(pit_rows), tuple(sides), roads, berms, terms, MappingProxyType(counted), terrain, rings)
+    return BreaklineSources(sources, tuple(pit_rows), tuple(sides), roads, berms, terms, MappingProxyType(counted), terrain, rings,
+                            BreaklineFilters() if filters is None else filters)
 
 
 def breaklines_from(sources: BreaklineSources, surface: Raster | None = None, berms: Raster | None = None,
@@ -1462,37 +1712,44 @@ def breaklines_from(sources: BreaklineSources, surface: Raster | None = None, be
     """**El cálculo** de las roturas (sin proyecto; lo comparten :func:`compute_breaklines` y el trabajo de la T18): las de cada fuente de
     ``sources`` en el orden de :data:`SOURCES` —la corta (:func:`from_pit`), las bermas (:func:`from_berm_grid` con la rejilla ``berms``
     o la calculada al vuelo, :func:`terms_berm_grid`), las pistas (:func:`from_roads`), los bordes con el terreno ``terrain`` y los
-    contornos de las plataformas (:func:`edges`; T19)— con la superficie ``surface`` y sus descartes sumados. ``progress(fracción,
+    contornos de las plataformas (:func:`edges`; T19)— con la superficie ``surface`` y sus descartes sumados; con los umbrales de
+    ``sources.filters``, las de cada fuente filtradas (:func:`filter_breaklines`, T20; RF-028-19). ``progress(fracción,
     texto)`` se llama antes de cada fuente y al terminar (el trabajo para ahí si se cancela). ``ValueError`` si falta la superficie, la
     rejilla de bermas o el terreno que el cálculo necesita."""
     found = Breaklines((), sources.discarded)
+    filters = sources.filters
+
+    def filtered(part: Breaklines, source: str, grid: Raster | None = None) -> Breaklines:
+        return part if filters is None else filter_breaklines(part, source, filters, berms=grid, surface=surface)
+
     steps = [source for source in SOURCES if source in sources.sources]
     for index, source in enumerate(steps):
         if progress is not None:
             progress(index / len(steps), _SOURCE_TEXTS[source])
         if source == SOURCE_PIT:
-            found = found + from_pit(sources.pit_rows, sources.ramp_sides)
+            found = found + filtered(from_pit(sources.pit_rows, sources.ramp_sides), SOURCE_PIT)
         elif source == SOURCE_BERMS and (sources.berms is not None or sources.quarry is not None):
             if surface is None:
                 raise ValueError("las roturas de las bermas necesitan la superficie")
             if sources.berms is not None:
                 if berms is None:
                     raise ValueError(f"las roturas de las bermas necesitan la rejilla de cotas de berma «{sources.berms}»")
-                found = found + from_berm_grid(berms, surface)
+                grid = berms
             else:
-                found = found + from_berm_grid(terms_berm_grid(surface, sources.quarry), surface)  # type: ignore[arg-type]
+                grid = terms_berm_grid(surface, sources.quarry)  # type: ignore[arg-type]
+            found = found + filtered(from_berm_grid(grid, surface), SOURCE_BERMS, grid)
         elif source == SOURCE_ROADS and sources.roads:
             if surface is None:
                 raise ValueError("las roturas de las pistas necesitan la superficie")
-            found = found + from_roads(sources.roads, surface)
+            found = found + filtered(from_roads(sources.roads, surface), SOURCE_ROADS)
         elif source == SOURCE_EDGES and sources.terrain is not None:
             if surface is None or terrain is None:
                 raise ValueError(f"los bordes necesitan la superficie y su terreno de partida «{sources.terrain}»")
-            found = found + edges(surface, terrain)
+            found = found + filtered(edges(surface, terrain), SOURCE_EDGES)
         elif source == SOURCE_PLATFORMS and sources.platforms:
             if surface is None:
                 raise ValueError("los contornos de las plataformas necesitan la superficie")
-            found = found + edges(surface, None, sources.platforms)
+            found = found + filtered(edges(surface, None, sources.platforms), SOURCE_PLATFORMS)
     if progress is not None:
         progress(1.0, _SOURCE_TEXTS[""])
     return found
@@ -1505,11 +1762,12 @@ _SOURCE_TEXTS: Mapping[str, str] = MappingProxyType({
 """El texto del avance de cada fuente (y el del final)."""
 
 
-def compute_breaklines(project: StoreProject, version: Version, settings: Mapping[str, Any]) -> Breaklines:
+def compute_breaklines(project: StoreProject, version: Version, settings: Mapping[str, Any], *,
+                       filters: BreaklineFilters | None = None) -> Breaklines:
     """Las roturas de los ajustes ``settings`` (:func:`breakline_settings`) en la versión ``version``: lo que leen sus fuentes
-    (:func:`read_breakline_sources`), la superficie viva y la rejilla de bermas, si hacen falta, calculadas por :func:`breaklines_from`.
-    Solo lee."""
-    sources = read_breakline_sources(project, version, settings)
+    (:func:`read_breakline_sources`), la superficie viva y la rejilla de bermas, si hacen falta, calculadas por :func:`breaklines_from` y
+    filtradas con ``filters`` (sin ellos, los de D-5). Solo lee."""
+    sources = read_breakline_sources(project, version, settings, filters=filters)
     berms = None if sources.berms is None else read_surface(project, sources.berms, version_uid=version.uid)
     surface = read_surface(project, str(settings["surface"]), version_uid=version.uid) if sources.needs_surface else None
     terrain = None if sources.terrain is None else read_surface(project, sources.terrain, version_uid=version.uid)
@@ -1564,14 +1822,15 @@ def breaklines_writer(project: StoreProject, handle: OperationHandle, found: Bre
 
 def write_breaklines(project: StoreProject, handle: OperationHandle) -> tuple[DatasetRecord, ...]:
     """Calcula y guarda las roturas de la operación «en curso» ``handle`` (de ``des.breaklines``) con sus ajustes: lee sus fuentes
-    (:func:`compute_breaklines`), escribe ``des_dbk_<nombre>_<vNN>`` y la completa en **una** transacción. Lo usan guardar y recalcular."""
+    (:func:`compute_breaklines`, con los umbrales de los parámetros que leyó, :func:`filters_of`), escribe ``des_dbk_<nombre>_<vNN>`` y
+    la completa en **una** transacción. Lo usan guardar y recalcular."""
     if handle.op_type != provenance.BREAKLINES:
         raise ValueError(f"write_breaklines es de {provenance.BREAKLINES}, no de «{handle.op_type}»")
     with project.read() as conn:
         version = versions_read.version(conn, handle.version_uid)
     if version is None:
         raise ValueError(f"la operación {handle.uid} no es de una versión")
-    found = compute_breaklines(project, version, handle.settings)
+    found = compute_breaklines(project, version, handle.settings, filters=filters_of(handle))
     write = breaklines_writer(project, handle, found)
     with project.write_transaction() as conn:
         return handle.complete(conn, outputs=write(conn), message=breaklines_message(str(handle.settings["name"]), found))
@@ -1615,11 +1874,13 @@ def breakline_request(project: StoreProject, surface: str, *, version: str, name
 def save_breaklines(project: StoreProject, surface: str, *, version: str, name: str | None = None, pits: Iterable[str] = (),
                     roads: Iterable[str] = (), frozen: str | None = None, edges: bool = False) -> tuple[DatasetRecord, ...]:
     """Las roturas de la superficie ``surface`` en la versión ``version`` (:func:`breakline_request`; con ``edges``, también los bordes),
-    calculadas y guardadas en el hilo que llama (:func:`write_breaklines`). Con el mismo nombre en la misma versión, sustituye su
+    calculadas y guardadas en el hilo que llama (:func:`write_breaklines`); la operación lee los umbrales de D-5 (:data:`FILTER_PARAMS`,
+    RF-028-19: cambiar uno deja las roturas obsoletas). Con el mismo nombre en la misma versión, sustituye su
     contenido. Rechazos sin escribir nada: los de :func:`breakline_request` y los de la procedencia."""
     found_version, settings, inputs = breakline_request(project, surface, version=version, name=name, pits=pits, roads=roads, frozen=frozen,
                                                         edges=edges)
-    with run_operation(project, provenance.BREAKLINES, settings=settings, inputs=inputs, version=found_version.uid) as handle:
+    with run_operation(project, provenance.BREAKLINES, settings=settings, inputs=inputs, params=FILTER_PARAMS,
+                       version=found_version.uid) as handle:
         return write_breaklines(project, handle)
 
 

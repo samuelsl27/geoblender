@@ -229,13 +229,15 @@ def _packed(lines: list[Any]) -> np.ndarray:
 
 def breakline_job_payload(sources: Any) -> tuple[dict[str, Any], dict[str, np.ndarray]]:
     """Lo que lleva la petición de ``des_breaklines`` (T18) de lo que leyeron las fuentes en el hilo de Blender
-    (``design.breaklines.BreaklineSources``), sin nada del proyecto: los parámetros (en JSON: las fuentes, lo descartado y, de cada corta,
+    (``design.breaklines.BreaklineSources``), sin nada del proyecto: los parámetros (en JSON: las fuentes, lo descartado, los umbrales de
+    D-5 por la clave de su parámetro —``None``, sin filtrar; T20— y, de cada corta,
     rampa y pista y de la cantera, lo que no son vértices) y los arrays de ``in/`` (los vértices seguidos, los semianchos y las rejillas de
     la cantera; ``launch_job(arrays=…)``). La superficie y la rejilla de bermas no van aquí: se copian a ``in/`` (:data:`INPUT_SURFACE`,
     :data:`INPUT_BERMS`). :func:`breakline_sources_of` lo deshace bit a bit."""
     params: dict[str, Any] = {"sources": list(sources.sources), "discarded": dict(sources.discarded), "berms": sources.berms is not None,
                               "pits": [], "ramps": [], "roads": [], "quarry": None, "terrain": sources.terrain is not None,
-                              "platforms": [len(ring) for ring in sources.platforms]}
+                              "platforms": [len(ring) for ring in sources.platforms],
+                              "filters": None if sources.filters is None else sources.filters.params()}
     arrays: dict[str, np.ndarray] = {}
     for row in sources.pit_rows:
         params["pits"].append({"code": row.code, "name": row.name, "state": str(row.state), "bench": row.bench, "kind": row.kind,
@@ -284,7 +286,7 @@ def breakline_sources_of(ctx: Any) -> Any:
     """Lo que leyeron las fuentes (``design.breaklines.BreaklineSources``), de la petición y de ``in/`` (:func:`breakline_job_payload`);
     ``request_invalid`` si algo no vale."""
     from ..gis.grid import Grid
-    from .breaklines import BreaklineSources, QuarryTerms, RampSides
+    from .breaklines import BreaklineFilters, BreaklineSources, QuarryTerms, RampSides
     from .pit_layer import PitLayerRow
     from .road_layer import RoadLayerRow
 
@@ -317,9 +319,11 @@ def breakline_sources_of(ctx: Any) -> Any:
         counts = [int(item) for item in params.get("platforms") or []]
         rings = tuple(_split(_array(ctx, "platform_rings"), counts, "los contornos de las plataformas")) if counts else ()
         discarded = {str(key): int(value) for key, value in dict(params.get("discarded") or {}).items()}
+        wanted = params.get("filters")
+        filters = None if wanted is None else BreaklineFilters.from_params(dict(wanted))
         return BreaklineSources(tuple(str(item) for item in params["sources"]), rows, sides, roads,
                                 INPUT_BERMS if params.get("berms") else None, terms, MappingProxyType(discarded),
-                                INPUT_TERRAIN if params.get("terrain") else None, rings)
+                                INPUT_TERRAIN if params.get("terrain") else None, rings, filters)
     except JobError:
         raise
     except (KeyError, TypeError, ValueError, OSError) as error:

@@ -17171,3 +17171,21 @@ es = "Líneas de rotura del diseño «{name}»: {count} líneas, {discarded} des
 
 ["The design break lines «{name}» have not been computed: {reason}"]
 es = "No se han calculado las líneas de rotura del diseño «{name}»: {reason}"
+
+["Maximum distance of a break line to a berm cell"]
+es = "Distancia máxima de una línea de rotura a una celda de berma"
+
+["Maximum distance of a break line to a face cell"]
+es = "Distancia máxima de una línea de rotura a una celda de cara"
+
+["Minimum slope of a face for the break lines"]
+es = "Pendiente mínima de una cara para las líneas de rotura"
+
+["Minimum length of a break line"]
+es = "Longitud mínima de una línea de rotura"
+
+["Minimum number of vertices of a break line"]
+es = "Número mínimo de vértices de una línea de rotura"
+
+["Simplification tolerance of the break lines"]
+es = "Tolerancia de simplificación de las líneas de rotura"

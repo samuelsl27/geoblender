@@ -148,6 +148,15 @@ __all__ = [
     "BODY_ENTITY",
     "BODY_FAMILIES",
     "BODY_RANGES",
+    "BREAKLINES_BERM_DIST",
+    "BREAKLINES_FACE_DIST",
+    "BREAKLINES_FACE_MIN",
+    "BREAKLINES_MIN_LENGTH",
+    "BREAKLINES_MIN_VERTICES",
+    "BREAKLINES_PREFIX",
+    "BREAKLINES_SIMPLIFY",
+    "BREAKLINE_DEFINITIONS",
+    "BREAKLINE_PARAMS",
     "BUTTRESS_ENTITY",
     "BUTTRESS_FAMILIES",
     "BUTTRESS_RANGES",
@@ -495,6 +504,45 @@ de las curvas de diseño (T15). Las demás reglas (equidistancia, maestras, simp
 
 CONTOUR_PARAMS: Mapping[str, ParamDef] = MappingProxyType({item.key: item for item in CONTOUR_DEFINITIONS})
 """El parámetro de las curvas de diseño por clave (solo lectura)."""
+
+BREAKLINES_PREFIX = "des.breaklines"
+BREAKLINES_BERM_DIST = "des.breaklines.berm_dist_m"
+"""La distancia máxima (m) de un vértice de una cabeza o un pie a una celda de berma de su cota (spec 028, RF-028-19, D-5)."""
+BREAKLINES_FACE_DIST = "des.breaklines.face_dist_m"
+"""La distancia máxima (m) de un vértice de una cabeza o un pie a una celda de cara (RF-028-19, D-5)."""
+BREAKLINES_FACE_MIN = "des.breaklines.face_min_deg"
+"""La pendiente (°) por encima de la cual una celda es de cara (RF-028-19, D-5)."""
+BREAKLINES_MIN_LENGTH = "des.breaklines.min_length_m"
+"""La longitud mínima en planta (m) de una rotura (RF-028-19, D-5)."""
+BREAKLINES_MIN_VERTICES = "des.breaklines.min_vertices"
+"""El número mínimo de vértices de una rotura trazada en la rejilla (RF-028-19, D-5)."""
+BREAKLINES_SIMPLIFY = "des.breaklines.simplify_m"
+"""La tolerancia (m) con que se simplifica una rotura (RF-028-19, D-5)."""
+_028_D5 = ("Spec 028, D-5: umbrales de las líneas de rotura del guion de referencia, como hipótesis; por defecto (Samuel, IMGA, "
+           "10/12/2026)")
+
+
+def _breakline_param(key: str, value_type: str, unit: str, default: float | int, minimum: float, maximum: float, label: str, *,
+                     min_exclusive: bool = False) -> ParamDef:
+    return ParamDef(key, value_type, unit, default, minimum, maximum, ("RF-028-19",), _028_D5, min_exclusive=min_exclusive,
+                    kind="HIPÓTESIS", source_kind="algorithm", scope="version", label_msgid=label)
+
+
+BREAKLINE_DEFINITIONS: tuple[ParamDef, ...] = (
+    _breakline_param(BREAKLINES_BERM_DIST, "float", "m", 1.5, 0.0, 100.0, "Maximum distance of a break line to a berm cell"),
+    _breakline_param(BREAKLINES_FACE_DIST, "float", "m", 2.5, 0.0, 100.0, "Maximum distance of a break line to a face cell"),
+    _breakline_param(BREAKLINES_FACE_MIN, "float", "deg", 25.0, 0.0, 90.0, "Minimum slope of a face for the break lines",
+                     min_exclusive=True),
+    _breakline_param(BREAKLINES_MIN_LENGTH, "float", "m", 6.0, 0.0, 10000.0, "Minimum length of a break line"),
+    _breakline_param(BREAKLINES_MIN_VERTICES, "int", "-", 4, 2, 10000, "Minimum number of vertices of a break line"),
+    _breakline_param(BREAKLINES_SIMPLIFY, "float", "m", 0.35, 0.0, 100.0, "Simplification tolerance of the break lines"),
+)
+"""Los filtros de las líneas de rotura (spec 028, T20; RF-028-19; plan 028 §5.2 «Parámetros nuevos»): la familia ``des.breaklines`` con
+sus seis umbrales, de versión, todos HIPÓTESIS con los valores por defecto de D-5. Van aparte de :data:`DEFINITIONS`; ``bl`` los registra
+con los demás de ``des``. Qué umbral se aplica a cada fuente: ``design.breaklines.FILTERED``."""
+
+BREAKLINE_PARAMS: Mapping[str, ParamDef] = MappingProxyType({item.key: item for item in BREAKLINE_DEFINITIONS})
+"""Los filtros de las roturas por clave (solo lectura)."""
 
 
 def bench_key(code: str, param: BenchParam | str) -> str:

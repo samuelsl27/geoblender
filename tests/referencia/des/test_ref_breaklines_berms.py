@@ -18,6 +18,9 @@ de 5**; la de 1 295,4 m no da la vuelta (al sur, el terreno queda por debajo), a
   en una celda más el espesor mínimo). Esos bordes contra la ladera también son cambios de pendiente (más baja: cabeza; más alta: pie):
   trozos cortos que limpian los filtros de D-5 (T20).
 - **La altura de banco**, 8 m (la diferencia con la berma contigua), y el banco, el número de la berma desde el fondo.
+- **Con los filtros de D-5** (T20, RF-028-19; :class:`FilteredQuarryBermBreaklinesReferenceTest`): lo mismo sobre lo que guarda
+  ``des.breaklines``, y los trozos contra la ladera (de 14°, no es una cara), lejos de las caras, se van: todo vértice que queda está donde
+  el cálculo a mano pone la cabeza o el pie, o a no más de 2,5 m de una cara.
 """
 
 from __future__ import annotations
@@ -92,11 +95,13 @@ def quarry() -> tuple[Any, Any, Any]:
 class QuarryBermBreaklinesReferenceTest(unittest.TestCase):
     found: ClassVar[Any]
     measured: ClassVar[Any]
+    ALLOWED: ClassVar[frozenset[str]] = frozenset({"berm_edge_point"})
+    """Los motivos de descarte que puede haber."""
 
     @classmethod
     def setUpClass(cls) -> None:
-        berm, surface, cls.measured = quarry()
-        cls.found = breaklines.from_berm_grid(berm, surface)
+        cls.berm, cls.surface, cls.measured = quarry()
+        cls.found = breaklines.from_berm_grid(cls.berm, cls.surface)
 
     def test_the_quarry_has_its_berms_at_levels_that_are_not_multiples_of_5(self) -> None:
         """El caso: la tabla de bermas de la 013 da el fondo a 1 287,4 m y las bermas de 8 en 8 m, ninguna en un múltiplo de 5."""
@@ -115,7 +120,7 @@ class QuarryBermBreaklinesReferenceTest(unittest.TestCase):
                 self.assertIn(line.level_m, LEVELS)
                 self.assertLessEqual(float(np.max(np.abs(line.xyz[:, 2] - line.level_m))), TOLERANCE_M)
                 self.assertTrue(bool(np.all(line.xyz[:, 2] == line.level_m)))
-        self.assertLessEqual(set(self.found.discarded), {"berm_edge_point"})
+        self.assertLessEqual(set(self.found.discarded), self.ALLOWED)
 
     def test_ce_028_04_no_breakline_at_a_multiple_of_5_without_a_berm(self) -> None:
         """CE-028-04 (RF-028-16): ningún vértice de ninguna rotura está a menos de 1 mm de un múltiplo de 5 (no hay ninguna berma en
@@ -167,6 +172,47 @@ class QuarryBermBreaklinesReferenceTest(unittest.TestCase):
             with self.subTest(main=kind, level=level):
                 top = kind == "toe" and level == LEVELS[-1]
                 self.assertEqual(line.bench_height_m, None if top else PROFILE.height_m)
+
+
+def on_bench_length(test: QuarryBermBreaklinesReferenceTest, line: Any) -> float:
+    """La longitud (m, en planta) de los tramos de ``line`` con los dos extremos donde el cálculo a mano pone su cabeza o su pie."""
+    on = test.on_bench(line)
+    return float((np.hypot(*np.diff(line.xyz[:, :2], axis=0).T) * (on[:-1] & on[1:])).sum())
+
+
+class FilteredQuarryBermBreaklinesReferenceTest(QuarryBermBreaklinesReferenceTest):
+    """CE-028-04 con los filtros de D-5 (T20; RF-028-19): las mismas comprobaciones sobre lo que guarda ``des.breaklines``."""
+
+    raw: ClassVar[Any]
+    ALLOWED = frozenset({"berm_edge_point", "far_from_face", "too_few_vertices", "too_short"})
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls.raw = cls.found
+        cls.found = breaklines.filter_breaklines(cls.raw, breaklines.SOURCE_BERMS, breaklines.BreaklineFilters(), berms=cls.berm,
+                                                 surface=cls.surface)
+
+    def test_crests_and_toes_are_where_the_hand_calculation_puts_them(self) -> None:
+        """A6 y RF-028-19: los filtros dejan **una** cabeza y **un** pie por berma (los trozos contra la ladera, lejos de las caras, se
+        descartan); cada vértice, donde el cálculo a mano o en la línea en que la ladera pasa por la cota de la berma (en una esquina, a
+        menos de 2,5 m de la cara); ≥ 95 % de la longitud de cada una, donde el cálculo a mano, y de lo que había allí sin filtrar no se
+        pierde más del 5 %."""
+        keys = [(line.level_m, line.kind) for line in self.found.lines]
+        self.assertEqual(len(keys), len(set(keys)))
+        self.assertEqual(set(keys), {(LEVELS[0], "toe"), *((level, kind) for level in LEVELS[1:] for kind in ("crest", "toe"))})
+        self.assertTrue(self.found.discarded.get("far_from_face"))
+        raw_main: dict[tuple[float, str], Any] = {}
+        for line in self.raw.lines:
+            key = (line.level_m, line.kind)
+            if key not in raw_main or line.length_m > raw_main[key].length_m:
+                raw_main[key] = line
+        for line in self.found.lines:
+            with self.subTest(kind=line.kind, level=line.level_m):
+                on_slope = np.abs(terrain_at(line.xyz[:, :2]) - line.level_m) <= TERRAIN_BAND_M
+                self.assertTrue(bool(np.all(self.on_bench(line) | on_slope)))
+                self.assertGreaterEqual(on_bench_length(self, line), 0.95 * line.length_m)
+                self.assertGreaterEqual(on_bench_length(self, line), 0.95 * on_bench_length(self, raw_main[(line.level_m, line.kind)]))
 
 
 if __name__ == "__main__":

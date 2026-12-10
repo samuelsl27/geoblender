@@ -8,12 +8,16 @@
   de la corta y el lado de la corta (``ramp_crest``) dentro en todas sus estaciones, y la pendiente de la rampa (≈ 8 %).
 - **La operación** (:class:`BreaklinesOperationTest`, sobre el proyecto de las cortas de ``milestone_pit_layer``): ``des.breaklines`` de la
   superficie de la corta escribe ``des_dbk_<superficie>_v01`` (líneas con Z) con la superficie, las polilíneas y las rampas de la corta como
-  entradas, y sus filas son las de ``from_pit`` sobre la capa ``des_pit_v01`` **bit a bit**; repetirla da los mismos bytes.
+  entradas, y sus filas son las de ``from_pit`` sobre la capa ``des_pit_v01`` **bit a bit**, con los filtros de D-5 (T20); repetirla da
+  los mismos bytes.
+- **Los filtros en la procedencia** (T20; RF-028-19): la operación lee los seis umbrales ``des.breaklines.*`` (HIPÓTESIS, «sin
+  confirmar»); cambiar uno en la versión la deja obsoleta y recalcularla usa el valor nuevo.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import json
 import unittest
 from typing import Any, ClassVar
 
@@ -27,8 +31,12 @@ from tests.unit.design import test_pit_bench_up as up
 from tests.unit.design.milestone_pit_create import BY, NAME
 from tests.unit.design.milestone_pit_layer import PIT_TABLE, LayerCase
 from tests.unit.design.milestone_pit_prepare_checks import CODE, request
+from tests.unit.design.test_breaklines_filters import register_filter_params
 
 breaklines = import_geoblender("design.breaklines")
+core_params = import_geoblender("core.params")
+recompute_mod = import_geoblender("core.provenance.recompute")
+stale = import_geoblender("core.provenance.stale")
 pit_bench = import_geoblender("design.pit_bench")
 pit_layer = import_geoblender("design.pit_layer")
 provenance = import_geoblender("design.provenance")
@@ -110,6 +118,7 @@ class BreaklinesOperationTest(LayerCase):
     @classmethod
     def setUpClass(cls) -> None:
         super().setUpClass()
+        register_filter_params(cls)
         cls.enterClassContext(registered(*provenance.breakline_operation_defs({provenance.BREAKLINES: breaklines.recompute_breaklines})))
         cls.clock.advance(minutes=1)
         cls.uid(cls, cls.calculate(cls, request()).create(decided_by=BY))
@@ -122,14 +131,15 @@ class BreaklinesOperationTest(LayerCase):
         return self.query("SELECT uid, status, superseded_by FROM gb_operation WHERE op_type = ? ORDER BY fid", provenance.BREAKLINES)
 
     def test_a_the_layer_has_the_lines_of_the_pit_layer_bit_for_bit(self) -> None:
-        """RF-028-16, A5: la tabla ``des_dbk_rotura_corta_v01`` tiene las roturas de ``from_pit`` sobre las filas de ``des_pit_v01`` (con
-        el ancho de las rampas de la corta) bit a bit: un pie y una cresta por polilínea, a la cota de su banco."""
+        """RF-028-16, A5, RF-028-19: la tabla ``des_dbk_rotura_corta_v01`` tiene las roturas de ``from_pit`` sobre las filas de
+        ``des_pit_v01`` (con el ancho de las rampas de la corta), filtradas con los umbrales de D-5, bit a bit: un pie y una cresta por
+        polilínea (ninguna más corta que 6 m), a la cota de su banco."""
         (record,) = self.first
         self.assertEqual((record.name, record.locator), ("des_dbk_rotura_corta", "des_dbk_rotura_corta_v01"))
         with self.project.read() as conn:
             rows = pit_layer.read_pit_layer(conn, PIT_TABLE)
             stored = breaklines.read_breaklines_table(conn, record.locator)
-        wanted = breaklines.from_pit(rows)
+        wanted = breaklines.filter_breaklines(breaklines.from_pit(rows), breaklines.SOURCE_PIT, breaklines.BreaklineFilters())
         self.assertEqual(len(stored), len(rows))
         self.assertEqual([(line.kind, line.level_m, line.bench_height_m, line.bench, line.xyz.tobytes()) for line in stored],
                          [(line.kind, line.level_m, line.bench_height_m, line.bench, line.xyz.tobytes()) for line in wanted.lines])
@@ -161,6 +171,38 @@ class BreaklinesOperationTest(LayerCase):
         with self.assertRaises(ValueError):
             breaklines.save_breaklines(self.project, self.surface, version=self.v1.uid, name="Otra", pits=["PIT-099"])
         self.assertEqual(len(self.operations()), count)
+
+    def test_e_the_filters_are_parameters_of_the_operation(self) -> None:
+        """RF-028-19, D-5, RF-008-26: la operación vigente lee los seis umbrales (HIPÓTESIS, «sin confirmar», con los valores de D-5);
+        cambiar la longitud mínima en V01 la deja obsoleta por ese parámetro, y recalcularla lo usa: con 10 km no queda ninguna rotura y
+        todas se cuentan por cortas."""
+        uid, status, _replaced = self.operations()[-1]  # la de repetirla (test_c), la que escribió la tabla vigente
+        self.assertEqual(status, "done")
+        used = {key: (value, bool(unconfirmed)) for key, value, unconfirmed in self.query(
+            "SELECT key, value, unconfirmed FROM gb_operation_param WHERE operation_uid = ? ORDER BY key", uid)}
+        defaults = breaklines.BreaklineFilters().params()
+        self.assertEqual({key: (float(value), unconfirmed) for key, (value, unconfirmed) in used.items()},
+                         {key: (float(value), True) for key, value in defaults.items()})
+        before = len(breaklines.read_breaklines(self.project, "Rotura corta", version_uid=self.v1.uid))
+        self.assertGreater(before, 0)
+        self.clock.advance(minutes=1)
+        with self.project.write_transaction() as conn:
+            core_params.ParameterStore(self.project).change(conn, "des.breaklines.min_length_m", value=10000.0, source="prueba de la T20",
+                                                            source_kind="person", decided_by=BY, reason="Se cambia un filtro de las roturas",
+                                                            version=self.v1.uid)
+        with self.project.read() as conn:
+            causes = stale.item_causes(conn, "operation", uid)
+        self.assertTrue(causes)
+        ((op_type, settings),) = self.query("SELECT op_type, settings FROM gb_operation WHERE uid = ?", uid)
+        uses = tuple(item for item in breaklines.breakline_request(self.project, self.surface, version=self.v1.uid, name="Rotura corta")[2])
+        self.clock.advance(minutes=1)
+        handle = breaklines.recompute_breaklines(recompute_mod.RecomputeRequest(
+            self.project, uid, op_type, json.loads(settings), uses, breaklines.FILTER_PARAMS, version=self.v1.uid))
+        self.assertEqual(breaklines.filters_of(handle).min_length_m, 10000.0)
+        self.assertEqual(breaklines.read_breaklines(self.project, "Rotura corta", version_uid=self.v1.uid), ())
+        ((message,),) = self.query("SELECT message FROM gb_operation WHERE uid = ?", handle.uid)
+        self.assertIn(f"descartadas {before}", message)
+        self.assertIn(f"{before} por {breaklines.discard_text('too_short')}", message)
 
 
 if __name__ == "__main__":

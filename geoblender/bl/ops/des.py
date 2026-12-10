@@ -1026,9 +1026,11 @@ perfiles de pista, del proyecto y sin repetición; de la 018 (T02), la corta, de
 estado por periodo (T23), de la versión, repetibles y reproducibles, y las capas de los destinos para QGIS (``des.dump_layer``, T50), de la versión, repetible y no reproducible; de la 028 (T15), las curvas de diseño (``des.design_contours``), y (T18) las líneas de rotura (``des.breaklines``), de la versión,
 repetibles por su trabajo y no reproducibles."""
 DEFINITIONS: tuple[core_params.ParamDef, ...] = (
-    *design_params.DEFINITIONS, *design_params.QUARRY_DEFINITIONS, *design_params.CONTOUR_DEFINITIONS)
+    *design_params.DEFINITIONS, *design_params.QUARRY_DEFINITIONS, *design_params.CONTOUR_DEFINITIONS,
+    *design_params.BREAKLINE_DEFINITIONS)
 """Las definiciones de parámetros de ``des``: las dos del proyecto de la 013, las siete de la 014
-(plan 014 §5.2.2) y el desfase de las maestras de las curvas de diseño de la 028 (``des.contours.index_offset_m``, T15)."""
+(plan 014 §5.2.2), el desfase de las maestras de las curvas de diseño de la 028 (``des.contours.index_offset_m``, T15) y los seis
+filtros de las líneas de rotura (``des.breaklines.*``, T20; D-5)."""
 FAMILIES: tuple[core_params.ParamFamily, ...] = (*design_params.FAMILIES,
                                                 *design_params.ENTITY_FAMILIES,
                                                 *design_params.SUPPORTED_FAMILIES,

@@ -8,7 +8,7 @@ ascendente desde 630 m en el sector 1, con la pendiente de cada sector) escalona
 8 m, y ``otro_7_50_5``, de 7 m, en el sector 2) **anclados a 630,4 m** (inventado: ninguna cota de berma es un múltiplo de 5). En orden:
 
 - **a** (RF-028-16, A6): ``des.breaklines`` de la superficie del escalonado (``des_srf_``) escribe ``des_dbk_`` igual bit a bit a
-  ``from_berm_grid`` sobre su ``des_brm_`` y la propia superficie; cada cabeza y cada pie, a una cota de la tabla ``des_bmt_`` (y ninguna a
+  ``from_berm_grid`` sobre su ``des_brm_`` y la propia superficie, con los filtros de D-5 (T20, RF-028-19); cada cabeza y cada pie, a una cota de la tabla ``des_bmt_`` (y ninguna a
   menos de 1 mm de un múltiplo de 5), con la altura de banco de uno de los dos perfiles;
 - **b**: la operación consume la superficie (``surface``) y la rejilla de cotas de berma (``berms``), con la fuente ``berms`` y sin cortas;
 - **c** (RF-028-17): pedir las roturas del terreno de partida (o de la envolvente, que no tiene bermas) se rechaza diciendo por qué y qué
@@ -23,7 +23,7 @@ cota de berma es un múltiplo de 5). Sus roturas salen de la rejilla de cotas de
 registró la operación de la cantera:
 
 - **a** (RF-028-16, CE-028-04): de la final, la rejilla calculada al vuelo es la que midió la propia cantera (bit a bit) y ``des_dbk_``, las
-  roturas de ``from_berm_grid`` sobre ella; cabezas y pies con todos sus vértices a la cota de su berma, una ``158,3 + k·h`` de uno de sus
+  roturas de ``from_berm_grid`` sobre ella con los filtros de D-5 (T20); cabezas y pies con todos sus vértices a la cota de su berma, una ``158,3 + k·h`` de uno de sus
   dos perfiles, y ninguno a menos de 1 mm de un múltiplo de 5;
 - **b** (RF-028-16, CE-028-04): de la explotación, a las cotas de sus dos fondos más ``k · 8 m`` (las anclas «al fondo de cada muro», de la
   capa de fondos que leyó la cantera), con las dos familias;
@@ -76,7 +76,7 @@ class BermBreaklinesOperationTest(dfx.DesignProjectCase):
     @classmethod
     def setUpClass(cls) -> None:
         super().setUpClass()
-        core_params.register_definitions(design_params.DEFINITIONS)
+        core_params.register_definitions((*design_params.DEFINITIONS, *design_params.BREAKLINE_DEFINITIONS))
         cls.addClassCleanup(core_params.unregister_definitions, "des")
         core_params.register_families(design_params.FAMILIES)
         cls.addClassCleanup(core_params.unregister_families, "des")
@@ -112,7 +112,8 @@ class BermBreaklinesOperationTest(dfx.DesignProjectCase):
         self.assertEqual((record.name, record.locator), ("des_dbk_rotura_hoyo", LAYER))
         berm = surfaces.read_surface(self.project, BERMS, version_uid=self.v1.uid)
         surface = surfaces.read_surface(self.project, SURFACE, version_uid=self.v1.uid)
-        wanted = breaklines.from_berm_grid(berm, surface)
+        wanted = breaklines.filter_breaklines(breaklines.from_berm_grid(berm, surface), breaklines.SOURCE_BERMS, breaklines.BreaklineFilters(),
+                                              berms=berm, surface=surface)
         with self.project.read() as conn:
             stored = breaklines.read_breaklines_table(conn, LAYER)
             levels = {float(row[0]) for row in conn.execute(f'SELECT level_m FROM "{TABLE}_v01"')}
@@ -210,7 +211,7 @@ class QuarryBreaklinesTest(qfx.QuarryProjectCase):
     @classmethod
     def setUpClass(cls) -> None:
         super().setUpClass()
-        core_params.register_definitions(design_params.DEFINITIONS)
+        core_params.register_definitions((*design_params.DEFINITIONS, *design_params.BREAKLINE_DEFINITIONS))
         core_params.register_definitions(design_params.QUARRY_DEFINITIONS)
         cls.addClassCleanup(core_params.unregister_definitions, "des")
         core_params.register_families(design_params.FAMILIES)
@@ -266,7 +267,8 @@ class QuarryBreaklinesTest(qfx.QuarryProjectCase):
         grid = breaklines.quarry_berm_grid(self.project, self.v1, benching)
         self.assertTrue(np.array_equal(grid.values, outcome.final.design.berms.grid, equal_nan=True))
         stored = self.stored(self.final)
-        wanted = breaklines.from_berm_grid(grid, surface).lines
+        wanted = breaklines.filter_breaklines(breaklines.from_berm_grid(grid, surface), breaklines.SOURCE_BERMS, breaklines.BreaklineFilters(),
+                                              berms=grid, surface=surface).lines
         self.assertEqual([(line.kind, line.level_m, line.bench_height_m, line.bench, line.xyz.tobytes()) for line in stored],
                          [(line.kind, line.level_m, line.bench_height_m, line.bench, line.xyz.tobytes()) for line in wanted])
         self.check_levels(stored, (hand_levels(QUARRY_ANCHOR_M, REST.height_m), hand_levels(QUARRY_ANCHOR_M, EXPL.height_m)))

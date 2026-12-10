@@ -23,6 +23,7 @@ import numpy as np
 from tests.support.package import import_geoblender
 from tests.support.provenance_contract import registered
 from tests.unit.design import test_platform_prepare as prep
+from tests.unit.design.test_breaklines_filters import register_filter_params
 from tests.unit.design.test_entity_layer import LayerCase, entity_store, provenance, returned
 
 breaklines = import_geoblender("design.breaklines")
@@ -37,6 +38,7 @@ class EdgesProjectTest(LayerCase):
     @classmethod
     def setUpClass(cls) -> None:
         super().setUpClass()
+        register_filter_params(cls)
         cls.enterClassContext(registered(*provenance.breakline_operation_defs({provenance.BREAKLINES: breaklines.recompute_breaklines})))
         cls.made(prep.request())
         cls.clock.advance(minutes=1)
@@ -67,12 +69,15 @@ class EdgesProjectTest(LayerCase):
                                   (provenance.dataset_name(provenance.ENTITY_MAP_TABLE), provenance.ENTITY_MAP_ROLE)])
 
     def test_c_the_stored_lines_bit_for_bit(self) -> None:
-        """RF-028-18, A8: lo guardado es lo que dan los bordes de la superficie con su terreno y los anillos de la capa, bit a bit: bordes
+        """RF-028-18, A8, RF-028-19: lo guardado es lo que dan los bordes de la superficie con su terreno y los anillos de la capa, con los
+        filtros de D-5 (T20), bit a bit: bordes
         de excavación o de relleno y el contorno de la plataforma, con la Z de la superficie, de cota variable y con su longitud."""
         design = surfaces.read_surface(self.project, self.surface, version_uid=self.v1.uid)
         terrain = surfaces.read_surface(self.project, prep.START, version_uid=self.v1.uid)
         _layer, rings, _discarded = breaklines.platform_rings(self.project, self.v1)
-        expected = breaklines.edges(design, terrain, rings)
+        filters = breaklines.BreaklineFilters()
+        expected = (breaklines.filter_breaklines(breaklines.edges(design, terrain), breaklines.SOURCE_EDGES, filters)
+                    + breaklines.filter_breaklines(breaklines.edges(design, None, rings), breaklines.SOURCE_PLATFORMS, filters))
         stored = breaklines.read_breaklines(self.project, NAME, version_uid=self.v1.uid)
         self.assertEqual([(line.kind, line.length_m, line.xyz.tobytes()) for line in stored],
                          [(line.kind, line.length_m, line.xyz.tobytes()) for line in expected.lines])
