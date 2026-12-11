@@ -27,7 +27,7 @@ from tests.support.package import import_geoblender
 from tests.support.profile_h1_project import BY, PARTITION, PRODUCTION_T, REASON, START_LINE, TERRAIN, H1ProjectCase
 from tests.support.provenance_contract import registered
 from tests.unit.design.test_breaklines_filters import register_filter_params
-from tests.unit.reserves.test_advance_breaklines import inside_or_on
+from tests.unit.reserves.test_advance_breaklines import inside_or_on, near
 
 advance_breaklines = import_geoblender("reserves.advance_breaklines")
 advance_layer = import_geoblender("reserves.advance_layer")
@@ -96,6 +96,7 @@ class AdvanceBreaklinesTest(H1ProjectCase):
         el área avanzada de la fila de F1 y A1 de ``res_pad_h1``."""
         trace = advance_breaklines.advance_trace(self.project, self.v1, self.advance_surfaces[0])
         self.assertEqual((trace.mdt, trace.plan, trace.period, trace.contours), ("res_mdt_h1_a1", "h1", "a1", "res_pad_h1"))
+        self.assertEqual(trace.cell_m, self.grid.dx)  # T37: el lado de las celdas del MDT (la tolerancia del recorte, su mitad)
         (front,) = trace.fronts
         self.assertEqual((front.front, front.surface), ("f1", self.pit_surface))
         self.assertEqual([ring.tobytes() for ring in front.rings], [ring.tobytes() for ring in self.contour_rings("a1")])
@@ -103,7 +104,9 @@ class AdvanceBreaklinesTest(H1ProjectCase):
     def test_b_the_lines_are_those_of_the_pit_inside_the_advanced_area(self) -> None:
         """D-16, RF-028-16: las roturas de A1 y de A2 son las de la corta (las de ``des.breaklines`` de su superficie, con los filtros de D-5)
         recortadas con su área: cada una con el tipo, la cota (bit a bit, todos sus vértices), la altura y el banco de una de la corta, cada
-        vértice de la corta que está dentro del área, bit a bit, y ningún vértice fuera; A2 (más área) tiene más longitud que A1."""
+        vértice de la corta que está dentro del área, bit a bit, y ningún vértice fuera (T37: a más de media celda de su borde); A2 (más área)
+        tiene más longitud que A1. T37, RF-028-19: **sin astillas** (en la T24, A1 dio 65 trozos de 10 roturas y A2, 67): uno por rotura que
+        entra en el área, ninguno por debajo de la longitud mínima de la versión ni con menos de dos vértices."""
         lengths = []
         for mdt, period in zip(self.advance_surfaces, ("a1", "a2"), strict=True):
             with self.subTest(avance=period):
@@ -112,7 +115,11 @@ class AdvanceBreaklinesTest(H1ProjectCase):
                 self.assertTrue(found.lines)
                 fields = {(line.kind, line.level_m, line.bench_height_m, line.bench) for line in self.pit_lines}
                 kept = np.concatenate([line.xyz for line in found.lines])
-                self.assertTrue(bool(np.all(inside_or_on(kept, rings))))
+                self.assertTrue(bool(np.all(near(kept, rings, self.grid.dx / 2.0))))
+                entering = [line for line in self.pit_lines if bool(np.any(inside_or_on(line.xyz, rings)))]
+                self.assertEqual(len(found.lines), len(entering))
+                least = breaklines.filters_in(self.project, self.v1).min_length_m
+                self.assertTrue(all(line.length_m >= least and len(line.xyz) >= 2 for line in found.lines))
                 for line in found.lines:
                     self.assertIn((line.kind, line.level_m, line.bench_height_m, line.bench), fields)
                     if line.level_m is not None:

@@ -20,6 +20,12 @@ los demás entregables del diseño (``design.export.check_target``: la extensió
 la longitud de la ruta y no sustituir sin pedirlo) y escribe con ``gis.vector.write_layers`` (por un temporal; el CRS y la referencia vertical
 del proyecto). No cambia nada del proyecto. Sin ninguna línea de lo pedido, ``des.breakline_export_empty``.
 
+**Las roturas de berma dadas aparte** (T37): quien llama puede dar la cabeza, el pie y las rampas (``bench_lines``, con ``bench_note``: de dónde
+salen, que va a la descripción de sus capas) en lugar de las guardadas; las del MDT de un avance son las de su superficie de partida recortadas
+con el área avanzada (``reserves.advance_breaklines``, que ``design`` no importa) y **no se guardan**: lo exportado queda dicho en el
+GeoPackage (la descripción de cada capa) y en el aviso. Los bordes y las plataformas siguen saliendo de lo guardado (``ExportState.bench_apart``
+hace que solo ellos pidan calcular las roturas).
+
 **Qué falta** (:func:`export_state`, :func:`missing_contours`, :func:`missing_breaklines`): lo que la orden calcula antes de exportar: las
 curvas o las roturas que no están, no están vigentes o están obsoletas, y las roturas guardadas sin las fuentes que se pedirían hoy (por
 ejemplo, sin los bordes). Python puro y numpy (nivel 8).
@@ -146,23 +152,25 @@ def _breakline_rows(lines: Iterable[Any]) -> list[tuple[Any, ...]]:
 
 
 def _layer(kind: str, rows: Sequence[tuple[Any, ...]], columns: tuple[ColumnDef, ...], surface: str, version: str,
-           catalog: Mapping[str, CatalogLayer] | None) -> LayerToWrite:
+           catalog: Mapping[str, CatalogLayer] | None, note: str = "") -> LayerToWrite:
     found = layer_catalog.layer(kind, catalog)
+    about = f"{found.name} de la superficie «{surface}» ({version}), de Geoblender" + (f": {note}" if note else "")
     names = [column.name for column in columns]
     values: dict[str, list[Any]] = {name: [] for name in names}
     for row in rows:
         for name, value in zip(names, (surface, version, *row[1:]), strict=True):
             values[name].append(value)
-    return LayerToWrite(found.name.lower(), GEOMETRY_TYPE, True, [row[0] for row in rows], columns, values, found.name,
-                        f"{found.name} de la superficie «{surface}» ({version}), de Geoblender", kind_style(kind, catalog))
+    return LayerToWrite(found.name.lower(), GEOMETRY_TYPE, True, [row[0] for row in rows], columns, values, found.name, about,
+                        kind_style(kind, catalog))
 
 
 def export_layers(contours: Iterable[Any], breaklines: Iterable[Any], kinds: Iterable[str], *, surface: str, version: str,
-                  catalog: Mapping[str, CatalogLayer] | None = None) -> tuple[LayerToWrite, ...]:
+                  catalog: Mapping[str, CatalogLayer] | None = None, bench_note: str = "") -> tuple[LayerToWrite, ...]:
     """Las capas de los tipos ``kinds`` (de :data:`EXPORT_KINDS`, en su orden) con las curvas ``contours`` (``ContourLine`` o filas de
     :func:`read_lines`) y las roturas ``breaklines`` (``Breakline`` o filas) de la superficie ``surface`` (su nombre para una persona) de la
     versión ``version`` (su código): una por tipo con alguna línea, con el nombre, el color y el estilo de ``catalog`` (por defecto, el de
-    ``gis.layer_catalog``). ``ValueError`` si un tipo no existe."""
+    ``gis.layer_catalog``); ``bench_note``, de dónde salen la cabeza, el pie y las rampas (T37), al final de la descripción de sus capas.
+    ``ValueError`` si un tipo no existe."""
     wanted = _check_kinds(kinds)
     contour_rows = _contour_rows(contours)
     breakline_rows = _breakline_rows(breaklines)
@@ -175,7 +183,7 @@ def export_layers(contours: Iterable[Any], breaklines: Iterable[Any], kinds: Ite
             rows = [row for row in breakline_rows if row[1] in BREAKLINE_KINDS[kind]]
             columns = BREAKLINE_COLUMNS
         if rows:
-            found.append(_layer(kind, rows, columns, surface, version, catalog))
+            found.append(_layer(kind, rows, columns, surface, version, catalog, bench_note if kind in BENCH_KINDS else ""))
     return tuple(found)
 
 
@@ -202,8 +210,9 @@ def read_lines(conn: sqlite3.Connection, record: DatasetRecord, family: str) -> 
 class ExportState:
     """Lo guardado de una superficie en una versión para exportarlo: sus curvas y sus roturas (``None`` si no están vivas), si están al día
     (vigentes, no obsoletas y, las roturas, con las fuentes que se pedirían hoy), por qué no se pueden calcular las roturas
-    (``breakline_refusal``: el texto, con lo pedido; ``bench_refusal``: sin escalonado registrado, RF-028-17) y el número de celdas de la
-    superficie (lo que cuesta calcular, UI-24; 0 si no se sabe)."""
+    (``breakline_refusal``: el texto, con lo pedido; ``bench_refusal``: sin escalonado registrado, RF-028-17), el número de celdas de la
+    superficie (lo que cuesta calcular, UI-24; 0 si no se sabe) y si la cabeza, el pie y las rampas se dan aparte (``bench_apart``, T37: las
+    de un avance; entonces solo los bordes y las plataformas salen de lo guardado)."""
 
     surface: str
     version_uid: str
@@ -214,6 +223,7 @@ class ExportState:
     breakline_refusal: str = ""
     bench_refusal: str = ""
     cells: int = 0
+    bench_apart: bool = False
 
 
 def _current(conn: sqlite3.Connection, record: DatasetRecord | None) -> bool:
@@ -267,8 +277,10 @@ def missing_contours(state: ExportState, kinds: Iterable[str]) -> bool:
 
 
 def missing_breaklines(state: ExportState, kinds: Iterable[str]) -> bool:
-    """Si hay que calcular las roturas antes de exportar ``kinds``: se pide una capa de roturas y no están al día."""
-    return any(kind in BREAKLINE_KINDS for kind in kinds) and not state.breaklines_current
+    """Si hay que calcular las roturas antes de exportar ``kinds``: se pide una capa de roturas que sale de lo guardado (con
+    ``state.bench_apart``, solo los bordes y las plataformas) y no están al día."""
+    stored = [kind for kind in kinds if kind in BREAKLINE_KINDS and not (state.bench_apart and kind in BENCH_KINDS)]
+    return bool(stored) and not state.breaklines_current
 
 
 # --- Exportar ---------------------------------------------------------------------------------------------------------------
@@ -292,12 +304,16 @@ def check_gpkg_target(path: str | os.PathLike[str], *, project: Any, read_only: 
 
 
 def export_breaklines_gpkg(project: Any, version_uid: str, surface: str, kinds: Iterable[str], path: str | os.PathLike[str], *,
-                           read_only: ReadOnlyDirs, overwrite: bool = False, label: str = "") -> BreaklineExport:
+                           read_only: ReadOnlyDirs, overwrite: bool = False, label: str = "", bench_lines: Iterable[Any] | None = None,
+                           bench_note: str = "") -> BreaklineExport:
     """Exporta a ``path`` las capas de los tipos ``kinds`` de las curvas y las roturas guardadas de la superficie ``surface`` en la versión
-    ``version_uid`` (véase el módulo); ``label``: el nombre de la superficie para una persona (por defecto, el de su dato). No es una
-    operación y no cambia el proyecto. Rechazos sin escribir nada: los del destino (:func:`check_gpkg_target`) y
-    ``des.breakline_export_empty`` si no hay ninguna línea de lo pedido."""
+    ``version_uid`` (véase el módulo); ``label``: el nombre de la superficie para una persona (por defecto, el de su dato). Con
+    ``bench_lines`` (``Breakline`` o filas; T37), la cabeza, el pie y las rampas son esas y no las guardadas, con ``bench_note`` en la
+    descripción de sus capas. No es una operación y no cambia el proyecto. Rechazos sin escribir nada: los del destino
+    (:func:`check_gpkg_target`) y ``des.breakline_export_empty`` si no hay ninguna línea de lo pedido."""
     wanted = _check_kinds(kinds)
+    apart = bench_lines is not None
+    stored_kinds = [kind for kind in wanted if kind in BREAKLINE_KINDS and not (apart and kind in BENCH_KINDS)]
     target = check_gpkg_target(path, project=project, read_only=read_only, overwrite=overwrite)
     with project.read() as conn:
         version = versions_read.version(conn, version_uid)
@@ -306,9 +322,12 @@ def export_breaklines_gpkg(project: Any, version_uid: str, surface: str, kinds: 
         found = _record(conn, provenance.BREAKLINES_TABLE, surface, version_uid)
         contour_rows = (read_lines(conn, contours, provenance.DESIGN_CONTOURS_TABLE)
                         if contours is not None and any(kind in CONTOUR_KINDS for kind in wanted) else [])
-        breakline_rows = (read_lines(conn, found, provenance.BREAKLINES_TABLE)
-                          if found is not None and any(kind in BREAKLINE_KINDS for kind in wanted) else [])
-    layers = export_layers(contour_rows, breakline_rows, wanted, surface=label or surface, version=code)
+        breakline_rows = read_lines(conn, found, provenance.BREAKLINES_TABLE) if found is not None and stored_kinds else []
+    if apart:
+        bench = {kind for name in BENCH_KINDS for kind in BREAKLINE_KINDS[name]}
+        breakline_rows = [*(row for row in breakline_rows if row[1] not in bench),
+                          *(row for row in _breakline_rows(bench_lines or ()) if row[1] in bench)]
+    layers = export_layers(contour_rows, breakline_rows, wanted, surface=label or surface, version=code, bench_note=bench_note if apart else "")
     written = {layer.identifier for layer in layers}
     empty = tuple(kind for kind in wanted if layer_catalog.layer(kind).name not in written)
     if not layers:

@@ -20,6 +20,14 @@ y el color del catálogo de capas (``design.breakline_export``, ``gis.layer_cata
 - **Exportar no escribe en el proyecto** (D-29 de la 011): vale en solo lectura y con la versión superada mientras no haya que calcular; la
   guarda de destinos de la 008 y, sobre un fichero que existe, la confirmación para sustituir (como «Exportar perfiles…»).
 - **En gris con su causa** (UI-13, RF-028-23): sin proyecto abierto o sin versión activa.
+- **El MDT de un avance** (T37; D-16, RF-028-16, RF-028-17): está en la lista y su cabeza, su pie y sus rampas son **las de**
+  ``reserves.advance_breaklines`` (las del escalonado de la superficie de la que sale cada frente, recortadas con el área avanzada a media celda
+  y filtradas), calculadas al exportar en el hilo de Blender, no las de ``des.breaklines`` del MDT (que suma las cortas de la versión sin
+  recortar); las curvas, los bordes y las plataformas salen como de cualquier superficie. Sin herencia trazable, la cabeza, el pie y las
+  rampas en gris con el rechazo de RF-028-17 (``advance_refusal``, sin calcular nada). **Procedencia**: exportar no es una operación (D-29 de
+  la 011) y estas roturas no se guardan (decisión de la T24), así que nada se escribe en el proyecto ni hay entradas que anotar (la D-14 de la
+  009 no entra: no hay operación); lo exportado lo dice el GeoPackage (la descripción de cada capa de roturas nombra la superficie de la que
+  salen, la capa del área avanzada y el periodo; el campo ``surface``, el MDT) y el aviso, con lo descartado al recortar.
 
 El cálculo y el dominio se importan al usarlos: habilitar no los carga.
 """
@@ -74,6 +82,7 @@ class _Choices:
     surfaces: list[tuple[str, str, str]] = field(default_factory=list)
     labels: dict[str, str] = field(default_factory=dict)
     states: dict[tuple[str, bool], Any] = field(default_factory=dict)
+    advances: dict[str, Any] = field(default_factory=dict)
 
 
 _CHOICES = _Choices()
@@ -92,6 +101,7 @@ class _Pending:
     overwrite: bool
     waiting: set[str] = field(default_factory=set)
     failed: str = ""
+    advance: bool = False
 
 
 _PENDING: list[_Pending] = []
@@ -107,14 +117,15 @@ def _no_surface_text() -> str:
 
 def refresh_surfaces(project: Any, version_uid: str) -> None:
     """Vuelve a leer las superficies de la versión activa (``bl.ops.gis_profile.offered_surfaces``: sin la máscara, con el nombre para una
-    persona; ni lo congelado ni el MDT de un avance) para la lista del diálogo (UI-04)."""
+    persona; sin lo congelado ni los estados de una escombrera; los MDT de los avances, sí: T37) para la lista del diálogo (UI-04)."""
+    from ...reserves.surfaces import ORIGIN_ADVANCE, ORIGIN_SURFACE
     from .gis_profile import offered_surfaces, surface_detail
 
-    _CHOICES.surfaces, _CHOICES.labels, _CHOICES.states = [], {}, {}
+    _CHOICES.surfaces, _CHOICES.labels, _CHOICES.states, _CHOICES.advances = [], {}, {}, {}
     if project is None or not version_uid:
         return
     offered = [surface for surface in offered_surfaces(project, version_uid)
-               if surface.version_uid == version_uid and str(surface.status) != "frozen" and surface.origin == "surface"]
+               if surface.version_uid == version_uid and str(surface.status) != "frozen" and surface.origin in (ORIGIN_SURFACE, ORIGIN_ADVANCE)]
     with project.read() as conn:
         roles = {}
         for surface in offered:
@@ -133,13 +144,53 @@ def surface_items(_self: Any, _context: Any) -> list[tuple[str, str, str]]:
     return _CHOICES.surfaces or _nothing(_no_surface_text())
 
 
+@dataclass(frozen=True)
+class AdvanceSource:
+    """El MDT de un avance (T37): su versión, de dónde salen sus roturas (``reserves.advance_breaklines.AdvanceTrace``) y, sin herencia
+    trazable, el rechazo de RF-028-17 (vacío si no lo hay)."""
+
+    version: Any
+    trace: Any
+    refusal: str = ""
+
+
+def advance_of(project: Any, version_uid: str, surface: str) -> AdvanceSource | None:
+    """Si ``surface`` es el MDT vivo de un avance de la versión ``version_uid``, de dónde salen sus roturas (:class:`AdvanceSource`, sin
+    calcularlas); si no, ``None``. Una vez por diálogo."""
+    if surface not in _CHOICES.advances:
+        from ...core.versions import read as versions_read
+        from ...reserves import advance_breaklines
+        from ...reserves import provenance as res_provenance
+
+        found = None
+        if surface.startswith(res_provenance.FAMILIES_BY_CODE[res_provenance.ADVANCE_SURFACE].prefix):
+            with project.read() as conn:
+                version = versions_read.version(conn, version_uid)
+            try:
+                trace = advance_breaklines.advance_trace(project, version, surface) if version is not None else None
+            except ValueError:
+                trace = None
+            if trace is not None:
+                refusal = advance_breaklines.advance_refusal(project, version, surface)
+                found = AdvanceSource(version, trace, "" if refusal is None else error_text(refusal))
+        _CHOICES.advances[surface] = found
+    return _CHOICES.advances[surface]
+
+
 def state_of(project: Any, version_uid: str, surface: str, edges: bool) -> Any:
-    """Lo guardado de ``surface`` (``design.breakline_export.export_state``), una vez por diálogo."""
+    """Lo guardado de ``surface`` (``design.breakline_export.export_state``), una vez por diálogo; del MDT de un avance (T37), con la cabeza,
+    el pie y las rampas aparte (``bench_apart``) y su rechazo, el de :func:`advance_of`."""
     key = (surface, edges)
     if key not in _CHOICES.states:
+        from dataclasses import replace
+
         from ...design import breakline_export  # al usarlo: habilitar no lo carga
 
-        _CHOICES.states[key] = breakline_export.export_state(project, version_uid, surface, edges=edges)
+        state = breakline_export.export_state(project, version_uid, surface, edges=edges)
+        advance = advance_of(project, version_uid, surface)
+        if advance is not None:
+            state = replace(state, bench_refusal=advance.refusal, bench_apart=True)
+        _CHOICES.states[key] = state
     return _CHOICES.states[key]
 
 
@@ -223,13 +274,52 @@ def _settled(pending: _Pending, handle: Any, result: Any) -> None:
     project_session.notify(export_now(project, pending))
 
 
+def _reason_text(reason: str) -> str:
+    """El motivo de un descarte al recortar las roturas de un avance (T37), en el idioma de la interfaz."""
+    from ...design.breaklines import discard_text
+
+    texts = {"too_short": tr("shorter than the minimum length"), "too_few_vertices": tr("fewer vertices than the minimum"),
+             "advance_without_benching": tr("front without registered benching of its own")}
+    return texts.get(reason) or discard_text(reason)
+
+
+def _advance_lines(project: Any, pending: _Pending) -> tuple[Any, str, str]:
+    """Las roturas del MDT del avance de ``pending`` (``reserves.advance_breaklines``), lo que dice de dónde salen la descripción de sus capas
+    y lo que se añade al aviso (de dónde salen y lo descartado al recortar, por motivo)."""
+    from ...reserves import advance_breaklines
+
+    advance = advance_of(project, pending.version_uid, pending.surface)
+    if advance is None:
+        raise ValueError(tr("«{name}» is not the elevation model of an advance of the active version", name=pending.label))
+    found = advance_breaklines.advance_breaklines(project, advance.version, pending.surface)
+    note = advance_breaklines.provenance_note(project, advance.version, advance.trace)
+    from ...core.views.card import dataset_title
+
+    with project.read() as conn:
+        names = [dataset_title(project, conn, pending.version_uid, name)
+                 for name in dict.fromkeys(front.surface for front in advance.trace.fronts if front.surface)]
+    told = tr("the berm break lines are those of {sources} clipped to the advanced area",
+              sources=", ".join(f"«{name}»" for name in names) or "—")
+    if found.discarded:
+        why = "; ".join(f"{format_number(count, 0)} {_reason_text(reason)}" for reason, count in found.discarded.items())
+        told = tr("{text}; discarded: {why}", text=told, why=why)
+    return found.lines, note, told
+
+
 def export_now(project: Any, pending: _Pending) -> str:
-    """Exporta lo de ``pending`` (``design.breakline_export.export_breaklines_gpkg``) y devuelve lo que se dice (lo escrito o el error)."""
+    """Exporta lo de ``pending`` (``design.breakline_export.export_breaklines_gpkg``; del MDT de un avance, con sus roturas recortadas, T37) y
+    devuelve lo que se dice (lo escrito o el error)."""
     from ...design import breakline_export
 
+    told = ""
     try:
+        extra: dict[str, Any] = {}
+        if pending.advance and any(kind in breakline_export.BENCH_KINDS for kind in pending.kinds):
+            lines, note, told = _advance_lines(project, pending)
+            extra = {"bench_lines": lines, "bench_note": note}
         done = breakline_export.export_breaklines_gpkg(project, pending.version_uid, pending.surface, pending.kinds, pending.target,
-                                                       read_only=read_only_dirs(), overwrite=pending.overwrite, label=pending.label)
+                                                       read_only=read_only_dirs(), overwrite=pending.overwrite, label=pending.label,
+                                                       **extra)
     except (GeoblenderError, sqlite3.Error, OSError, ValueError) as exc:
         reason = error_text(exc) if isinstance(exc, GeoblenderError) else str(exc)
         return tr("The contour lines and break lines of «{name}» have not been exported: {reason}", name=pending.label, reason=reason)
@@ -238,6 +328,8 @@ def export_now(project: Any, pending: _Pending) -> str:
               layers=layers)
     if done.empty:
         text = tr("{text}; without lines: {empty}", text=text, empty=", ".join(_kind_layer(kind) for kind in done.empty))
+    if told:
+        text = tr("{text}; {more}", text=text, more=told)
     return text
 
 
@@ -501,13 +593,15 @@ class GEOBLENDER_OT_gis_export_breaklines(bpy.types.Operator):
             target = breakline_export.check_gpkg_target(Path(bpy.path.abspath(shown)), project=project, read_only=read_only_dirs(),
                                                         overwrite=bool(self.overwrite))
             _CHOICES.states.clear()  # lo guardado, leído otra vez: puede haber cambiado desde el diálogo
+            _CHOICES.advances.clear()
             state = state_of(project, version, surface, wants_edges(kinds))
             blocker = self._blocker(project, state, kinds)
             if blocker:
                 raise ValueError(blocker)
             kinds = effective(state, kinds)
             contours, lines = self._needs(state, kinds)
-            pending = _Pending(str(project.uid), version, surface, label, kinds, target, bool(self.overwrite))
+            pending = _Pending(str(project.uid), version, surface, label, kinds, target, bool(self.overwrite),
+                               advance=bool(getattr(state, "bench_apart", False)))
             if not contours and not lines:
                 text = export_now(project, pending)
                 self.report({"INFO"}, text)
@@ -565,5 +659,5 @@ def unregister() -> None:
 classes: tuple[type, ...] = (GEOBLENDER_OT_gis_export_breaklines,)
 """T23: «Curvas y líneas de rotura del diseño…» (R-61)."""
 
-__all__ = ["EXPORT_BREAKLINES", "FORMAT_ITEMS", "GEOBLENDER_OT_gis_export_breaklines", "kind_text", "classes", "cost_text", "effective", "export_now",
-           "pending_exports", "refresh_surfaces", "state_of", "surface_items", "unregister", "wants_edges"]
+__all__ = ["EXPORT_BREAKLINES", "FORMAT_ITEMS", "AdvanceSource", "GEOBLENDER_OT_gis_export_breaklines", "kind_text", "classes", "cost_text",
+           "advance_of", "effective", "export_now", "pending_exports", "refresh_surfaces", "state_of", "surface_items", "unregister", "wants_edges"]

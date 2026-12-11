@@ -280,5 +280,136 @@ class ExportBreaklinesTest(unittest.TestCase):
         self.assertIn("no se han exportado", self.notices()[-1])
 
 
+A1_LABEL = "MDT de «A1» de «Avance hacia la corta»"
+BENCH_TABLES = ("rotura_cabeza", "rotura_pie")
+
+
+class AdvanceExportTest(unittest.TestCase):
+    """T37 (RF-028-16, RF-028-17, RF-028-19, RF-028-20; D-16): la orden con el **MDT de un avance**, sobre el proyecto del H1 de los perfiles
+    (``tests.support.profile_h1_project``: la corta de la 018 en V01 y dos avances de la 022 cuyo frente sale de su superficie), construido con
+    la otra copia del paquete y abierto por la extensión con V01 activa. **En orden** (b antes que c).
+
+    - (a) la lista ofrece el MDT de A1 por su nombre para una persona, con la cabeza y el pie disponibles (su frente hereda el escalonado de
+      la corta);
+    - (b) exportarlo da **las roturas de** ``reserves.advance_breaklines`` (las de la corta recortadas con el área avanzada de A1), no las de
+      ``des.breaklines`` del MDT (la corta entera): cada vértice dentro del área o a no más de media celda de su borde, ninguna por debajo de
+      la longitud mínima, como mucho una por rotura de la corta, bit a bit; la capa dice de dónde salen; siguen las curvas;
+    - (c) sin herencia trazable (RF-028-17), la cabeza, el pie y las rampas en gris con el rechazo, y se exportan las curvas.
+    """
+
+    built: ClassVar[Any]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from tests.support import profile_h1_project as h1  # la otra copia del paquete: solo para construirlo
+
+        blender_ext.release()
+        blender_ext.enable()
+        cls.addClassCleanup(blender_ext.release)
+        cls.addClassCleanup(blender_ext.load_file)
+        folder = Path(tempfile.mkdtemp(prefix="gb-t37-"))
+        cls.addClassCleanup(remove_tree, folder)
+        cls.built = h1.build(folder)
+        cls.ps = _module("bl.scene.project_session")
+        cls.session = _module("bl.ops.core_provenance")
+        cls.jobs_ops = _module("bl.ops.jobs")
+        cls.op_module = _module("bl.ops.gis_breaklines")
+        cls.commands = _module("bl.ui.commands")
+        cls.i18n = _module("core.i18n")
+        cls.scene_versions = _module("bl.scene.versions")
+        cls.breaklines = _module("design.breaklines")
+        cls.advance = _module("reserves.advance_breaklines")
+        cls.project = _module("core.project.open").open_project(cls.built.root, cls.ps.session(), cls.ps.userdata()).project
+        cls.addClassCleanup(cls.project.close)
+        with cls.project.read() as conn:
+            cls.v1 = _module("core.versions.read").version(conn, cls.built.versions[0])
+        cls.ps.attach(cls.project)
+        cls.addClassCleanup(cls.ps.close)
+        for _ in range(2000):  # la comprobación de apertura (sin temporizadores en blender -b)
+            if cls.session.check_tick() is None:
+                break
+        cls.root = Path(cls.project.root)
+        cls.mdt = cls.built.advances[0]
+
+    setUp = ExportBreaklinesTest.setUp
+    report = ExportBreaklinesTest.report
+    fake = ExportBreaklinesTest.fake
+    opened = ExportBreaklinesTest.opened
+    drawn = ExportBreaklinesTest.drawn
+    settle = ExportBreaklinesTest.settle
+    rows = ExportBreaklinesTest.rows
+    notices = ExportBreaklinesTest.notices
+
+    def advanced_rings(self) -> list[np.ndarray]:
+        trace = self.advance.advance_trace(self.project, self.v1, self.mdt)
+        return [ring for front in trace.fronts for ring in front.rings]
+
+    def test_a_the_list_offers_the_advance_with_its_benching(self) -> None:
+        """UI-04, D-16: el MDT de A1 está en la lista por su nombre para una persona; elegido, la cabeza y el pie no están en gris."""
+        fake = self.opened(self.mdt)
+        items = fake._cls.__annotations__["surface"].keywords["items"](fake, self.context)
+        self.assertIn((self.mdt, A1_LABEL), [(identifier, label) for identifier, label, _about in items])
+        layout = self.drawn(fake)
+        crest = [item for item in layout.items if item.kind == "prop" and "crest" in str(item.target) + str(item.options) + item.text]
+        self.assertTrue(crest and all(item.enabled for item in crest))
+        self.assertNotIn("escalonado registrado", " ".join(layout.texts()))
+
+    def test_b_the_advance_exports_its_clipped_lines_without_splinters(self) -> None:
+        """RF-028-16, RF-028-19, RF-028-20, D-16: exportar A1 da las roturas de ``advance_breaklines`` bit a bit (no las de la corta entera),
+        todas dentro del área avanzada (a no más de media celda de su borde), ninguna por debajo de la longitud mínima, como mucho una por
+        rotura de la corta; la capa nombra la superficie de la que salen y la capa del área; y las curvas del MDT también salen."""
+        fake = self.opened(self.mdt)
+        target = Path(fake.filepath)
+        self.assertEqual(fake._cls.execute(fake, self.context), {"FINISHED"}, self.reports)
+        self.settle()
+        self.assertTrue(target.exists(), self.notices())
+        self.assertIn("recortadas con el área avanzada", self.notices()[-1])
+        conn = sqlite3.connect(target)
+        self.addCleanup(conn.close)
+        tables = {name for (name,) in conn.execute("SELECT table_name FROM gpkg_geometry_columns")}
+        self.assertTrue({"curvas_1m", *BENCH_TABLES} <= tables, tables)
+        wkb = _module("core.gpkg.wkb")
+        written = [wkb.decode_geometry(bytes(blob)).coords.reshape(-1, 3) for table in BENCH_TABLES
+                   for (blob,) in conn.execute(f'SELECT geom FROM "{table}"')]
+        expected = self.advance.advance_breaklines(self.project, self.v1, self.mdt)
+        self.assertEqual(sorted(line.tobytes() for line in written),
+                         sorted(line.xyz.tobytes() for line in expected.lines if line.kind in ("crest", "toe")))
+        pit = self.breaklines.compute_breaklines(self.project, self.v1, self.breaklines.own_benching_settings(self.project, self.v1, self.built.pit))
+        self.assertLessEqual(len(written), len(pit.lines))
+        self.assertFalse({line.xyz.tobytes() for line in pit.lines} & {line.tobytes() for line in written})  # ninguna entera: la corta sale del área
+        least = self.breaklines.filters_in(self.project, self.v1).min_length_m
+        rings = self.advanced_rings()
+        from tests.unit.reserves.test_advance_breaklines import near
+
+        for line in written:
+            self.assertGreaterEqual(float(np.hypot(*np.diff(line[:, :2], axis=0).T).sum()), least)
+            self.assertTrue(bool(np.all(near(line, rings, 1.0))))
+        descriptions = dict(conn.execute("SELECT table_name, description FROM gpkg_contents").fetchall())
+        self.assertIn(self.built.pit, descriptions["rotura_cabeza"])
+        self.assertIn("res_pad_h1", descriptions["rotura_cabeza"])
+        self.assertEqual(conn.execute('SELECT DISTINCT surface FROM "rotura_cabeza"').fetchall(), [(A1_LABEL,)])
+
+    def test_c_without_a_traceable_inheritance_only_contours_and_edges(self) -> None:
+        """RF-028-17: si el frente no hereda escalonado, la cabeza, el pie y las rampas en gris con el rechazo, y se exportan las curvas."""
+        refusal = _module("reserves.messages").ResError(
+            "res.advance_breaklines_no_benching", obj="x", field="superficie", value=self.mdt, version="V01", surfaces="gis_dtm_llano",
+            names="ninguna", names_en="none")
+        target = self.root / "exports" / "sin_herencia.gpkg"
+        with mock.patch.object(self.advance, "advance_refusal", return_value=refusal):
+            fake = self.opened(self.mdt, filepath=str(target))
+            layout = self.drawn(fake)
+            crest = [item for item in layout.items if item.kind == "prop" and "crest" in str(item.target) + str(item.options) + item.text]
+            self.assertTrue(crest and not any(item.enabled for item in crest))
+            self.assertIn("no tienen escalonado registrado propio", " ".join(layout.texts()))
+            self.assertEqual(fake._cls.execute(fake, self.context), {"FINISHED"}, self.reports)
+            self.settle()
+        self.assertTrue(target.exists(), self.notices())
+        conn = sqlite3.connect(target)
+        self.addCleanup(conn.close)
+        tables = {name for (name,) in conn.execute("SELECT table_name FROM gpkg_geometry_columns")}
+        self.assertIn("curvas_1m", tables)
+        self.assertFalse(tables & {*BENCH_TABLES, "rotura_rampa"}, tables)
+
+
 if __name__ == "__main__":
     unittest.main()

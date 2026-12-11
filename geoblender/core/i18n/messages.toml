@@ -17358,3 +17358,25 @@ es = "Una capa por tipo con Z, el CRS del proyecto, sus campos y su estilo de QG
 
 ["One layer per type with its ACI colour, as 3D polylines, for CAD (available with spec 023)"]
 es = "Una capa por tipo con su color ACI, como polilíneas 3D, para CAD (disponible con la spec 023)"
+
+# Spec 028, T37: las roturas del MDT de un avance en «Curvas y líneas de rotura del diseño…».
+["shorter than the minimum length"]
+es = "más cortas que la longitud mínima"
+
+["fewer vertices than the minimum"]
+es = "con menos vértices que el mínimo"
+
+["front without registered benching of its own"]
+es = "frentes sin escalonado registrado propio"
+
+["«{name}» is not the elevation model of an advance of the active version"]
+es = "«{name}» no es el MDT de un avance de la versión activa"
+
+["the berm break lines are those of {sources} clipped to the advanced area"]
+es = "las roturas de berma son las de {sources} recortadas con el área avanzada"
+
+["{text}; discarded: {why}"]
+es = "{text}; descartadas: {why}"
+
+["{text}; {more}"]
+es = "{text}; {more}"

@@ -6,18 +6,23 @@ hueco es un anillo dentro de otro): lo de dentro se queda **con su tipo, su cota
 vértices de dentro **bit a bit** y, donde la línea cruza el borde, un vértice en el cruce (en una de cota fija, a su cota exacta); lo de fuera
 no está. Un anillo cerrado que entra y sale da una polilínea abierta que empieza y acaba en el borde. Sin proyecto: el proyecto, en
 ``milestone_advance_breaklines.py`` (hito). Coordenadas y cotas inventadas.
+
+T37 (RF-028-19): con el área **por celdas** de la 022 (su borde en escalera), sin astillas (:class:`SplinterTest`): la tolerancia de media celda
+y los filtros de la T20 en los trozos, con los descartes contados por su motivo.
 """
 
 from __future__ import annotations
 
 import unittest
 from types import MappingProxyType
+from typing import Any
 
 import numpy as np
 
 from tests.support.package import import_geoblender
 
 advance_breaklines = import_geoblender("reserves.advance_breaklines")
+advance_layer = import_geoblender("reserves.advance_layer")
 breaklines = import_geoblender("design.breaklines")
 messages = import_geoblender("reserves.messages")
 
@@ -132,6 +137,115 @@ class ClipTest(unittest.TestCase):
     def test_bad_rings_are_a_program_error(self) -> None:
         with self.assertRaises(ValueError):
             advance_breaklines.clip_breaklines(breaklines.Breaklines(), [np.zeros((2, 2))])
+
+
+CELL_M = 2.0
+"""El lado de las celdas del área avanzada del caso de las astillas (inventado)."""
+CENTRE = (200.0, 200.0)
+CUT_X = 186.0
+"""Hasta dónde ha llegado el frente (m locales; avanza hacia el este)."""
+
+
+def polygon_ring(radius: float, z: float, count: int = 64) -> np.ndarray:
+    """Un anillo de ``count`` vértices inscrito en la circunferencia de radio ``radius`` alrededor de :data:`CENTRE`, cerrado, a la cota ``z``."""
+    angles = np.linspace(0.0, 2.0 * np.pi, count, endpoint=False) + 0.013
+    local = [(CENTRE[0] + radius * np.cos(angle), CENTRE[1] + radius * np.sin(angle), z) for angle in angles]
+    return absolute([*local, local[0]])
+
+
+def cell_area(crest: np.ndarray) -> list[np.ndarray]:
+    """El área avanzada **por celdas**, como la escribe la 022 (``reserves.advance_layer.mask_polygons``): las celdas de :data:`CELL_M` cuyo
+    centro está dentro de la cabeza ``crest`` (donde la corta baja del terreno) y al oeste de :data:`CUT_X`. Su borde, en escalera, sigue la
+    cabeza de cerca por el oeste y la corta en recto por el este."""
+    columns = rows = 200
+    west, north = X0, Y0 + rows * CELL_M
+    xs = west + (np.arange(columns) + 0.5) * CELL_M
+    ys = north - (np.arange(rows) + 0.5) * CELL_M
+    gx, gy = np.meshgrid(xs, ys)
+    centres = np.column_stack([gx.ravel(), gy.ravel()])
+    mask = (inside_or_on(centres, [crest[:, :2]]) & (centres[:, 0] < X0 + CUT_X)).reshape(rows, columns)
+    (polygon,) = advance_layer.mask_polygons(mask, west=west, north=north, dx=CELL_M, dy=CELL_M)
+    return list(polygon)
+
+
+def near(points: np.ndarray, rings: list[np.ndarray], tolerance: float) -> np.ndarray:
+    """Si cada punto está dentro del área o a no más de ``tolerance`` de su borde."""
+    found = inside_or_on(points, rings)
+    for ring in rings:
+        a, b = ring[:-1, :2], ring[1:, :2]
+        q = b - a
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t = np.clip(((points[:, None, 0] - a[None, :, 0]) * q[None, :, 0] + (points[:, None, 1] - a[None, :, 1]) * q[None, :, 1])
+                        / (q[:, 0] ** 2 + q[:, 1] ** 2)[None, :], 0.0, 1.0)
+        gap = np.hypot(points[:, None, 0] - a[None, :, 0] - t * q[None, :, 0], points[:, None, 1] - a[None, :, 1] - t * q[None, :, 1])
+        found |= gap.min(axis=1) <= tolerance + 1e-9
+    return found
+
+
+class SplinterTest(unittest.TestCase):
+    """T37, RF-028-19, D-16: el recorte con el área **por celdas** no deja astillas. Es el caso de la T24 (A1 del proyecto del H1 dio 65 trozos de
+    10 roturas): la cabeza de arriba de la corta **es** el borde del área (la excavación empieza en ella), así que el borde en escalera la cruza
+    en cada peldaño; con la tolerancia de media celda, una salida que no se aleja del borde más de eso no la corta, y los trozos pasan los
+    filtros de la T20 (longitud y vértices mínimos), con los descartes contados por su motivo."""
+
+    def setUp(self) -> None:
+        self.crest = breaklines.Breakline(polygon_ring(96.6, 198.0), "crest", 198.0, 8.0, 5)
+        self.toe = breaklines.Breakline(polygon_ring(60.0, 182.0), "toe", 182.0, 8.0, 3)
+        self.rings = cell_area(self.crest.xyz)
+        self.found = breaklines.Breaklines((self.crest, self.toe))
+        self.filters = breaklines.BreaklineFilters()
+
+    def clipped(self) -> Any:
+        return advance_breaklines.clip_breaklines(self.found, self.rings, tolerance_m=CELL_M / 2.0, filters=self.filters,
+                                                  source=breaklines.SOURCE_PIT)
+
+    def test_the_cell_border_splinters_a_plain_clip(self) -> None:
+        """Lo que pasaba (control): sin tolerancia, la cabeza sale en decenas de astillas de menos de la longitud mínima."""
+        plain = advance_breaklines.clip_breaklines(self.found, self.rings)
+        splinters = [line for line in plain.lines if line.length_m < self.filters.min_length_m]
+        self.assertGreater(len(plain.lines), 20)
+        self.assertGreater(len(splinters), 10)
+
+    def test_one_piece_per_line_and_none_below_the_minimum_length(self) -> None:
+        """La cabeza y el pie, **un trozo cada uno** (el borde del área sigue la cabeza al oeste y la corta en recto por el este), con su tipo,
+        su cota, su altura y su banco, ninguno por debajo de la longitud mínima ni de dos vértices."""
+        found = self.clipped()
+        self.assertEqual([(line.kind, line.level_m, line.bench_height_m, line.bench) for line in found.lines],
+                         [("crest", 198.0, 8.0, 5), ("toe", 182.0, 8.0, 3)])
+        for line in found.lines:
+            self.assertGreaterEqual(line.length_m, self.filters.min_length_m)
+            self.assertGreaterEqual(len(line.xyz), 2)
+            self.assertTrue(bool(np.all(line.xyz[:, 2] == line.level_m)))
+
+    def test_inside_vertices_are_kept_bit_for_bit_and_nothing_is_far_outside(self) -> None:
+        """Los vértices de cada rotura que están dentro del área salen **bit a bit** (nada se mueve), y ningún vértice de lo recortado queda
+        fuera del área a más de media celda de su borde; lo que pasa al este del frente (más allá de media celda) no está."""
+        found = self.clipped()
+        kept = np.concatenate([line.xyz for line in found.lines])
+        rows = {row.tobytes() for row in kept}
+        for line in (self.crest, self.toe):
+            inside = line.xyz[inside_or_on(line.xyz, self.rings)]
+            self.assertTrue(len(inside))
+            self.assertTrue(all(row.tobytes() in rows for row in inside))
+        self.assertTrue(bool(np.all(near(kept, self.rings, CELL_M / 2.0))))
+        self.assertTrue(bool(np.all(kept[:, 0] <= X0 + CUT_X + 1e-9)))
+
+    def test_a_short_piece_is_discarded_and_counted_with_its_reason(self) -> None:
+        """RF-028-19: un pie que solo entra 1 m en el área da un trozo de menos de la longitud mínima: no sale y se cuenta (``too_short``),
+        junto a lo que ya traía descartado la fuente; con la fuente de la rejilla de bermas, un trozo de dos vértices se cuenta por sus vértices
+        (``too_few_vertices``)."""
+        grazing = breaklines.Breakline(absolute([(CUT_X - 1.0, 150.0, 170.0), (CUT_X + 30.0, 150.0, 170.0)]), "toe", 170.0, 8.0, 2)
+        source = breaklines.Breaklines((grazing,), MappingProxyType({"far_from_face": 1}))
+        found = advance_breaklines.clip_breaklines(source, self.rings, tolerance_m=CELL_M / 2.0, filters=self.filters, source=breaklines.SOURCE_PIT)
+        self.assertEqual((found.lines, dict(found.discarded)), ((), {"far_from_face": 1, "too_short": 1}))
+        crossing = breaklines.Breakline(absolute([(150.0, 150.0, 170.0), (CUT_X + 30.0, 150.0, 170.0)]), "toe", 170.0, 8.0, 2)
+        berms = advance_breaklines.clip_breaklines(breaklines.Breaklines((crossing,)), self.rings, tolerance_m=CELL_M / 2.0, filters=self.filters,
+                                                   source=breaklines.SOURCE_BERMS)
+        self.assertEqual((berms.lines, dict(berms.discarded)), ((), {"too_few_vertices": 1}))
+        pit = advance_breaklines.clip_breaklines(breaklines.Breaklines((crossing,)), self.rings, tolerance_m=CELL_M / 2.0, filters=self.filters,
+                                                 source=breaklines.SOURCE_PIT)
+        self.assertEqual(len(pit.lines), 1)
+        self.assertEqual(dict(pit.discarded), {})
 
 
 class RejectionTextTest(unittest.TestCase):
