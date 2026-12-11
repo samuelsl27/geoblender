@@ -420,8 +420,8 @@ class ProfileStoreUiTest(unittest.TestCase):
     # --- (g) La exageración vertical, a la vista (T40) ---------------------------------------------------------------------------------
 
     def test_g_the_exaggeration_is_chosen_with_v_and_never_saved(self) -> None:
-        """RF-028-09, D-9, UI-32 (T40; sale de la verificación única): la herramienta se abre con H = V y ``V`` recorre H = V, ×2, ×5, ×10 y
-        vuelta a H = V; la barra de estado dice la tecla y la elegida, y el alzado la aplica y la rotula. Con ×5, guardar deja las cotas del
+        """RF-028-09, D-9, UI-32 (T40; sale de la verificación única): la herramienta se abre con H = V y ``V`` recorre H = V, ×2, ×5, ×10,
+        «ajustada» (T42) y vuelta a H = V; la barra de estado dice la tecla y la elegida, y el alzado la aplica y la rotula. Con ×5, guardar deja las cotas del
         perfil provisional bit a bit y sus filas del CSV iguales que las del perfil sin exagerar, y nada de la exageración en los ajustes de
         la operación. Un perfil guardado se abre con H = V y ``V`` también lo cambia (solo la vista)."""
         tool = self.start(GROUND)
@@ -429,10 +429,12 @@ class ProfileStoreUiTest(unittest.TestCase):
         self.assertEqual(self.drawn._STATE.exaggeration, 1.0)
         self.assertIn("V: exageración (H = V)", self.status[-1])
         seen = []
-        for _ in range(4):
+        for _ in range(5):
             self.assertEqual(tool.modal(self.context, press("V")), {"RUNNING_MODAL"})
             seen.append(self.drawn._STATE.exaggeration)
-        self.assertEqual(seen, [2.0, 5.0, 10.0, 1.0])
+            if seen[-1] is None:  # «ajustada» (T42)
+                self.assertIn("V: exageración (ajustada)", self.status[-1])
+        self.assertEqual(seen, [2.0, 5.0, 10.0, None, 1.0])
         self.assertIn("V: exageración (H = V)", self.status[-1])
         tool.modal(self.context, press("V"))
         tool.modal(self.context, press("V"))

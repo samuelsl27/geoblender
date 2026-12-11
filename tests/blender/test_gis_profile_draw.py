@@ -17,12 +17,15 @@ norte, con trazas a −81° y a 0°.
 - UI-31, UI-30 (e): cada superficie con su trazo (continuo, discontinuo, punteado) y su color, su rótulo al final de su línea y su
   fila en la leyenda; los colores llegan a 3:1 con el fondo del alzado.
 - RF-028-09, UI-12, UI-28 (g; T34, hallazgo 2 del H1): con 15 superficies de cotas dispares y con una traza de 19 m, la abscisa va
-  de 0 a la longitud y llena el ancho; la exageración que hace legible el alzado se aplica solo en la vista y se rotula; la leyenda
-  (plegada) y los rótulos de las líneas caben y no se pisan.
-- RF-028-09, D-9 (h; T40): la exageración se elige a la vista entre H = V, ×2, ×5 y ×10; la elegida se aplica y se rotula y, si con
-  ella el perfil no cabe, manda el encuadre de la T34 (rotulado); el perfil, sus filas del CSV y sus bytes no cambian.
+  de 0 a la longitud y llena el ancho; la exageración «ajustada» (desde la T42, solo si se elige) encaja el perfil en el alto, solo
+  en la vista, y se rotula; la leyenda (plegada) y los rótulos de las líneas caben y no se pisan.
+- RF-028-09, D-9 (h; T40): la exageración se elige a la vista entre H = V, ×2, ×5 y ×10 (y «ajustada», T42); la elegida se aplica y
+  se rotula aunque el perfil no quepa en alto (T42); el perfil, sus filas del CSV y sus bytes no cambian.
 - UI-07 (i; T41, hallazgo 1 del H3): la traza en planta sale entera en una vista en planta alejada, sea cual sea la cota de sus
   vértices: se proyecta a píxeles en float64 y se pinta sin profundidad ni matrices de la vista.
+- RF-028-09, D-9, UI-02 (j; T42, hallazgo 2 del H3): el alzado se dibuja siempre con la exageración elegida y la rotula; si el perfil
+  no cabe en alto, se encuadra en el centro de sus cotas, se recorta al rectángulo de las curvas, lo dice y se desplaza en vertical
+  (``scroll``); «ajustada» lo encaja entero y lo rotula así. «Para que se lea» ya no sale; el perfil y su CSV no cambian.
 - Principio 8, S-2 (f): ``show`` pone un manejador ``POST_PIXEL`` (uno solo aunque se repita), ``hide`` lo quita y desactivar
   Geoblender lo quita también; solo se pinta en el área elegida.
 
@@ -327,31 +330,34 @@ class ProfileDrawTest(unittest.TestCase):
                     s_left, _ = built.mapping.from_px(left, bottom)
                     self.assertGreaterEqual(float(s_left), -10.0 / built.mapping.k)  # un margen de píxeles, no de metros
                     self.assertGreaterEqual(length * built.mapping.k, 0.95 * (right - left))
-                    for curve in built.curves:
-                        for run in curve.runs:
-                            self.assertTrue(((run[:, 0] >= left - 1e-6) & (run[:, 0] <= right + 1e-6)).all())
-                            self.assertTrue(((run[:, 1] >= bottom - 1e-6) & (run[:, 1] <= top + 1e-6)).all())
+                    for curve in built.curves:  # lo que se pinta, dentro (lo que no cabe en alto, recortado; T42)
+                        self.assertTrue(((curve.segments[:, 0] >= left - 1e-6) & (curve.segments[:, 0] <= right + 1e-6)).all())
+                        self.assertTrue(((curve.segments[:, 1] >= bottom - 1e-6) & (curve.segments[:, 1] <= top + 1e-6)).all())
 
-    def test_the_exaggeration_that_makes_it_legible_is_labelled(self) -> None:
-        """RF-028-09, D-9 (T34): un longitudinal largo y llano (2 000 m con 3 m de relieve) a H = V mediría unos pocos píxeles de
-        alto: el alzado aplica la exageración que lo hace legible (el relieve, a 40 px o más, sin salirse) y la rotula («…, para que
-        se lea»); con cotas tan dispares que a H = V no cabe a lo ancho, la que lo hace caber, rotulada igual. Solo en la vista: el
-        perfil no cambia."""
+    def test_the_fitted_exaggeration_is_labelled(self) -> None:
+        """RF-028-09, D-9 (T34; desde la T42, solo si se elige «ajustada»): un longitudinal largo y llano (2 000 m con 3 m de relieve) a
+        H = V mide unos pocos píxeles de alto y se dibuja así, rotulado «H = V» (la elegida); «ajustada» aplica la exageración que lo
+        encaja en el alto (el relieve, a 40 px o más, sin salirse) y la rotula («…, ajustada al alto del alzado»); con cotas tan dispares
+        que a H = V no cabe en alto, «ajustada» lo encaja con una menor que 1, rotulada igual. Solo en la vista: el perfil no cambia."""
         profile = self._many(2000.0, rows=2, relief_m=3.0)
         z_before = profile.z.copy()
-        built = self._build(profile)
+        plain = self._build(profile)
+        self.assertEqual(plain.mapping.exaggeration, 1.0)
+        self.assertIn("H = V (sin exageración vertical)", self._texts(plain))
+        built = self._build(profile, exaggeration=None)
         e = built.mapping.exaggeration
         self.assertGreater(e, 1.0)
         span = float(np.nanmax(profile.z) - np.nanmin(profile.z))
         self.assertGreaterEqual(span * built.mapping.k * e, 40.0)
         self.assertLessEqual(span * built.mapping.k * e, built.plot[3] - built.plot[1])
         factor = self.i18n.format_number(e, 1)
-        self.assertIn(f"Exageración vertical ×{factor}, para que se lea", self._texts(built))
+        self.assertIn(f"Exageración vertical ×{factor}, ajustada al alto del alzado", self._texts(built))
         self.assertNotIn("H = V (sin exageración vertical)", self._texts(built))
         np.testing.assert_array_equal(profile.z, z_before)
-        tall = self._build(self._many(19.0))
+        tall = self._build(self._many(19.0), exaggeration=None)
         self.assertLess(tall.mapping.exaggeration, 1.0)
-        self.assertTrue([text for text in self._texts(tall) if text.endswith(", para que se lea")])
+        self.assertTrue([text for text in self._texts(tall) if text.endswith(", ajustada al alto del alzado")])
+        self.assertFalse([text for text in self._texts(tall) + self._texts(built) if "para que se lea" in text])
 
     def test_legend_and_line_labels_fit_without_overlapping(self) -> None:
         """UI-28, UI-31 (T34): con 15 superficies (cinco acaban a la misma cota) y dos tamaños de región, a las escalas 1,0 y 1,5556,
@@ -398,15 +404,16 @@ class ProfileDrawTest(unittest.TestCase):
 
     def test_the_chosen_exaggeration_only_changes_the_view(self) -> None:
         """RF-028-09, D-9 (T40; sale de la verificación única): la exageración se elige a la vista entre H = V, ×2, ×5 y ×10 (la tecla de
-        la herramienta las recorre en ese orden y vuelve a H = V). Con ×5 elegida, el alzado pintado la aplica (``mapping.exaggeration`` = 5:
-        un metro de cota mide cinco de abscisa) y la rotula («Exageración vertical ×5,0»); con ×10 en una región baja, donde el perfil no
-        cabe, manda el encuadre de la T34 y lo rotula («…, para que se lea»). El perfil, sus filas del CSV y sus bytes, bit a bit iguales
-        que con H = V: la exageración nunca entra en lo guardado ni en lo exportado."""
+        la herramienta las recorre en ese orden y, desde la T42, pasa por «ajustada» antes de volver a H = V). Con ×5 elegida, el alzado
+        pintado la aplica (``mapping.exaggeration`` = 5: un metro de cota mide cinco de abscisa) y la rotula («Exageración vertical ×5,0»);
+        con ×10 en una región baja, donde el perfil no cabe, desde la T42 la aplica igual y lo dice (antes mandaba el encuadre de la T34).
+        El perfil, sus filas del CSV y sus bytes, bit a bit iguales que con H = V: la exageración nunca entra en lo guardado ni en lo
+        exportado."""
         draw, store = self.draw, _module("gis.profile_store")
         self.assertEqual(draw.EXAGGERATIONS, (1.0, 2.0, 5.0, 10.0))
-        self.assertEqual([draw.next_exaggeration(value) for value in draw.EXAGGERATIONS], [2.0, 5.0, 10.0, 1.0])
+        self.assertEqual([draw.next_exaggeration(value) for value in draw.EXAGGERATIONS], [2.0, 5.0, 10.0, None])
         self.assertEqual(draw.next_exaggeration(3.0), 5.0)  # una que no es de la lista: la siguiente
-        self.assertEqual(draw.next_exaggeration(40.0), 1.0)
+        self.assertEqual(draw.next_exaggeration(40.0), None)
         self.assertEqual(draw.exaggeration_text(1.0), "H = V")
         self.assertEqual(draw.exaggeration_text(5.0), "×5,0")
         profile = self._profile(-81.0, rows=2, gap=(60.0, 90.0))
@@ -436,14 +443,139 @@ class ProfileDrawTest(unittest.TestCase):
         self.assertAlmostEqual(float(y1 - y0), 5.0 * float(x1 - x0), delta=1e-9)
         self.assertIn("Exageración vertical ×5,0", self._texts(five))
         self.assertNotIn("H = V (sin exageración vertical)", self._texts(five))
-        self.assertEqual(fitted.mapping.exaggeration, 2.0)
-        self.assertIn("Exageración vertical ×2,0, para que se lea", self._texts(fitted))
-        self.assertTrue([text for text in self._texts(fitted) if text.endswith(", para que se lea")], self._texts(fitted))
+        self.assertEqual(fitted.mapping.exaggeration, 10.0)  # T42: la elegida, aunque no quepa
+        self.assertIn("Exageración vertical ×10,0", self._texts(fitted))
+        self.assertIn("No cabe en alto: Mayús+rueda o Ctrl+rueda lo desplaza", self._texts(fitted))
+        self.assertFalse([text for text in self._texts(fitted) if "para que se lea" in text], self._texts(fitted))
         self.assertIs(draw.shown(), profile)
         self.assertEqual((profile.z.tobytes(), profile.stations.s.tobytes()), (z_before, s_before))
         rows_after, bytes_after = csv(draw.shown())
         self.assertEqual(rows_after, rows_before)
         self.assertEqual(bytes_after, bytes_before)
+
+    # --- (j) La exageración elegida, a la vista aunque no quepa (T42, hallazgo 2 del H3) ----------------------------------------------
+
+    def _h3(self) -> object:
+        """El perfil del H3 (inventado): una traza recta de 600 m a −81°, cada 5 m, con dos superficies que suben 150 m (de 1 200 a
+        1 350 m la primera, con un resalte en medio, y 12 m por debajo la segunda)."""
+        angle = math.radians(-81.0)
+        trace = np.array([[X0, Y0], [X0 + 600.0 * math.cos(angle), Y0 + 600.0 * math.sin(angle)]])
+        stations = self.profiles.stations(trace, 5.0)
+        t = stations.s / 600.0
+        first = 1200.0 + 150.0 * t + 6.0 * np.sin(4.0 * np.pi * t)
+        z = np.vstack([first, first - 12.0])
+        return self.profiles.Profile(stations, NAMES[:2], z, ((), ()))
+
+    def _painted_segments_inside(self, built: object) -> None:
+        left, bottom, right, top = built.plot
+        for curve in built.curves:
+            with self.subTest(curve=curve.name):
+                self.assertTrue(len(curve.segments))
+                self.assertTrue(((curve.segments[:, 1] >= bottom - 1e-6) & (curve.segments[:, 1] <= top + 1e-6)).all())
+                self.assertTrue(((curve.segments[:, 0] >= left - 1e-6) & (curve.segments[:, 0] <= right + 1e-6)).all())
+                if curve.label is not None:
+                    self.assertGreaterEqual(curve.label.y, bottom - 1e-6)
+                    self.assertLessEqual(curve.label.y, top + 1e-6)
+
+    def test_the_chosen_exaggeration_is_drawn_even_if_it_does_not_fit(self) -> None:
+        """RF-028-09, D-9, UI-02 (T42, hallazgo 2 del H3): en un área baja (900 × 260 px) el perfil del H3 (600 m y 150 m de desnivel) no
+        cabe en alto a H = V; con H = V, ×2 y ×5 elegidas el alzado aplica **la elegida** (``mapping.exaggeration``) y la rotula con esa
+        cifra, sin volver a comprimir; se encuadra en el centro de sus cotas, lo que se sale se recorta al rectángulo de las curvas, las
+        marcas de cota son las de lo que se ve y una fila dice que no cabe y con qué se desplaza. ``centre`` lo desplaza dentro de sus
+        cotas (no más allá de la más alta ni de la más baja). «Ajustada» (``None``) lo encaja entero con la de la serie 1, 2, 5 × 10ⁿ que
+        cabe y lo rotula así. «Para que se lea» no sale nunca; el perfil, sus filas del CSV y sus bytes, iguales con cualquiera (D-9)."""
+        draw, store = self.draw, _module("gis.profile_store")
+        profile = self._h3()
+        low = (900, 260)
+        z_bot, z_top = float(np.nanmin(profile.z)), float(np.nanmax(profile.z))
+
+        def csv() -> bytes:
+            stored = SimpleNamespace(sections=(SimpleNamespace(name="Perfil de prueba", profile=profile),), surfaces=())
+            return store.profile_csv_bytes(store.profile_csv_rows(stored))
+
+        before, z_before = csv(), profile.z.tobytes()
+        for chosen, label in ((1.0, "H = V (sin exageración vertical)"), (2.0, "Exageración vertical ×2,0"),
+                              (5.0, "Exageración vertical ×5,0")):
+            with self.subTest(exaggeration=chosen):
+                built = draw.build(profile, low, measure=_measure, exaggeration=chosen)
+                texts = self._texts(built)
+                self.assertEqual(built.mapping.exaggeration, chosen)
+                self.assertIn(label, texts)
+                self.assertFalse([text for text in texts if "para que se lea" in text], texts)
+                self.assertIn("No cabe en alto: Mayús+rueda o Ctrl+rueda lo desplaza", texts)
+                self.assertIsNotNone(built.scroll)
+                self.assertAlmostEqual(built.mapping.zc, (z_bot + z_top) / 2.0, delta=1e-9)  # centrado en sus cotas
+                self._painted_segments_inside(built)
+                _s, seen_low = built.mapping.from_px(built.plot[0], built.plot[1])
+                _s, seen_high = built.mapping.from_px(built.plot[0], built.plot[3])
+                self.assertTrue(built.elevation_ticks)
+                for value, _text in built.elevation_ticks:
+                    self.assertTrue(float(seen_low) - 1e-9 <= value <= float(seen_high) + 1e-9, value)
+                for centre, edge in ((1e6, z_top), (-1e6, z_bot)):  # desplazado, hasta su cota más alta o la más baja con su aire
+                    moved = draw.build(profile, low, measure=_measure, exaggeration=chosen, centre=centre)
+                    self.assertEqual(moved.mapping.exaggeration, chosen)
+                    self.assertEqual(moved.scroll, built.scroll)
+                    _s, seen = moved.mapping.from_px(moved.plot[0], moved.plot[3] if centre > 0 else moved.plot[1])
+                    margin = draw.Z_PAD * (z_top - z_bot)
+                    self.assertAlmostEqual(float(seen), edge + margin if centre > 0 else edge - margin, delta=1e-6)
+                    self._painted_segments_inside(moved)
+        fitted = draw.build(profile, low, measure=_measure, exaggeration=None)
+        texts = self._texts(fitted)
+        e = fitted.mapping.exaggeration
+        self.assertLess(e, 1.0)
+        self.assertIn(f"Exageración vertical ×{self.i18n.format_number(e, 1)}, ajustada al alto del alzado", texts)
+        self.assertIsNone(fitted.scroll)
+        self.assertFalse([text for text in texts if "rueda" in text or "para que se lea" in text], texts)
+        for curve in fitted.curves:
+            for run in curve.runs:
+                self.assertTrue(((run[:, 1] >= fitted.plot[1] - 1e-6) & (run[:, 1] <= fitted.plot[3] + 1e-6)).all())
+        roomy = draw.build(profile, (900, 900), measure=_measure, exaggeration=1.0)  # si cabe: centrado, sin aviso ni desplazamiento
+        self.assertIsNone(roomy.scroll)
+        self.assertFalse([text for text in self._texts(roomy) if "rueda" in text])
+        self.assertEqual(draw.build(profile, (900, 900), measure=_measure, centre=1e6).mapping, roomy.mapping)
+        self.assertEqual(draw.next_exaggeration(10.0), None)  # tras ×10, «ajustada»; tras ella, H = V
+        self.assertEqual(draw.next_exaggeration(None), 1.0)
+        self.assertEqual(draw.exaggeration_text(None), "ajustada")
+        self.assertEqual((csv(), profile.z.tobytes()), (before, z_before))
+
+    def test_the_elevation_scrolls_up_and_down_when_it_does_not_fit(self) -> None:
+        """RF-028-09, UI-02, UI-05 (T42): con el alzado pintado a ×5 en un área baja, ``scroll`` lo sube y lo baja un cuarto de lo que se
+        ve por paso y se para en la cota más alta y en la más baja (entonces dice que no se movió); cambiar la exageración del mismo perfil
+        mantiene la cota del centro, otro perfil vuelve a centrar; si cabe, no se mueve. Nada del perfil cambia."""
+        draw = self.draw
+        profile = self._h3()
+        z_before = profile.z.tobytes()
+        area = SimpleNamespace(as_pointer=lambda: 4444, tag_redraw=lambda: None, regions=())
+        low = SimpleNamespace(type="WINDOW", x=0, y=0, width=900, height=260)
+        with mock.patch.object(self.overlay, "paint"), mock.patch.object(draw, "_measure", _measure):
+            self.assertFalse(draw.scroll(1))  # sin alzado
+            draw.show(profile, area, exaggeration=5.0)
+            first = draw.paint_region(area, low, scale=1.0)
+            seen = first.mapping.from_px(0.0, first.plot[3])[1] - first.mapping.from_px(0.0, first.plot[1])[1]
+            self.assertTrue(draw.scroll(1))
+            up = draw.paint_region(area, low, scale=1.0)
+            self.assertAlmostEqual(up.mapping.zc - first.mapping.zc, draw.SCROLL_SHARE * float(seen), delta=1e-9)
+            self.assertTrue(draw.scroll(-2))
+            down = draw.paint_region(area, low, scale=1.0)
+            self.assertAlmostEqual(first.mapping.zc - down.mapping.zc, draw.SCROLL_SHARE * float(seen), delta=1e-9)
+            for _ in range(200):
+                if not draw.scroll(1):
+                    break
+                top = draw.paint_region(area, low, scale=1.0)
+            self.assertAlmostEqual(top.mapping.zc, top.scroll[1], delta=1e-9)
+            self.assertFalse(draw.scroll(1))
+            draw.show(profile, area, exaggeration=2.0)  # el mismo perfil: la misma cota en el centro, si cabe en sus límites
+            two = draw.paint_region(area, low, scale=1.0)
+            self.assertEqual(two.mapping.exaggeration, 2.0)
+            self.assertAlmostEqual(two.mapping.zc, min(top.mapping.zc, two.scroll[1]), delta=1e-9)
+            other = self._h3()
+            draw.show(other, area, exaggeration=2.0)
+            again = draw.paint_region(area, low, scale=1.0)
+            self.assertAlmostEqual(again.mapping.zc, first.mapping.zc, delta=1e-9)  # otro perfil: centrado otra vez
+            draw.show(other, area, exaggeration=None)
+            draw.paint_region(area, low, scale=1.0)
+            self.assertFalse(draw.scroll(1))  # ajustada: cabe, no se mueve
+        self.assertEqual(profile.z.tobytes(), z_before)
 
     # --- (f) El manejador y el área ---------------------------------------------------------------------------------------------
 

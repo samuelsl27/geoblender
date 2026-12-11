@@ -16735,9 +16735,13 @@ es = "H = V (sin exageración vertical)"
 ["Vertical exaggeration ×{factor}"]
 es = "Exageración vertical ×{factor}"
 
-# Spec 028, T34: la exageración que el alzado aplica para que el perfil se lea (solo en la vista, D-9).
-["Vertical exaggeration ×{factor}, so that it can be read"]
-es = "Exageración vertical ×{factor}, para que se lea"
+# Spec 028, T42: la exageración «ajustada», que encaja el perfil en el alto del alzado, y lo que dice el alzado que no cabe en alto con
+# la exageración elegida (solo en la vista, D-9).
+["Vertical exaggeration ×{factor}, fitted to the height of the elevation"]
+es = "Exageración vertical ×{factor}, ajustada al alto del alzado"
+
+["It does not fit in height: Shift+Wheel or Ctrl+Wheel moves it"]
+es = "No cabe en alto: Mayús+rueda o Ctrl+rueda lo desplaza"
 
 # Spec 028, T09: la herramienta de perfil (bl/ops/gis_profile.py).
 ["Profile of the surfaces along a polyline: choose the surfaces, click in plan to add vertices (L takes the line of a layer, Backspace removes the last) and see the elevation in the second view of «Design and profile»; Enter saves it and Esc closes it without saving anything"]
@@ -17381,6 +17385,9 @@ es = "{text}; {more}"
 # Spec 028, T40: la exageración vertical a la vista, el área entre dos superficies del perfil abierto y el aviso de sustituir lo guardado.
 ["H = V"]
 es = "H = V"
+
+["fitted"]
+es = "ajustada"
 
 ["V: exaggeration ({value})"]
 es = "V: exageración ({value})"

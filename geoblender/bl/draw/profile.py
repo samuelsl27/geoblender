@@ -16,11 +16,15 @@ llegan en float64 y solo los píxeles finales son ``float``). La abscisa es la l
   nunca se une a través de ellos) y con **su nombre al final de su línea** (UI-31), y una leyenda con la exageración rotulada.
   Lo que se pinta son ``bl.draw.dh_overlay.Box``, ``Lines`` y ``Text``.
 - **El encuadre** (T34, hallazgo 2 del H1): la abscisa va siempre de la primera a la última estación (de 0 a la longitud) a todo lo
-  ancho, con un margen en píxeles; el sobrante, en vertical. Si a la exageración pedida el relieve no cabe o mide menos de
-  :data:`READABLE_PX`, se aplica la de la serie 1, 2, 5 × 10ⁿ que lo arregla, rotulada («…, para que se lea») y solo en la vista (D-9:
-  ni el perfil ni lo guardado o exportado la llevan). La pedida la elige la persona a la vista entre :data:`EXAGGERATIONS` (H = V, ×2,
-  ×5 y ×10; :func:`next_exaggeration`, la tecla ``V`` de la orden; T40). La leyenda se pliega en columnas (y resume lo que no quepa) y los rótulos de las
-  líneas se separan una fila o, si no caben cerca de su final, quedan solo en la leyenda: nada se sale ni se pisa (UI-28).
+  ancho, con un margen en píxeles; el sobrante, en vertical. La exageración la elige la persona a la vista entre :data:`EXAGGERATIONS`
+  (H = V, ×2, ×5 y ×10) y «ajustada» (``None``: la mayor de la serie 1, 2, 5 × 10ⁿ con la que el perfil cabe entero en el alto, menor
+  que 1 si sus cotas son muy dispares o muy grande si es llano); :func:`next_exaggeration`, la tecla ``V`` de la orden (T40). **Se
+  dibuja siempre con la elegida y se rotula con ella** (T42, hallazgo 2 del H3: ni se comprime ni se exagera por su cuenta): si así no
+  cabe en alto, se encuadra en el centro de sus cotas (o en la cota que pida ``centre``, dentro de las suyas), lo que se sale se
+  recorta al rectángulo de las curvas, la leyenda lo dice y :func:`scroll` (Mayús+rueda o Ctrl+rueda sobre el alzado) lo sube y lo
+  baja. Solo en la vista (D-9: ni el perfil ni lo guardado o exportado la llevan). La leyenda se pliega en columnas (y resume lo que no
+  quepa) y los rótulos de las líneas se separan una fila o, si no caben cerca de su final, quedan solo en la leyenda: nada se sale ni se
+  pisa (UI-28).
 - **El cursor** (T10; RF-028-11): :func:`probe_at` pasa un píxel de la región a su abscisa con la inversa del :class:`Mapping` y de ella
   a X, Y y las cotas con ``gis.profiles.probe`` (lógica pura); :func:`cursor_items` es lo que se pinta de él (una línea vertical, una
   marca en cada cota con su color y un cuadro con la abscisa, X e Y y la cota de cada superficie, «sin dato» en un hueco, UI-07).
@@ -62,7 +66,8 @@ __all__ = [
     "BACKGROUND_HEX", "DASHES", "EXAGGERATIONS", "FONT_PX", "PLAN_W_MIN", "ROW_PX", "STROKES", "Curve", "Elevation", "Mapping",
     "PlanTrace", "build", "cursor",
     "cursor_items", "cursor_texts", "dash_segments", "drawing", "exaggeration_text", "hex_of", "hide", "hover", "next_exaggeration",
-    "nice_ticks", "overlap_insets", "paint_region", "plan_trace", "probe_at", "register", "show", "shown", "unregister",
+    "nice_ticks", "overlap_insets", "paint_region", "plan_trace", "probe_at", "register", "scroll", "show", "shown", "unregister",
+    "SCROLL_SHARE",
 ]
 
 LOGGER = logging.getLogger("geoblender.bl.draw")
@@ -91,10 +96,8 @@ ELEVATION_GAP_ROWS = 1.5
 """La separación mínima entre dos marcas de cota, en filas."""
 Z_PAD = 0.05
 """Lo que se deja arriba y abajo de las cotas, en parte de su recorrido."""
-READABLE_PX = 40.0
-"""La altura útil mínima del relieve del perfil, en px a la escala 1 (T34): por debajo, el relieve ocupa menos que dos rótulos de
-cota a fila y media (27 px) con su aire y una pendiente no se distingue de una recta; se aplica la exageración que lo hace legible,
-rotulada y solo en la vista (D-9)."""
+SCROLL_SHARE = 0.25
+"""Lo que sube o baja el alzado que no cabe en alto con cada paso de la rueda (:func:`scroll`), en parte de las cotas que se ven (T42)."""
 LABEL_SHIFT_ROWS = 2.0
 """Lo más que se aparta un rótulo del final de su línea, en filas, para no pisar a otro (T34); si no cabe, solo en la leyenda."""
 LEGEND_SHARE = 0.4
@@ -122,8 +125,9 @@ DASHES: dict[str, tuple[float, ...] | None] = {
 _NICE = (1.0, 2.0, 5.0)
 _MIN_STEP_M = 0.01
 EXAGGERATIONS: tuple[float, ...] = (1.0, 2.0, 5.0, 10.0)
-"""Las exageraciones verticales que se eligen a la vista (spec 028, T40; RF-028-09): H = V, ×2, ×5 y ×10, en ese orden (la tecla ``V``
-de la herramienta y de un perfil abierto las recorre). Solo la vista (D-9): nunca entran en el perfil, lo guardado ni lo exportado."""
+"""Las exageraciones verticales que se eligen a la vista (spec 028, T40; RF-028-09): H = V, ×2, ×5 y ×10, en ese orden, y después
+«ajustada» (``None``, T42; la tecla ``V`` de la herramienta y de un perfil abierto las recorre). Solo la vista (D-9): nunca entran en el
+perfil, lo guardado ni lo exportado."""
 
 
 def _rgba(color: str) -> Color:
@@ -164,20 +168,24 @@ class Mapping:
 @dataclass(frozen=True, eq=False)
 class Curve:
     """Una superficie del alzado: su ``name``, su trazo (:data:`STROKES`) y su color, sus tramos con dato en píxeles (``runs``:
-    un array ``(n, 2)`` por racha de estaciones con cota; un hueco parte la línea) y el rótulo con su nombre al final de su línea
-    (``None`` sin ningún dato)."""
+    un array ``(n, 2)`` por racha de estaciones con cota; un hueco parte la línea), el rótulo con su nombre al final de su línea
+    (``None`` sin ningún dato o si su final no se ve) y lo que se pinta de ella (``segments``, ``(2k, 2)`` px: cada dos filas un
+    trazo, recortados al rectángulo de las curvas si el perfil no cabe en alto; T42)."""
 
     name: str
     stroke: str
     color: Color
     runs: tuple[np.ndarray, ...]
     label: Text | None
+    segments: np.ndarray
 
 
 @dataclass(frozen=True, eq=False)
 class Elevation:
     """El alzado construido: su :class:`Mapping`, el rectángulo de las curvas (``plot``: x0, y0, x1, y1 en px), las curvas, las
-    marcas de los ejes (``(valor en m, rótulo)``) y lo que se pinta, de debajo arriba (``items``)."""
+    marcas de los ejes (``(valor en m, rótulo)``) y lo que se pinta, de debajo arriba (``items``). ``scroll``, si el perfil no cabe en
+    alto con su exageración, es la cota más baja y la más alta que puede tener el centro del alzado (``mapping.zc``; T42); si cabe,
+    ``None``."""
 
     mapping: Mapping
     plot: Rect
@@ -185,6 +193,7 @@ class Elevation:
     chainage_ticks: tuple[tuple[float, str], ...]
     elevation_ticks: tuple[tuple[float, str], ...]
     items: tuple[Any, ...]
+    scroll: tuple[float, float] | None = None
 
 
 def _positive(name: str, value: float) -> float:
@@ -272,25 +281,32 @@ def _factor(exaggeration: float) -> str:
     return format_number(exaggeration, max(1, -math.floor(math.log10(exaggeration))))
 
 
-def next_exaggeration(current: float) -> float:
-    """La exageración de :data:`EXAGGERATIONS` que sigue a ``current`` (la siguiente mayor); tras la última, H = V (T40)."""
-    return next((value for value in EXAGGERATIONS if value > current * (1.0 + 1e-12)), EXAGGERATIONS[0])
+def next_exaggeration(current: float | None) -> float | None:
+    """La exageración de :data:`EXAGGERATIONS` que sigue a ``current`` (la siguiente mayor; T40); tras la última, «ajustada» (``None``),
+    y tras ella, H = V (T42)."""
+    if current is None:
+        return EXAGGERATIONS[0]
+    return next((value for value in EXAGGERATIONS if value > current * (1.0 + 1e-12)), None)
 
 
-def exaggeration_text(exaggeration: float) -> str:
-    """La exageración elegida, corta (la barra de estado; T40): «H = V» o «×5,0», con el factor como en el rótulo del alzado."""
+def exaggeration_text(exaggeration: float | None) -> str:
+    """La exageración elegida, corta (la barra de estado; T40): «H = V», «×5,0» (con el factor como en el rótulo del alzado) o
+    «ajustada» (``None``; T42)."""
+    if exaggeration is None:
+        return tr("fitted")
     if exaggeration == 1.0:
         return tr("H = V")
     return f"×{_factor(exaggeration)}"
 
 
 def _exaggeration_text(exaggeration: float, fitted: bool) -> str:
-    """El rótulo de la exageración: «H = V», la elegida o, si el alzado la ha cambiado (``fitted``), la que lo hace legible."""
-    if exaggeration == 1.0:
-        return tr("H = V (no vertical exaggeration)")
+    """El rótulo de la exageración con que se dibuja (T42: siempre la elegida): «H = V», «Exageración vertical ×5,0» o, con «ajustada»
+    (``fitted``), la que encaja el perfil en el alto, dicho así («…, ajustada al alto del alzado»)."""
     factor = _factor(exaggeration)
     if fitted:
-        return tr("Vertical exaggeration ×{factor}, so that it can be read", factor=factor)
+        return tr("Vertical exaggeration ×{factor}, fitted to the height of the elevation", factor=factor)
+    if exaggeration == 1.0:
+        return tr("H = V (no vertical exaggeration)")
     return tr("Vertical exaggeration ×{factor}", factor=factor)
 
 
@@ -303,17 +319,23 @@ def _nice(value: float, *, up: bool) -> float:
     return max(candidate for candidate in candidates if candidate <= value * (1.0 + 1e-12))
 
 
-def _fitted_exaggeration(requested: float, z_span: float, z_extent: float, k: float, height: float, readable: float) -> float:
-    """La exageración del alzado (T34): la pedida si el relieve (``z_span`` m, ``z_extent`` con su aire) cabe en ``height`` px y mide
-    ``readable`` px o más con ``k`` px por metro de abscisa; si no cabe, la mayor de la serie 1, 2, 5 × 10ⁿ que cabe; si es ilegible, la
-    menor de la serie que lo hace legible, siempre que quepa."""
-    fits = height / (k * z_extent)
-    if requested > fits:
-        return _nice(fits, up=False)
-    if z_span >= _MIN_STEP_M and requested * k * z_span < readable:
-        legible = _nice(readable / (k * z_span), up=True)
-        return legible if legible <= fits else _nice(fits, up=False)
-    return requested
+def _fitted_exaggeration(z_span: float, z_extent: float, k: float, height: float) -> float:
+    """La exageración «ajustada» (T34 y T42): la mayor de la serie 1, 2, 5 × 10ⁿ con la que el relieve (``z_extent`` m con su aire)
+    cabe en ``height`` px con ``k`` px por metro de abscisa; sin relieve (``z_span`` < 1 cm), H = V."""
+    if z_span < _MIN_STEP_M:
+        return 1.0
+    return _nice(height / (k * z_extent), up=False)
+
+
+def _clip_segments(segments: np.ndarray, low: Sequence[float], high: Sequence[float]) -> np.ndarray:
+    """Los trazos ``segments`` (``(2k, 2)`` px, cada dos filas uno) recortados al rectángulo ``low``–``high`` (T42): lo de fuera no se
+    pinta."""
+    if not len(segments):
+        return segments
+    a, b, keep = _clip_rect(segments[0::2], segments[1::2], np.asarray(low, dtype=np.float64), np.asarray(high, dtype=np.float64))
+    out = np.empty((2 * len(a), 2), dtype=np.float64)
+    out[0::2], out[1::2] = a, b
+    return out[np.repeat(keep, 2)]
 
 
 def _pack_labels(wanted: dict[int, float], row: float, low: float, high: float, shift: float) -> dict[int, float]:
@@ -357,16 +379,18 @@ def _frame(profile: Profile, frame: Sequence[float] | None) -> tuple[float, floa
     return s0, s1, float(finite.min()), float(finite.max()), True
 
 
-def build(profile: Profile, size: Sequence[float], *, measure: Callable[[str], float], exaggeration: float = 1.0,
+def build(profile: Profile, size: Sequence[float], *, measure: Callable[[str], float], exaggeration: float | None = 1.0,
           scale: float = 1.0, insets: Sequence[float] = (0.0, 0.0, 0.0, 0.0),
-          frame: Sequence[float] | None = None, note: str = "") -> Elevation:
+          frame: Sequence[float] | None = None, note: str = "", centre: float | None = None) -> Elevation:
     """El alzado de ``profile`` en una región de ``size`` (ancho, alto) px, sin la parte que tapan otras regiones (``insets``:
     izquierda, abajo, derecha, arriba), a la escala de la interfaz ``scale`` y con la exageración vertical ``exaggeration`` (1:
-    H = V; la que se aplica, en ``mapping.exaggeration``, puede ser otra si el relieve no cabe o no se lee, y entonces se rotula así;
-    T34). ``measure`` da el ancho en px de un texto a esa escala. ``frame`` (``s0, s1, z_bot, z_top``) es el encuadre; sin él, el
-    perfil entero. ``note``, si lo hay, va en la primera fila de la leyenda (el perfil sin guardar de la herramienta, UI-14; T09). Solo usa las abscisas y las cotas del perfil (nunca X ni Y) y no lo modifica. Una exageración, una escala o un
-    encuadre imposibles, ``ValueError``."""
-    requested = e = _positive("la exageración vertical", exaggeration)
+    H = V; ``None``: «ajustada», la que lo encaja en el alto). Se dibuja siempre con ella (``mapping.exaggeration``) y se rotula con
+    ella (T42): si así no cabe en alto, el centro del alzado va a la cota ``centre`` (por defecto, la del medio de sus cotas) dentro de
+    sus cotas (``Elevation.scroll``), lo de fuera se recorta y la leyenda lo dice. ``measure`` da el ancho en px de un texto a esa
+    escala. ``frame`` (``s0, s1, z_bot, z_top``) es el encuadre; sin él, el perfil entero. ``note``, si lo hay, va en la primera fila
+    de la leyenda (el perfil sin guardar de la herramienta, UI-14; T09). Solo usa las abscisas y las cotas del perfil (nunca X ni Y) y
+    no lo modifica. Una exageración, una escala o un encuadre imposibles, ``ValueError``."""
+    requested = None if exaggeration is None else _positive("la exageración vertical", exaggeration)
     scale = _positive("la escala de la interfaz", scale)
     width, height = float(size[0]), float(size[1])
     inner = (float(insets[0]), float(insets[1]), width - float(insets[2]), height - float(insets[3]))
@@ -377,29 +401,15 @@ def build(profile: Profile, size: Sequence[float], *, measure: Callable[[str], f
     colors = tuple(_rgba(PALETTE[index % len(PALETTE)]) for index in range(len(names)))
     strokes = tuple(STROKES[index % len(STROKES)] for index in range(len(names)))
 
-    # La leyenda, arriba (T34): las cabeceras (la nota y la exageración), una fila cada una, y las superficies plegadas en columnas
-    # a la derecha del título de las cotas, en LEGEND_SHARE del alto como mucho; lo que no quepa, resumido en «… y N más».
+    # Lo que mide la leyenda: la muestra del trazo, los huecos y el sitio a la derecha del título de las cotas.
     sample, gap = SAMPLE_PX * scale, LABEL_GAP_PX * scale
     column_gap = 2.0 * gap
     inner_w, inner_h = inner[2] - inner[0], inner[3] - inner[1]
-    head_rows = 2 if note else 1
     legend_x0, legend_x1 = inner[0] + 3.0 * pad + measure(tr("Elevation")), inner[2] - pad
     room = max(legend_x1 - legend_x0, 1.0)
-    shown, more = len(names), ""
-    column_w, columns, legend_rows = 0.0, 1, 0
-    if names:
-        column_w = max(sample + gap + measure(name) for name in names)
-        columns = max(1, min(len(names), int((room + column_gap) // (column_w + column_gap))))
-        most = max(1, int(LEGEND_SHARE * inner_h // row) - head_rows)
-        if math.ceil(len(names) / columns) > most:
-            shown = max(columns * most - 1, 0)
-            more = tr("… and {count} more", count=len(names) - shown)
-            column_w = max(column_w, measure(more))
-        legend_rows = math.ceil((shown + (1 if more else 0)) / columns)
-    legend_h = (head_rows + legend_rows) * row
 
-    # Los márgenes: la leyenda y el título de las cotas arriba; las abscisas y su título abajo; las cotas a la izquierda; los nombres
-    # de las superficies a la derecha (LABELS_SHARE del ancho como mucho: el nombre que no quepa, solo en la leyenda).
+    # Los márgenes que no dependen de la leyenda: las abscisas y su título abajo; las cotas a la izquierda; los nombres de las
+    # superficies a la derecha (LABELS_SHARE del ancho como mucho: el nombre que no quepa, solo en la leyenda).
     z_span = max(z_top - z_bot, 0.0)
     z_lo, z_hi = z_bot - z_span - 1.0, z_top + z_span + 1.0
     left = (max(measure(magnitudes.format("length", value)) for value in (z_lo, z_hi)) + tick + 2.0 * pad
@@ -407,21 +417,51 @@ def build(profile: Profile, size: Sequence[float], *, measure: Callable[[str], f
     label_room = min(max((measure(name) for name in names), default=0.0), LABELS_SHARE * inner_w)
     right = label_room + gap + pad if names else pad
     bottom = tick + 2.0 * row + pad
-    top = max(legend_h, row) + 2.0 * pad
-    px0, py0 = inner[0] + left, inner[1] + bottom
-    px1, py1 = max(inner[2] - right, px0 + 1.0), max(inner[3] - top, py0 + 1.0)
+    margin = Z_PAD * max(z_span, 1.0)
+    z_extent = z_span + 2.0 * margin
+    hint = tr("It does not fit in height: Shift+Wheel or Ctrl+Wheel moves it")
+
+    # La leyenda, arriba (T34): las cabeceras (la nota, la exageración y, si el perfil no cabe en alto, cómo se desplaza; T42), una fila
+    # cada una, y las superficies plegadas en columnas a la derecha del título de las cotas, en LEGEND_SHARE del alto como mucho; lo que
+    # no quepa, resumido en «… y N más». El encuadre (T34): la abscisa, de s0 a s1 a todo lo ancho (con un margen de píxeles, nunca
+    # abscisas fuera del perfil); el sobrante, en vertical. La exageración, la elegida (T42) o, «ajustada», la que lo encaja en el alto.
+    # Si con ella no cabe, la fila que lo dice quita alto a las curvas: se vuelve a repartir con ella (sigue sin caber).
+    for extra in (0, 1):
+        head_rows = (2 if note else 1) + extra
+        shown, more = len(names), ""
+        column_w, columns, legend_rows = 0.0, 1, 0
+        if names:
+            column_w = max(sample + gap + measure(name) for name in names)
+            columns = max(1, min(len(names), int((room + column_gap) // (column_w + column_gap))))
+            most = max(1, int(LEGEND_SHARE * inner_h // row) - head_rows)
+            if math.ceil(len(names) / columns) > most:
+                shown = max(columns * most - 1, 0)
+                more = tr("… and {count} more", count=len(names) - shown)
+                column_w = max(column_w, measure(more))
+            legend_rows = math.ceil((shown + (1 if more else 0)) / columns)
+        legend_h = (head_rows + legend_rows) * row
+        top = max(legend_h, row) + 2.0 * pad
+        px0, py0 = inner[0] + left, inner[1] + bottom
+        px1, py1 = max(inner[2] - right, px0 + 1.0), max(inner[3] - top, py0 + 1.0)
+        k = max(px1 - px0 - 2.0 * pad, 1.0) / (s1 - s0)
+        if requested is not None:
+            e = requested
+        else:
+            e = _fitted_exaggeration(z_span, z_extent, k, py1 - py0) if has_data else 1.0
+        clipped = has_data and z_extent * k * e > (py1 - py0) * (1.0 + 1e-12)
+        if not clipped or extra:
+            break
     plot = (px0, py0, px1, py1)
 
-    # El encuadre (T34): la abscisa, de s0 a s1 a todo lo ancho (con un margen de píxeles, nunca abscisas fuera del perfil); con la
-    # exageración, el sobrante se reparte en vertical, con algo de aire arriba y abajo. Si el relieve no cabe o no se lee, la
-    # exageración que lo arregla (_fitted_exaggeration), rotulada y solo en la vista (D-9: el perfil no cambia).
-    margin = Z_PAD * max(z_span, 1.0)
-    k = max(px1 - px0 - 2.0 * pad, 1.0) / (s1 - s0)
-    if has_data:
-        e = _fitted_exaggeration(requested, z_span, z_span + 2.0 * margin, k, py1 - py0, READABLE_PX * scale)
-    mapping = Mapping(s0, (z_bot + z_top) / 2.0 if has_data else 0.0, px0 + pad, (py0 + py1) / 2.0, k, e)
-    exaggeration_text = _exaggeration_text(e, e != requested)
-    heads = (note, exaggeration_text) if note else (exaggeration_text,)
+    middle = (z_bot + z_top) / 2.0 if has_data else 0.0
+    limits = None
+    if clipped:  # el centro, en la cota pedida, sin pasar de la más baja ni de la más alta con su aire (T42)
+        half = (py1 - py0) / 2.0 / (k * e)
+        limits = (z_bot - margin + half, z_top + margin - half)
+        middle = min(max(middle if centre is None or not math.isfinite(centre) else float(centre), limits[0]), limits[1])
+    mapping = Mapping(s0, middle, px0 + pad, (py0 + py1) / 2.0, k, e)
+    exaggeration_text = _exaggeration_text(e, requested is None)
+    heads = tuple(text for text in (note, exaggeration_text, hint if clipped else "") if text)
     _vis_s0, vis_z0 = mapping.from_px(px0, py0)
     _vis_s1, vis_z1 = mapping.from_px(px1, py1)
 
@@ -474,9 +514,11 @@ def build(profile: Profile, size: Sequence[float], *, measure: Callable[[str], f
     texts.append(Text(inner[0] + pad, inner[3] - pad - row + baseline, title, TEXT_COLOR))
     items.extend(texts)
 
-    # Las superficies: sus tramos con dato (un hueco parte la línea), su trazo y su nombre al final.
+    # Las superficies: sus tramos con dato (un hueco parte la línea), su trazo y su nombre al final. Si el perfil no cabe en alto, lo
+    # que se pinta se recorta al rectángulo de las curvas (T42).
     s = np.asarray(profile.stations.s, dtype=np.float64)
     runs_by: list[tuple[np.ndarray, ...]] = []
+    painted_by: list[np.ndarray] = []
     for row_index in range(len(names)):
         z = np.asarray(profile.z[row_index], dtype=np.float64)
         runs = []
@@ -489,14 +531,22 @@ def build(profile: Profile, size: Sequence[float], *, measure: Callable[[str], f
         segments = [dash_segments(run, dashes) for run in runs]
         segments = [piece for piece in segments if len(piece)]
         if segments:
-            items.append(Lines(np.vstack(segments), colors[row_index], CURVE_PX * scale))
+            painted = np.vstack(segments)
         elif len(runs):  # una sola estación con cota: una marca corta, para que se vea
             point = runs[0][0]
-            items.append(Lines(np.array([point - (tick, 0.0), point + (tick, 0.0)]), colors[row_index], CURVE_PX * scale))
+            painted = np.array([point - (tick, 0.0), point + (tick, 0.0)], dtype=np.float64)
+        else:
+            painted = np.empty((0, 2), dtype=np.float64)
+        if clipped:
+            painted = _clip_segments(painted, (px0, py0), (px1, py1))
+        painted_by.append(painted)
+        if len(painted):
+            items.append(Lines(painted, colors[row_index], CURVE_PX * scale))
     # Los rótulos al final de las líneas (T34): a la altura de su final, separados una fila, dentro del alto de las curvas y a
-    # LABEL_SHIFT_ROWS filas de su final como mucho; el que no quepa (o sea más ancho que su margen), solo en la leyenda.
+    # LABEL_SHIFT_ROWS filas de su final como mucho; el que no quepa (o sea más ancho que su margen, o su final no se vea), solo en la
+    # leyenda.
     wanted = {index: float(runs[-1][-1][1]) - font * 0.35 for index, runs in enumerate(runs_by)
-              if runs and measure(names[index]) <= label_room + 1e-9}
+              if runs and measure(names[index]) <= label_room + 1e-9 and py0 <= float(runs[-1][-1][1]) <= py1}
     placed = _pack_labels(wanted, row, py0, py1 - font, LABEL_SHIFT_ROWS * row)
     curves: list[Curve] = []
     for index, name in enumerate(names):
@@ -505,7 +555,7 @@ def build(profile: Profile, size: Sequence[float], *, measure: Callable[[str], f
         if index in placed:
             label = Text(float(runs[-1][-1][0]) + gap, placed[index], name, colors[index])
             items.append(label)
-        curves.append(Curve(name, strokes[index], colors[index], runs, label))
+        curves.append(Curve(name, strokes[index], colors[index], runs, label, painted_by[index]))
     if not has_data:
         note = tr("No data")
         items.append(Text((px0 + px1 - measure(note)) / 2.0, (py0 + py1) / 2.0, note, TEXT_COLOR))
@@ -530,7 +580,7 @@ def build(profile: Profile, size: Sequence[float], *, measure: Callable[[str], f
         piece = dash_segments(np.array([(x, middle), (x + sample, middle)], dtype=np.float64), dashes)
         items.append(Lines(piece, colors[slot], CURVE_PX * scale))
         items.append(Text(x + sample + gap, low + baseline, names[slot], TEXT_COLOR))
-    return Elevation(mapping, plot, tuple(curves), tuple(chainage), tuple(elevation), tuple(items))
+    return Elevation(mapping, plot, tuple(curves), tuple(chainage), tuple(elevation), tuple(items), limits)
 
 
 # --- El cursor (pura; T10, RF-028-11) ---------------------------------------------------------------------------------------
@@ -572,6 +622,8 @@ def cursor_items(elevation: Elevation, found: Probe, *, measure: Callable[[str],
     for curve, z in zip(elevation.curves, found.z, strict=True):
         if math.isfinite(z):
             y = float(elevation.mapping.to_px(found.s, z)[1])
+            if not bottom <= y <= top:  # fuera de lo que se ve del alzado que no cabe en alto (T42)
+                continue
             cross = np.array([(at - tick, y), (at + tick, y), (at, y - tick), (at, y + tick)], dtype=np.float64)
             items.append(Lines(cross, curve.color, CURVE_PX * scale))
     texts = cursor_texts(found)
@@ -672,7 +724,8 @@ class _State:
         self.handle: Any = None
         self.profile: Profile | None = None
         self.area = 0
-        self.exaggeration = 1.0
+        self.exaggeration: float | None = 1.0
+        self.centre: float | None = None
         self.frame: tuple[float, ...] | None = None
         self.note = ""
         self.serial = 0
@@ -727,12 +780,17 @@ def _redraw(pointer: int) -> None:
                 area.tag_redraw()
 
 
-def show(profile: Profile, area: Any, *, exaggeration: float = 1.0, frame: Sequence[float] | None = None, note: str = "") -> None:
+def show(profile: Profile, area: Any, *, exaggeration: float | None = 1.0, frame: Sequence[float] | None = None,
+         note: str = "") -> None:
     """Dibuja el alzado de ``profile`` en ``area`` (una Vista 3D: la segunda de «Diseño y perfil») con la exageración vertical
-    ``exaggeration``, el encuadre ``frame`` (por defecto, el perfil entero) y ``note`` en la leyenda (:func:`build`); sustituye al
-    que hubiera. Pone el manejador si no estaba. Una exageración que no es positiva y finita, ``ValueError`` sin cambiar nada."""
-    e = _positive("la exageración vertical", exaggeration)
+    ``exaggeration`` (``None``: «ajustada»), el encuadre ``frame`` (por defecto, el perfil entero) y ``note`` en la leyenda
+    (:func:`build`); sustituye al que hubiera. Con el mismo perfil, el alzado sigue centrado en la cota a la que se desplazó
+    (:func:`scroll`); con otro, en el medio de sus cotas (T42). Pone el manejador si no estaba. Una exageración que no es positiva y
+    finita, ``ValueError`` sin cambiar nada."""
+    e = None if exaggeration is None else _positive("la exageración vertical", exaggeration)
     framed = None if frame is None else tuple(float(value) for value in frame)
+    if profile is not _STATE.profile:
+        _STATE.centre = None
     _STATE.profile, _STATE.area, _STATE.exaggeration, _STATE.frame = profile, int(area.as_pointer()), e, framed
     _STATE.note = str(note)
     _STATE.serial += 1
@@ -749,7 +807,7 @@ def hide() -> None:
         bpy.types.SpaceView3D.draw_handler_remove(handle, "WINDOW")
     pointer = _STATE.area
     _STATE.profile, _STATE.area, _STATE.frame, _STATE.key, _STATE.built, _STATE.note = None, 0, None, None, None, ""
-    _STATE.cursor = None
+    _STATE.cursor, _STATE.centre = None, None
     if handle is not None and pointer:
         try:
             _redraw(pointer)
@@ -768,11 +826,11 @@ def paint_region(area: Any, region: Any, *, scale: float) -> Elevation | None:
     others = [(other.x, other.y, other.width, other.height) for other in getattr(area, "regions", ())
               if other.type != "WINDOW" and other.width > 1 and other.height > 1]
     insets = overlap_insets((region.x, region.y, region.width, region.height), others)
-    key = (_STATE.serial, size, float(scale), insets, language())
+    key = (_STATE.serial, size, float(scale), insets, language(), _STATE.centre)
     if _STATE.key != key or _STATE.built is None:
         blf.size(FONT_ID, FONT_PX * scale)
         _STATE.built = build(profile, size, measure=_measure, exaggeration=_STATE.exaggeration, scale=scale, insets=insets,
-                             frame=_STATE.frame, note=_STATE.note)
+                             frame=_STATE.frame, note=_STATE.note, centre=_STATE.centre)
         _STATE.key = key
     items: tuple[Any, ...] = _STATE.built.items
     if _STATE.cursor is not None:
@@ -780,6 +838,27 @@ def paint_region(area: Any, region: Any, *, scale: float) -> Elevation | None:
         items = items + cursor_items(_STATE.built, _STATE.cursor, measure=_measure, scale=scale)
     dh_overlay.paint(items, size, scale=scale)
     return _STATE.built
+
+
+def scroll(steps: int) -> bool:
+    """Sube (``steps`` > 0) o baja el alzado que no cabe en alto con su exageración, :data:`SCROLL_SHARE` de las cotas que se ven por
+    paso, sin pasar de su cota más alta ni de la más baja (``Elevation.scroll``; T42: Mayús+rueda o Ctrl+rueda sobre el alzado). Solo
+    la vista: el perfil no cambia. Si se movió; sin alzado construido, si cabe o ya está en su límite, ``False`` y nada."""
+    built = _STATE.built
+    if _STATE.profile is None or built is None or built.scroll is None or not steps:
+        return False
+    low, high = built.scroll
+    left, bottom, _right, top = built.plot
+    seen = float(built.mapping.from_px(left, top)[1]) - float(built.mapping.from_px(left, bottom)[1])
+    # Desde la cota pedida por el paso anterior (puede no haberse redibujado aún: dos pasos seguidos suman) o, sin ella, la del centro.
+    current = built.mapping.zc if _STATE.centre is None else min(max(_STATE.centre, low), high)
+    wanted = min(max(current + int(steps) * SCROLL_SHARE * seen, low), high)
+    if abs(wanted - current) <= 1e-9 * max(1.0, abs(wanted)):
+        return False
+    _STATE.centre = wanted
+    if _STATE.area:
+        _redraw(_STATE.area)
+    return True
 
 
 def _draw() -> None:

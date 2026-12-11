@@ -35,6 +35,9 @@ prueba**, inventados.
 - RF-028-14, UI-07, UI-13, UI-18, UI-28 (j; T40): «Área entre dos superficies del perfil…» (y la tecla ``A``) en gris con su motivo sin perfil
   o con una sola superficie; con dos, el área por encima y por debajo de la primera, bit a bit la de ``gis.profiles.area_between``, en m²
   con coma; sin textos cortados, con la barra de estado entera en 1920 px, y sin escribir nada en el proyecto.
+- RF-028-09, UI-02, UI-05 (k; T42): con el alzado a ×10 sin caber en alto, Mayús+rueda y Ctrl+rueda sobre el alzado lo desplazan en
+  vertical (la rueda hacia arriba, hacia cotas más altas) sin que pasen a Blender; fuera del alzado, sin modificador o con los dos, la
+  rueda sigue siendo de Blender. La barra de estado con «ajustada» cabe en 1920 px. Nada se escribe en el proyecto.
 
 Se ejecuta con ``tools/run_blender_tests.py``.
 """
@@ -689,6 +692,58 @@ class ProfileToolTest(unittest.TestCase):
             tool.modal(self.context, press("V"))  # la barra de estado con todas sus teclas, la más larga: cabe en 1920 px (UI-28)
             for scale in dh.SCALES:
                 with self.subTest(idioma=language, escala=scale, barra=self.status[-1]):
+                    self.assertLessEqual(labels.label_px(self.status[-1], scale=scale) * scale, STATUS_BAR_PX)
+        self.i18n.set_language("es")
+        tool.modal(self.context, press("ESC"))
+        self.assertEqual(self.project_print(), before)
+
+
+    def test_k_the_wheel_moves_the_elevation_up_and_down(self) -> None:
+        """RF-028-09, UI-02, UI-05 (T42, hallazgo 2 del H3): con el perfil a ×10 en un alzado bajo (no cabe en alto), Mayús+rueda y
+        Ctrl+rueda con el ratón sobre el alzado lo desplazan en vertical (hacia arriba, cotas más altas) y no pasan a Blender; fuera del
+        alzado, la rueda sola o con Ctrl y Mayús a la vez (girar la vista en Blender) pasan. La barra de estado con «ajustada» cabe en
+        1920 px a las tres escalas en los dos idiomas. Nada se escribe en el proyecto."""
+        labels, dh = _module("bl.ui.labels"), importlib.import_module("tests.support.dialog_height")
+        before = self.project_print()
+        tool = self.start()
+        self.click(tool, (-70.0, -60.0), (40.0, -60.0), (40.0, 50.0))
+        for _ in range(3):
+            tool.modal(self.context, press("V"))
+        self.assertEqual(self.drawn._STATE.exaggeration, 10.0)
+        region = SimpleNamespace(type="WINDOW", x=0, y=0, width=1200, height=200)
+        self.area.regions = (region,)
+        first, _items = self.painted(region)
+        self.assertIsNotNone(first.scroll)
+
+        def wheel(kind: str, *, outside: bool = False, **keys: bool) -> set[str]:
+            event = SimpleNamespace(type=kind, value="PRESS", mouse_x=5000 if outside else 10, mouse_y=10, at=None, **keys)
+            return tool.modal(self.context, event)
+
+        self.assertEqual(wheel("WHEELUPMOUSE", ctrl=True), {"RUNNING_MODAL"})
+        up, _items = self.painted(region)
+        self.assertGreater(up.mapping.zc, first.mapping.zc)
+        self.assertEqual(wheel("WHEELDOWNMOUSE", shift=True), {"RUNNING_MODAL"})
+        self.assertEqual(wheel("WHEELDOWNMOUSE", shift=True), {"RUNNING_MODAL"})
+        down, _items = self.painted(region)
+        self.assertLess(down.mapping.zc, first.mapping.zc)
+        for kind, keys, outside in (("WHEELUPMOUSE", {"ctrl": True}, True), ("WHEELUPMOUSE", {}, False),
+                                    ("WHEELUPMOUSE", {"ctrl": True, "shift": True}, False), ("WHEELUPMOUSE", {"ctrl": True, "alt": True}, False)):
+            with self.subTest(rueda=kind, teclas=keys, fuera=outside):
+                self.assertEqual(wheel(kind, outside=outside, **keys), {"PASS_THROUGH"})
+                self.assertEqual(self.painted(region)[0].mapping.zc, down.mapping.zc)
+        self.assertEqual(self.drawn._STATE.exaggeration, 10.0)
+        tool.modal(self.context, press("V"))
+        self.assertIsNone(self.drawn._STATE.exaggeration)  # «ajustada»
+        fitted, _items = self.painted(region)
+        self.assertIsNone(fitted.scroll)
+        self.assertEqual(wheel("WHEELUPMOUSE", ctrl=True), {"RUNNING_MODAL"})  # sobre el alzado, aunque quepa: no va a la vista oculta
+        self.assertEqual(self.painted(region)[0].mapping.zc, fitted.mapping.zc)
+        for language in ("es", "en"):
+            self.i18n.set_language(language)
+            tool._status(self.context)
+            for scale in dh.SCALES:
+                with self.subTest(idioma=language, escala=scale, barra=self.status[-1]):
+                    self.assertIn("(ajustada)" if language == "es" else "(fitted)", self.status[-1])
                     self.assertLessEqual(labels.label_px(self.status[-1], scale=scale) * scale, STATUS_BAR_PX)
         self.i18n.set_language("es")
         tool.modal(self.context, press("ESC"))

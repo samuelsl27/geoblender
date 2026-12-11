@@ -25,9 +25,10 @@ RF-028-10, RF-028-11, RF-028-25; plan 028 §5.5, P-1, P-2 y P-3; UI-04, UI-07, U
   se quitan al salir del alzado, al cambiar la traza y al cerrar, y **nunca** entran en el perfil, en lo guardado ni en lo exportado
   (RF-028-11): la orden solo pasa el píxel; la abscisa y las cotas son del dominio.
 - **La vista del alzado** (spec 028, T40; RF-028-09, RF-028-14), con la herramienta y con un perfil guardado abierto, sin modificadores:
-  **``V``** recorre la exageración vertical (H = V, ×2, ×5, ×10; ``bl.draw.profile.EXAGGERATIONS``), que la barra de estado dice y el
-  alzado rotula; si con ella el perfil no cabe o no se lee, manda el encuadre de la T34. Solo la vista (D-9): ni el perfil ni lo guardado
-  o exportado la llevan. **``A``** abre «Área entre dos superficies del perfil…» (:class:`GEOBLENDER_OT_gis_profile_area`, también en
+  **``V``** recorre la exageración vertical (H = V, ×2, ×5, ×10 y «ajustada»; ``bl.draw.profile.EXAGGERATIONS``), que la barra de estado
+  dice y el alzado aplica y rotula siempre (T42); si con ella el perfil no cabe en alto, **Mayús+rueda o Ctrl+rueda** sobre el alzado lo
+  sube y lo baja (``bl.draw.profile.scroll``; la rueda con un modificador, como el desplazamiento vertical de Blender, y la que ya pedía la
+  T42). Solo la vista (D-9): ni el perfil ni lo guardado o exportado la llevan. **``A``** abre «Área entre dos superficies del perfil…» (:class:`GEOBLENDER_OT_gis_profile_area`, también en
   Topografía ▸ Perfiles): la segunda superficie por encima y por debajo de la primera, con ``gis.profiles.area_between`` (CALCULADO, m² con
   coma); sin perfil o con una sola superficie, en gris con su motivo (:func:`area_unavailable`). No escribe nada.
 - **Nada se escribe en el proyecto** (RF-028-10, UI-18): la traza dibujada no es una capa (P-3) y guardar es «Guardar perfil» (T11).
@@ -130,7 +131,12 @@ MOVE_KEYS = ("MOUSEMOVE", "INBETWEEN_MOUSEMOVE")
 EXAGGERATION_KEYS = ("V",)
 AREA_KEYS = ("A",)
 """Las de la vista del alzado (spec 028, T40), sin modificadores y también con un perfil guardado abierto: ``V`` recorre la exageración
-vertical (H = V, ×2, ×5, ×10; RF-028-09, D-9) y ``A`` abre el área entre dos superficies (RF-028-14), como la ``A`` de «Medir»."""
+vertical (H = V, ×2, ×5, ×10 y «ajustada»; RF-028-09, D-9) y ``A`` abre el área entre dos superficies (RF-028-14), como la ``A`` de «Medir»."""
+SCROLL_KEYS = {"WHEELUPMOUSE": 1, "WHEELDOWNMOUSE": -1}
+"""La rueda sobre el alzado que no cabe en alto, con Mayús o con Ctrl (uno solo): lo sube (hacia cotas más altas) o lo baja (spec 028,
+T42). En la Vista 3D de Blender Mayús+rueda desplaza en vertical y Ctrl+rueda en horizontal: el alzado no tiene desplazamiento horizontal
+(la abscisa va siempre de 0 a la longitud), así que los dos lo suben y lo bajan; solo sobre el alzado, cuya escena no se ve. Con los dos
+a la vez (girar la vista) o con Alt (orbitar), la rueda sigue siendo de Blender."""
 AREA_COMMAND = "geoblender.gis_profile_area"
 """«Área entre dos superficies del perfil…» (T40; Topografía ▸ Perfiles y la tecla ``A`` del alzado)."""
 PICK_PX = 12.0
@@ -473,7 +479,7 @@ def surface_detail(surface: ProfileSurface) -> str:
     return tr("{version} · {status}", version=version, status=status)
 
 
-def view_keys_text(exaggeration: float, surfaces: int) -> str:
+def view_keys_text(exaggeration: float | None, surfaces: int) -> str:
     """Las teclas de la vista del alzado en la barra de estado (spec 028, T40; RF-028-09, RF-028-14; UI-32): ``V`` y la exageración
     elegida («V: exageración (H = V)») y, si el perfil tiene dos superficies o más, ``A`` para el área entre dos de ellas."""
     from ..draw import profile as drawn
@@ -793,7 +799,7 @@ class _ProfileModal:
         self._text = ""
         self._text_on: Any = None
         self._window = getattr(context, "window", None)
-        self._exaggeration = 1.0  # H = V al abrir la herramienta o un perfil (RF-028-09; T40)
+        self._exaggeration: float | None = 1.0  # H = V al abrir la herramienta o un perfil (RF-028-09; T40); None, «ajustada» (T42)
         self._target, self._previous = open_layout(context)
         self._arrived = False
         self._hook = self._abort
@@ -819,6 +825,11 @@ class _ProfileModal:
             return {"PASS_THROUGH"}
         if kind in CANCEL_KEYS:
             return self._cancel(context, restore=True)
+        if self._profile is not None and kind in SCROLL_KEYS and _scrolls(event) and elevation_point(context, event, self._area) is not None:
+            from ..draw import profile as drawn  # T42: el alzado, arriba y abajo; también con un perfil guardado abierto
+
+            drawn.scroll(SCROLL_KEYS[kind])
+            return {"RUNNING_MODAL"}
         if self._profile is not None and kind in EXAGGERATION_KEYS + AREA_KEYS and not _modified(event):
             if kind in EXAGGERATION_KEYS:  # la vista del alzado (T40): también con un perfil guardado abierto
                 self._exaggerate(context)
@@ -905,9 +916,9 @@ class _ProfileModal:
         drawn.show(self._profile, self._area, exaggeration=self._exaggeration, note=self._note())
 
     def _exaggerate(self, context: Any) -> None:
-        """``V`` (T40; RF-028-09, D-9): la exageración vertical siguiente de ``bl.draw.profile.EXAGGERATIONS`` (H = V, ×2, ×5, ×10 y otra
-        vez H = V), solo en la vista: el perfil, la traza y lo guardado no cambian. Si con ella el perfil no cabe o no se lee, el alzado
-        aplica la del encuadre de la T34 y lo rotula."""
+        """``V`` (T40; RF-028-09, D-9): la exageración vertical siguiente de ``bl.draw.profile.EXAGGERATIONS`` (H = V, ×2, ×5, ×10,
+        «ajustada» y otra vez H = V), solo en la vista: el perfil, la traza y lo guardado no cambian. El alzado la aplica y la rotula
+        siempre; si con ella no cabe en alto, sigue en la cota que se miraba y se desplaza con la rueda (T42)."""
         from ..draw import profile as drawn
 
         self._exaggeration = drawn.next_exaggeration(self._exaggeration)
@@ -2130,6 +2141,14 @@ class GEOBLENDER_OT_gis_open_saved_profile(_ProfileModal, bpy.types.Operator):
 
 
 # --- El área entre dos superficies del perfil abierto (spec 028, T40; RF-028-14, P3) ------------------------------------------------------
+
+
+def _scrolls(event: Any) -> bool:
+    """Si ``event`` (la rueda) lleva Mayús o Ctrl, uno solo y sin Alt ni la tecla del sistema: el desplazamiento vertical del alzado
+    (:data:`SCROLL_KEYS`; T42)."""
+    shift, ctrl = bool(getattr(event, "shift", False)), bool(getattr(event, "ctrl", False))
+    others = any(bool(getattr(event, name, False)) for name in ("alt", "oskey"))
+    return shift != ctrl and not others
 
 
 def _modified(event: Any) -> bool:
