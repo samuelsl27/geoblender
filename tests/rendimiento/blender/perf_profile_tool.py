@@ -159,6 +159,9 @@ class ProfileToolSpeedTest(unittest.TestCase):
         context = SimpleNamespace(**{**vars(self.context), "window_manager": SimpleNamespace(
             modal_handler_add=lambda op: None, invoke_props_dialog=lambda op, **options: {"RUNNING_MODAL"})})
         self.assertEqual(tool.invoke(context, None), {"RUNNING_MODAL"})
+        # Sin versión activa y con tres rejillas del proyecto, el terreno no se distingue y ninguna sale marcada (T33): se marcan las tres.
+        for row in tool.surfaces:
+            row.use = True
         self.assertEqual(tool.execute(self.context), {"RUNNING_MODAL"})
         return tool
 
