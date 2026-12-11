@@ -1918,6 +1918,10 @@ def stale_state_017() -> tuple[str, ...]:
 # lo dice con sus propias frases (como la fila de la 016 cuando se cerró).
 CLOSED_017 = "**cerrada** por Samuel el 22/11/2026 («Sí, por defecto»; spec 0.4), en `main` y **publicada** el 22/11/2026 (código `9db77b0`)"
 CLOSED_017_INDEX = ("**Cerrada** (22/11/2026, por Samuel: «Sí, por defecto»; spec 0.4)", "**cerrada y publicada** el mismo día", "`origin/main` = código `9db77b0`")
+# El estado de la 017 en ``AGENTS.md``, en corto (tope de 16.384 bytes, AGT-02; desde el cierre de la 028, el 11/12/2026), y dónde empieza y acaba su frase.
+AGENTS_STATE_017 = "con las tareas T01 a T52 hechas; abierto: CE-017-10 sin ejecutar con los datos originales"
+AGENTS_017_FROM = "la 017, pistas y rampas, R-40, "
+AGENTS_017_TO = "; la 018, corta por bancos"
 # Lo que decían esos cinco sitios hasta la T46b y ya no (con la T47 y el H3 por hacer, y la T36 y las anteriores como «por hacer»).
 STALE_STATE_017 = ("T01 a T35b", "por hacer **la T35b**", "T01 a T35 hechas",
                    "con las tareas T01 a T46b hechas", "por hacer la T47")
@@ -2690,12 +2694,14 @@ class RoadsStateDocTest(unittest.TestCase):
         agents = one_line(docs.read("AGENTS.md"))
         assert self.index_row is not None and self.roadmap_row is not None
         start = des.index("\n| 017-des-pistas-y-rampas ") + 1
+        # De ``AGENTS.md``, solo la frase de la 017: el estado de las demás specs puede decir «sin publicar» (la 028, cerrada el 11/12/2026)
+        clause = agents[agents.index(AGENTS_017_FROM):agents.index(AGENTS_017_TO)]
         places = {"des.md (cabecera)": one_line(des[:des.index("## Responsabilidad")]), "des.md (Specs)": one_line(des[start:des.index("\n", start)]),
-                  "specs/README.md": one_line(self.index_row.group(0)), "roadmap.md": one_line(self.roadmap_row.group(0)), "AGENTS.md": agents}
+                  "specs/README.md": one_line(self.index_row.group(0)), "roadmap.md": one_line(self.roadmap_row.group(0)), "AGENTS.md": clause}
         problems = []
         for where, text in places.items():
-            # ``AGENTS.md`` (tope de 16.384 bytes, AGT-02) quitó de su frase «la verificación de lo cambiado, T47 a T49» al publicarse la 022
-            if (state_017().replace("la verificación de lo cambiado, T47 a T49; ", "") if where == "AGENTS.md" else state_017()) not in text:
+            # ``AGENTS.md`` (tope de 16.384 bytes, AGT-02) dice el estado de la 017 en corto desde el cierre de la 028 (:data:`AGENTS_STATE_017`)
+            if (AGENTS_STATE_017 if where == "AGENTS.md" else state_017()) not in text:
                 problems.append(f"{where}: no dice el estado")
             problems += [f"{where}: no dice «{fact}»" for fact in (CLOSED_017_INDEX if where == "specs/README.md" else (CLOSED_017,)) if fact not in text]
             problems += [f"{where}: dice «{stale}»" for stale in (*stale_state_017(), *STALE_OPEN_017) if stale in text]
