@@ -17463,3 +17463,18 @@ es = "Sustituir lo guardado: se pierde su perfil"
 
 ["Replace the saved one: its {count} profiles are lost"]
 es = "Sustituir lo guardado: se pierden sus {count} perfiles"
+
+["PgUp/PgDn: previous/next profile"]
+es = "RePág/AvPág: perfil anterior/siguiente"
+
+["{position} of {count}"]
+es = "{position} de {count}"
+
+["{profile} is the first profile of the series"]
+es = "{profile} es el primer perfil de la serie"
+
+["{profile} is the last profile of the series"]
+es = "{profile} es el último perfil de la serie"
+
+["None of the {count} profiles of the series «{name}» has elevations: the first one, {profile}, is opened"]
+es = "Ninguno de los {count} perfiles de la serie «{name}» tiene cotas: se abre el primero, {profile}"

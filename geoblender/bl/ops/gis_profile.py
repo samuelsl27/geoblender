@@ -47,7 +47,11 @@ RF-028-10, RF-028-11, RF-028-25; plan 028 §5.5, P-1, P-2 y P-3; UI-04, UI-07, U
 - **Los diálogos** (spec 028, T35; UI-34): sus botones son los de Geoblender (:func:`draw_footer`: el suyo y «Cancelar», en el idioma de
   Geoblender, no el «Cancel» de Blender); el de aceptar lanza otra instancia de la orden con lo escrito. Guardar un perfil o crear una serie
   con el nombre de uno guardado en el mismo sitio dice qué se pierde y pide marcar «Sustituir lo guardado» (UI-15, UI-20); al crear una
-  serie, su primer perfil se abre en el alzado (UI-24).
+  serie, su primer perfil **con dato** se abre en el alzado (UI-24; T47: si ninguno tiene, el primero, con su aviso; :func:`opened_section`).
+- **De un perfil a otro de la serie** (spec 028, T47; hallazgo 9 del H3): con un perfil de una serie abierto, **AvPág** pasa al siguiente y
+  **RePág** al anterior (:data:`SERIES_KEYS`), con la exageración elegida y la cota a la que se desplazó el alzado; el rótulo y la barra
+  dicen su PK y «n de N». En el primero y en el último no hacen nada y la barra lo dice hasta la siguiente tecla (UI-11). Un perfil suelto
+  y la herramienta no las captan.
 
 **La serie, la exportación y «Abrir perfil…»** (T12; RF-028-07, RF-028-08, RF-028-12, RF-028-23), las otras tres de Topografía ▸ Perfiles:
 
@@ -139,6 +143,12 @@ SCROLL_KEYS = {"WHEELUPMOUSE": 1, "WHEELDOWNMOUSE": -1}
 T42). En la Vista 3D de Blender Mayús+rueda desplaza en vertical y Ctrl+rueda en horizontal: el alzado no tiene desplazamiento horizontal
 (la abscisa va siempre de 0 a la longitud), así que los dos lo suben y lo bajan; solo sobre el alzado, cuya escena no se ve. Con los dos
 a la vez (girar la vista) o con Alt (orbitar), la rueda sigue siendo de Blender."""
+SERIES_KEYS = {"PAGE_UP": -1, "PAGE_DOWN": 1}
+"""Con un perfil de una serie en el alzado, sin modificadores (spec 028, T47; hallazgo 9 del H3): AvPág pasa al perfil siguiente de la
+serie y RePág al anterior, como las páginas de un documento; en el primero y en el último no hacen nada y la barra de estado lo dice. En la
+Vista 3D de Blender 5.2 RePág y AvPág sueltas no tienen nada (sí con Ctrl, cambiar de espacio de trabajo); Geoblender las tiene en «3D
+View» para las secciones de R-16 (``geo_step_section``, aún provisional), que en «Diseño y perfil» no se usan mientras se mira una serie:
+solo entonces las capta el modal. Con Ctrl, Mayús o Alt, en un perfil suelto y en la herramienta, pasan a Blender (``atajos.md`` §4)."""
 AREA_COMMAND = "geoblender.gis_profile_area"
 """«Área entre dos superficies del perfil…» (T40; Topografía ▸ Perfiles y la tecla ``A`` del alzado)."""
 PICK_PX = 12.0
@@ -540,6 +550,40 @@ def view_keys_text(exaggeration: float | None, surfaces: int) -> str:
     return " · ".join(parts)
 
 
+def series_keys_text() -> str:
+    """Las teclas para pasar de un perfil a otro de una serie en la barra de estado (spec 028, T47; UI-32)."""
+    return tr("PgUp/PgDn: previous/next profile")
+
+
+def series_position_text(position: int, count: int) -> str:
+    """«2 de 12»: el lugar del perfil abierto en su serie (desde 1; T47)."""
+    return tr("{position} of {count}", position=int(position), count=int(count))
+
+
+def series_end_text(section_name: str, *, last: bool) -> str:
+    """Lo que dice la barra de estado si RePág o AvPág no tienen adónde ir (T47; UI-13): el perfil abierto es el primero o el último. La
+    serie no se nombra: va justo después, con el perfil y su «n de N», y así el aviso cabe con cualquier nombre."""
+    if last:
+        return tr("{profile} is the last profile of the series", profile=section_name)
+    return tr("{profile} is the first profile of the series", profile=section_name)
+
+
+def _has_data(profile: Any) -> bool:
+    """Si alguna superficie del perfil tiene cota en alguna estación (si no, el alzado dice «Sin dato»)."""
+    return bool(np.isfinite(np.asarray(profile.z, dtype=np.float64)).any())
+
+
+def opened_section(stored: Any) -> tuple[int, str]:
+    """El perfil de la serie ``stored`` que se abre al crearla (spec 028, T47; hallazgo 9 del H3; UI-24): el primero **con dato** (su
+    ``index``) y ``''``; si ninguno tiene, el primero y el aviso que lo dice."""
+    for section in stored.sections:
+        if _has_data(section.profile):
+            return int(section.index), ""
+    first = stored.sections[0]
+    return int(first.index), tr("None of the {count} profiles of the series «{name}» has elevations: the first one, {profile}, is opened",
+                                count=len(stored.sections), name=stored.name, profile=first.name)
+
+
 def status_text(count: int, length_m: float | None, *, source: str = "", notice: str = "", view: str = "") -> str:
     """El texto de la barra de estado mientras se dibuja (UI-14, UI-32): lo último que pasó, el perfil provisional con sus vértices y
     su longitud, la línea de la que sale, las teclas y las de la vista del alzado (``view``, :func:`view_keys_text`; T40)."""
@@ -856,6 +900,9 @@ class _ProfileModal:
         self._saved_text = ""
         self._stale = ""
         self._notice = ""
+        self._series: Any = None  # la serie guardada abierta (T47): RePág y AvPág recorren sus perfiles
+        self._position = 0
+        self._passing = False  # el aviso de un extremo de la serie en la barra: se quita con la siguiente tecla (UI-11)
         self._ended = False
         self._area: Any = None
         self._text = ""
@@ -890,6 +937,12 @@ class _ProfileModal:
             return {"PASS_THROUGH"}
         if kind in CANCEL_KEYS:
             return self._cancel(context, restore=True)
+        if self._passing:  # el aviso de un extremo de la serie dura hasta la siguiente tecla (UI-11)
+            self._passing = False
+            self._status(context)
+        if self._series is not None and kind in SERIES_KEYS and not _modified(event):
+            self._turn(context, SERIES_KEYS[kind])
+            return {"RUNNING_MODAL"}
         if self._profile is not None and kind in SCROLL_KEYS and _scrolls(event) and elevation_point(context, event, self._area) is not None:
             from ..draw import profile as drawn  # T42: el alzado, arriba y abajo; también con un perfil guardado abierto
 
@@ -976,16 +1029,23 @@ class _ProfileModal:
         if self._saved is None:
             return tr("Provisional profile (not saved)")
         name = tr("Saved profile «{name}»", name=self._saved[0])
-        return f"{name} · {self._stale}" if self._stale else name
+        return " · ".join(part for part in (name, self._position_text(), self._stale) if part)
 
-    def _show(self) -> None:
-        """El alzado del perfil en su área, con su nota; sin perfil o sin área, ninguno."""
+    def _position_text(self) -> str:
+        """«2 de 12» con un perfil de una serie abierto (T47); si no, nada."""
+        if self._series is None:
+            return ""
+        return series_position_text(self._position + 1, len(self._series.sections))
+
+    def _show(self, *, keep_centre: bool = False) -> None:
+        """El alzado del perfil en su área, con su nota; sin perfil o sin área, ninguno. Con ``keep_centre`` (otro perfil de la misma serie,
+        T47), el alzado sigue en la cota a la que se desplazó (T42), dentro de las del perfil nuevo."""
         if self._profile is None or self._area is None:
             _hide_elevation()
             return
         from ..draw import profile as drawn
 
-        drawn.show(self._profile, self._area, exaggeration=self._exaggeration, note=self._note())
+        drawn.show(self._profile, self._area, exaggeration=self._exaggeration, note=self._note(), keep_centre=keep_centre)
 
     def _exaggerate(self, context: Any) -> None:
         """``V`` (T40; RF-028-09, D-9): la exageración vertical siguiente de ``bl.draw.profile.EXAGGERATIONS`` (H = V, ×2, ×5, ×10,
@@ -1032,13 +1092,15 @@ class _ProfileModal:
         """Las teclas de la vista del alzado (T40), solo con un perfil en el alzado."""
         if self._profile is None:
             return ""
-        return view_keys_text(self._exaggeration, len(self._profile.names))
+        keys = view_keys_text(self._exaggeration, len(self._profile.names))
+        return f"{keys} · {series_keys_text()}" if self._series is not None else keys
 
     def _status(self, context: Any, notice: str = "") -> None:
         if self._saved is None:
             self._text = status_text(len(self._points), self._length(), source=self._source_text, notice=notice, view=self._view_keys())
         else:
-            self._text = saved_status_text(self._saved_text, self._stale, notice=notice, view=self._view_keys())
+            saved = " · ".join(part for part in (self._saved_text, self._position_text()) if part)
+            self._text = saved_status_text(saved, self._stale, notice=notice, view=self._view_keys())
         self._put(context)
         _redraw(context)
 
@@ -1053,9 +1115,17 @@ class _ProfileModal:
         """Enseña el perfil guardado ``stored`` (``gis.profile_store.StoredProfile``; de una serie, su perfil número ``section_index``, el
         primero si no lo tiene) en el alzado y su traza en planta, con su nombre (el de la serie con el PK de su perfil) y, si lo está,
         «Obsoleto» con su causa ``stale`` (RF-028-06, RF-028-09): lo guardado, tal cual (no se recalcula). Desde aquí, ya no se edita (Esc
-        lo cierra). Nada se escribe."""
-        section = next((item for item in stored.sections if item.index == section_index), stored.sections[0])
+        lo cierra). De una serie, RePág y AvPág pasan a sus otros perfiles (:meth:`_turn`; T47). Nada se escribe."""
+        position = next((at for at, item in enumerate(stored.sections) if item.index == section_index), 0)
+        self._show_section(context, stored, position, stale)
+
+    def _show_section(self, context: Any, stored: Any, position: int, stale: str | None, *, keep_centre: bool = False) -> None:
+        """Enseña el perfil número ``position`` (en su orden) de lo guardado ``stored`` (:meth:`view_saved`, :meth:`_turn`); con
+        ``keep_centre``, en la cota a la que se desplazó el alzado (T42, T47)."""
+        section = stored.sections[position]
         shown = str(stored.name) if stored.kind != "series" else f"{stored.name} · {section.name}"
+        self._series = stored if stored.kind == "series" else None
+        self._position = position
         self._editing = False
         self._saved = (shown, str(stored.version_uid))
         self._saved_text = saved_text(SimpleNamespace(name=shown), self._version_code(stored.version_uid))
@@ -1065,9 +1135,22 @@ class _ProfileModal:
         self._profile = section.profile
         CACHE.clear()
         self._mark(None)
-        self._show()
+        self._show(keep_centre=keep_centre)
         self._plan()
         self._status(context)
+
+    def _turn(self, context: Any, delta: int) -> None:
+        """RePág (``delta`` = −1) o AvPág (+1) con un perfil de una serie abierto (spec 028, T47; hallazgo 9 del H3): el anterior o el
+        siguiente de la serie, con la exageración elegida y la cota a la que se desplazó el alzado (T42), su traza en planta y su «n de N».
+        En el primero o el último, nada: la barra de estado lo dice hasta la siguiente tecla (UI-11, UI-13). Solo la vista: nada se escribe."""
+        stored = self._series
+        wanted = self._position + int(delta)
+        if not 0 <= wanted < len(stored.sections):
+            section = stored.sections[self._position]
+            self._status(context, series_end_text(section.name, last=delta > 0))
+            self._passing = True
+            return
+        self._show_section(context, stored, wanted, self._stale, keep_centre=True)
 
     def _version_code(self, version_uid: str) -> str:
         if not version_uid:
@@ -2024,8 +2107,11 @@ class GEOBLENDER_OT_gis_create_profile_series(ProvenanceAwareOperator, bpy.types
         self.report({"INFO"}, tr("Profile series «{name}» saved {where}: 1 profile along «{line}»", name=name, where=where, line=ask.line_name)
                     if count == 1 else tr("Profile series «{name}» saved {where}: {count} profiles along «{line}»", name=name, where=where,
                                           count=count, line=ask.line_name))
-        if stored.sections:  # UI-24: se ve lo creado, su primer perfil en el alzado
-            open_in_elevation(context, name, str(stored.version_uid), int(stored.sections[0].index))
+        if stored.sections:  # UI-24: se ve lo creado, su primer perfil con dato en el alzado (T47); sin ninguno, el primero y el aviso
+            section, notice = opened_section(stored)
+            if notice:
+                self.report({"WARNING"}, notice)
+            open_in_elevation(context, name, str(stored.version_uid), section)
         return {"FINISHED"}
 
 

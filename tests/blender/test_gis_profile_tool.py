@@ -40,6 +40,9 @@ prueba**, inventados.
   rueda sigue siendo de Blender. La barra de estado con «ajustada» cabe en 1920 px. Nada se escribe en el proyecto.
 - UI-28 (l; T43, hallazgo 3 del H3): el área del alzado crece hasta su alto mínimo por la escala subiendo el borde con la planta (la
   orden de Blender, sustituida); a 1,0 no se toca; si Blender no lo deja aún, se intenta en el siguiente evento.
+- UI-05, UI-11, UI-32 (m; T47, hallazgo 9 del H3): con un perfil de una serie en el alzado, AvPág y RePág pasan al siguiente y al anterior,
+  con la exageración elegida y la cota a la que se desplazó; en los extremos no hacen nada y la barra lo dice hasta la siguiente tecla; con
+  modificadores, en un perfil suelto y en la herramienta pasan a Blender. Al crear una serie se abre su primer perfil con dato.
 
 Se ejecuta con ``tools/run_blender_tests.py``.
 """
@@ -137,6 +140,9 @@ class FakeRows(list):
         row = SimpleNamespace(name="", label="", detail="", use=False)
         self.append(row)
         return row
+
+    def clear(self) -> None:
+        del self[:]
 
 
 class ProfileToolTest(unittest.TestCase):
@@ -803,6 +809,132 @@ class ProfileToolTest(unittest.TestCase):
                 running.modal(self.context, press("MOUSEMOVE", value="NOTHING"))
             self.assertEqual(fit.call_count, 3)
             running.modal(self.context, press("ESC"))
+
+    # --- (m) De un perfil a otro de la serie (T47) ----------------------------------------------------------------------------------
+
+    def opener(self, name: str) -> Any:
+        cls = self.tool.GEOBLENDER_OT_gis_open_profile
+        return operator_self(cls, report=lambda kind, text: self.reports.append((next(iter(kind)), text)), bl_idname=cls.bl_idname,
+                             **{**_defaults(cls), "profile_name": name, "version_uid": "", "section": 0})
+
+    def test_m_page_keys_step_through_the_profiles_of_a_series(self) -> None:
+        """UI-05, UI-11, UI-32 (T47, hallazgo 9 del H3): con el primer perfil de una serie de 12 en el alzado, la barra de estado dice
+        «RePág/AvPág: perfil anterior/siguiente» y el rótulo, su PK y «1 de 12»; AvPág abre el 2.º y RePág vuelve al 1.º, con la exageración
+        elegida y la cota a la que se desplazó el alzado (T42). En el primero, RePág, y en el último, AvPág, no hacen nada y la barra lo dice
+        hasta la siguiente tecla (UI-11); la barra más larga cabe en 1920 px a 1,0, 1,25 y 1,5556 en español y en inglés. Con Ctrl (cambiar de
+        espacio de trabajo en Blender), Mayús o Alt (las secciones de Geoblender), en un perfil suelto y en la herramienta, RePág y AvPág
+        pasan a Blender. «Crear la serie» abre su primer perfil **con dato**, no uno «Sin dato» a la entrada del eje; si ninguno tiene,
+        el primero, con su aviso. Ninguna tecla escribe en el proyecto."""
+        store, labels, dh = _module("gis.profile_store"), _module("bl.ui.labels"), importlib.import_module("tests.support.dialog_height")
+        axis = np.asarray(AXIS, dtype=np.float64) + np.asarray(CENTER)
+        store.save_series(self.project, "Serie de doce", [store.SurfaceInput(name, name) for name in self.surfaces], step_m=STEP_M,
+                          start_m=0.0, spacing_m=12.0, left_m=5.0, right_m=5.0, axis=axis)
+        stored = store.read_profile(self.project, "Serie de doce")
+        self.assertEqual(len(stored.sections), 12)
+        before = self.project_print()
+
+        opener = self.opener("Serie de doce")
+        self.assertEqual(opener.execute(self.context), {"RUNNING_MODAL"}, self.reports)
+        self.assertIn("RePág/AvPág: perfil anterior/siguiente", self.status[-1])
+        self.assertIn("1 de 12", self.status[-1])
+        self.assertIn("P-0+000", self.drawn._STATE.note)
+        self.assertIn("1 de 12", self.drawn._STATE.note)
+        for _ in range(2):
+            opener.modal(self.context, press("V"))
+        self.assertEqual(self.drawn._STATE.exaggeration, 5.0)
+        self.drawn._STATE.centre = 401.5  # la cota a la que se desplazó con la rueda (T42)
+
+        self.assertEqual(opener.modal(self.context, press("PAGE_DOWN")), {"RUNNING_MODAL"})
+        self.assertEqual(self.drawn.shown().z.tobytes(), stored.sections[1].profile.z.tobytes())
+        self.assertIn("P-0+012", self.drawn._STATE.note)
+        self.assertIn("2 de 12", self.drawn._STATE.note)
+        self.assertIn("2 de 12", self.status[-1])
+        self.assertEqual((self.drawn._STATE.exaggeration, self.drawn._STATE.centre), (5.0, 401.5))
+        self.assertEqual(opener.modal(self.context, press("PAGE_UP")), {"RUNNING_MODAL"})
+        self.assertEqual(self.drawn.shown().z.tobytes(), stored.sections[0].profile.z.tobytes())
+        self.assertIn("1 de 12", self.drawn._STATE.note)
+
+        self.assertEqual(opener.modal(self.context, press("PAGE_UP")), {"RUNNING_MODAL"})  # el primero: nada, y la barra lo dice
+        self.assertEqual(self.drawn.shown().z.tobytes(), stored.sections[0].profile.z.tobytes())
+        first_notice = "P-0+000 es el primer perfil de la serie"
+        self.assertIn(first_notice, self.status[-1])
+        self.assertEqual(opener.modal(self.context, press("N")), {"PASS_THROUGH"})  # la siguiente tecla lo quita (UI-11)
+        self.assertNotIn(first_notice, self.status[-1])
+        for _ in range(11):
+            opener.modal(self.context, press("PAGE_DOWN"))
+        self.assertEqual(self.drawn.shown().z.tobytes(), stored.sections[11].profile.z.tobytes())
+        self.assertIn("12 de 12", self.status[-1])
+        self.assertEqual(opener.modal(self.context, press("PAGE_DOWN")), {"RUNNING_MODAL"})  # el último: nada
+        self.assertEqual(self.drawn.shown().z.tobytes(), stored.sections[11].profile.z.tobytes())
+        self.assertIn(f"{stored.sections[11].name} es el último perfil de la serie", self.status[-1])
+        for keys in ({"ctrl": True}, {"shift": True}, {"alt": True}, {"shift": True, "alt": True}):
+            event = SimpleNamespace(type="PAGE_UP", value="PRESS", mouse_x=0, mouse_y=0, at=None, **keys)
+            with self.subTest(teclas=keys):
+                self.assertEqual(opener.modal(self.context, event), {"PASS_THROUGH"})
+                self.assertEqual(self.drawn.shown().z.tobytes(), stored.sections[11].profile.z.tobytes())
+        opener.modal(self.context, press("ESC"))
+        for language in ("es", "en"):  # la barra más larga: el aviso del extremo, el perfil, «ajustada», el área y las teclas de la serie
+            self.i18n.set_language(language)
+            last = self.opener("Serie de doce")
+            last.section = stored.sections[11].index
+            self.assertEqual(last.execute(self.context), {"RUNNING_MODAL"}, self.reports)
+            for _ in range(4):
+                last.modal(self.context, press("V"))
+            last.modal(self.context, press("PAGE_DOWN"))
+            for scale in dh.SCALES:
+                with self.subTest(idioma=language, escala=scale, barra=self.status[-1]):
+                    self.assertIn("PgUp/PgDn: previous/next profile" if language == "en" else "RePág/AvPág: perfil anterior/siguiente", self.status[-1])
+                    self.assertIn("is the last profile" if language == "en" else "es el último perfil", self.status[-1])
+                    self.assertLessEqual(labels.label_px(self.status[-1], scale=scale) * scale, STATUS_BAR_PX)
+            last.modal(self.context, press("ESC"))
+        self.i18n.set_language("es")
+        self.assertEqual(self.project_print(), before)  # pasar de un perfil a otro no escribe nada
+
+        store.save_profile(self.project, "Perfil suelto", [store.SurfaceInput(self.surfaces[0], self.surfaces[0])], step_m=STEP_M,
+                           trace=axis[:2])
+        loose = self.opener("Perfil suelto")
+        self.assertEqual(loose.execute(self.context), {"RUNNING_MODAL"}, self.reports)
+        self.assertNotIn("RePág", self.status[-1])
+        self.assertNotIn(" de 1", self.drawn._STATE.note)
+        shown = self.drawn.shown()
+        self.assertEqual(loose.modal(self.context, press("PAGE_DOWN")), {"PASS_THROUGH"})
+        self.assertIs(self.drawn.shown(), shown)
+        loose.modal(self.context, press("ESC"))
+        tool = self.start()
+        self.click(tool, (-60.0, 0.0), (60.0, 10.0))
+        self.assertEqual(tool.modal(self.context, press("PAGE_DOWN")), {"PASS_THROUGH"})
+        self.assertNotIn("RePág", self.status[-1])
+        tool.modal(self.context, press("ESC"))
+
+        # «Crear la serie»: la de «Techo perfil» desde el PK 100, cuyo primer perfil cae en su hueco, abre el segundo, el primero con dato.
+        series_cls = self.tool.GEOBLENDER_OT_gis_create_profile_series
+        series = operator_self(series_cls, report=lambda kind, text: self.reports.append((next(iter(kind)), text)), bl_idname=series_cls.bl_idname,
+                               **_defaults(series_cls))
+        series.surfaces = FakeRows()
+        dialog = SimpleNamespace(**{**vars(self.context), "window_manager": SimpleNamespace(
+            modal_handler_add=lambda op: None, invoke_props_dialog=lambda op, **options: {"RUNNING_MODAL"})})
+        self.assertEqual(series.invoke(dialog, None), {"RUNNING_MODAL"}, self.reports)
+        for row in series.surfaces:
+            row.use = row.label == NAMES[1]
+        items = series_cls.__annotations__["axis_line"].keywords["items"](series, dialog)
+        series.axis_line = next(identifier for identifier, label, _about in items if label == "Eje norte")
+        series.series_name, series.start_m, series.spacing_m, series.left_m, series.right_m = "Serie del hueco", "100", "20", "1", "1"
+        window = object()
+        with mock.patch.object(self.tool, "_invoke_later") as later:
+            self.assertEqual(series.execute(SimpleNamespace(**{**vars(self.context), "window": window})), {"FINISHED"}, self.reports)
+        created = store.read_profile(self.project, "Serie del hueco")
+        self.assertGreaterEqual(len(created.sections), 2)
+        self.assertFalse(np.isfinite(np.asarray(created.sections[0].profile.z)).any())  # «Sin dato»
+        self.assertTrue(np.isfinite(np.asarray(created.sections[1].profile.z)).any())
+        later.assert_called_once_with(self.tool.OPEN_PROFILE, window, profile_name="Serie del hueco", version_uid="",
+                                      section=created.sections[1].index)
+        # Si ninguno tiene dato, el primero, con su aviso.
+        empty = SimpleNamespace(z=np.full((1, 3), np.nan))
+        blank = SimpleNamespace(name="Serie vacía", sections=tuple(SimpleNamespace(index=index, name=f"P-0+0{index}0", profile=empty)
+                                                                for index in range(3)))
+        self.assertEqual(self.tool.opened_section(blank), (0, "Ninguno de los 3 perfiles de la serie «Serie vacía» tiene cotas: se abre el "
+                                                              "primero, P-0+000"))
+        self.assertEqual(self.tool.opened_section(created), (created.sections[1].index, ""))
 
 
 if __name__ == "__main__":

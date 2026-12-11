@@ -914,15 +914,16 @@ def _redraw(pointer: int) -> None:
 
 
 def show(profile: Profile, area: Any, *, exaggeration: float | None = 1.0, frame: Sequence[float] | None = None,
-         note: str = "") -> None:
+         note: str = "", keep_centre: bool = False) -> None:
     """Dibuja el alzado de ``profile`` en ``area`` (una Vista 3D: la segunda de «Diseño y perfil») con la exageración vertical
     ``exaggeration`` (``None``: «ajustada»), el encuadre ``frame`` (por defecto, el perfil entero) y ``note`` en la leyenda
     (:func:`build`); sustituye al que hubiera. Con el mismo perfil, el alzado sigue centrado en la cota a la que se desplazó
-    (:func:`scroll`); con otro, en el medio de sus cotas (T42). Pone el manejador si no estaba. Una exageración que no es positiva y
+    (:func:`scroll`); con otro, en el medio de sus cotas (T42), salvo con ``keep_centre`` (otro perfil de la misma serie, spec 028,
+    T47: sigue en esa cota, dentro de las del nuevo). Pone el manejador si no estaba. Una exageración que no es positiva y
     finita, ``ValueError`` sin cambiar nada."""
     e = None if exaggeration is None else _positive("la exageración vertical", exaggeration)
     framed = None if frame is None else tuple(float(value) for value in frame)
-    if profile is not _STATE.profile:
+    if profile is not _STATE.profile and not keep_centre:
         _STATE.centre = None
     _STATE.profile, _STATE.area, _STATE.exaggeration, _STATE.frame = profile, int(area.as_pointer()), e, framed
     _STATE.note = str(note)
