@@ -25,6 +25,9 @@ la disposición «Diseño y perfil», su segunda área y el diálogo que abre In
 - UI-03, UI-13, UI-21 (h; T44, hallazgos 4 y 8 del H3): este proyecto no tiene capas de líneas, así que «Serie de perfiles…» sale en gris
   con su motivo en su ``poll`` y en el menú, en español y en inglés, en vez de dar un error al pulsarla; «Guardar perfil» propone el primer
   nombre libre donde se guardará («Perfil 2» con «Perfil 1» guardado en el proyecto, «Perfil 1» en V01), sin el aviso de sustituir.
+- RF-028-12, UI-21 (i; T45, hallazgo 5 del H3): en «Exportar perfiles…», elegir otro perfil o una serie cambia el fichero propuesto al
+  nombre de lo elegido (``serie_norte_v01.csv``, con la regla del de un perfil); el fichero escrito a mano (o elegido con el explorador) no
+  se toca, y la serie se exporta con su nombre.
 
 Se ejecuta con ``tools/run_blender_tests.py``.
 """
@@ -53,6 +56,7 @@ SURFACE_OP = "core.test_profile_store_ui"
 VERSION_OP = "core.test_profile_store_ui_version"
 GROUND, DESIGN = "gis_dtm_suelo", "des_srf_diseno"
 SERIES = "geoblender.gis_create_profile_series"
+EXPORT = "geoblender.gis_export_profiles"
 TOPOGRAPHY = "GEOBLENDER_MT_ui_topography"
 NO_LINES = {"es": "No hay capas de líneas en el proyecto: importe una en Topografía",
             "en": "There are no layers of lines in the project: import one in Topography"}
@@ -528,6 +532,57 @@ class ProfileStoreUiTest(unittest.TestCase):
         self.store.save_profile(self.project, "Profile 1", [self.store.SurfaceInput(GROUND, GROUND)], step_m=5.0, trace=trace)
         self.assertEqual(proposed(GROUND)[0], "Profile 2")
 
+
+    def test_i_the_proposed_file_follows_what_is_chosen_unless_typed_by_hand(self) -> None:
+        """RF-028-12, UI-21 (T45; hallazgo 5 del H3): «Exportar perfiles…» abre con el fichero de lo primero de la lista; al elegir un perfil
+        o una serie, el fichero propuesto pasa a su nombre, con la misma regla (``exports/<nombre>_<versión>.csv``), y el recuento con él;
+        la serie se exporta con el suyo. Un fichero escrito a mano (o elegido con el explorador) no cambia al elegir otra cosa; vaciado,
+        vuelve a proponerse."""
+        from tests.support import profile_csv
+
+        self.scene_versions.set_active(bpy.context, self.project, self.v1.uid, remember=False)
+        trace = np.array([[CENTER[0] - 60.0, CENTER[1] - 10.0], [CENTER[0] + 50.0, CENTER[1] + 35.0]])
+        self.store.save_profile(self.project, "Perfil norte", [self.store.SurfaceInput(DESIGN, DESIGN)], step_m=5.0, trace=trace,
+                                version=self.v1.uid)
+        axis = np.array([[CENTER[0] - 70.0, CENTER[1]], [CENTER[0] + 70.0, CENTER[1]]])
+        series = self.store.save_series(self.project, "Serie norte", [self.store.SurfaceInput(DESIGN, DESIGN)], step_m=4.0, start_m=0.0,
+                                        spacing_m=20.0, left_m=15.0, right_m=15.0, axis=axis, version=self.v1.uid)
+        cls = self.tool.GEOBLENDER_OT_gis_export_profiles
+        exporter = operator_self(cls, report=self.report, bl_idname=cls.bl_idname, **_defaults(cls))
+        context = SimpleNamespace(**{**vars(self.context), "window_manager": SimpleNamespace(invoke_props_dialog=lambda op, **options: {"RUNNING_MODAL"})})
+        self.assertEqual(exporter.invoke(context, None), {"RUNNING_MODAL"}, self.reports)
+        keywords = cls.__annotations__["choice"].keywords
+        items = keywords["items"](exporter, self.context)
+        exports = self.root / "exports"
+
+        def choose(label: str) -> str:
+            """Elige ``label`` en la lista como lo hace Blender: pone el valor y llama a su ``update``."""
+            exporter.choice = next(identifier for identifier, shown, _about in items if shown == label)
+            follow = keywords.get("update")
+            if follow is not None:
+                follow(exporter, self.context)
+            return exporter.filepath
+
+        first = Path(exporter.filepath)
+        self.assertEqual(first.parent, exports)
+        self.assertEqual(choose("Perfil norte (V01)"), str(exports / "perfil_norte_v01.csv"))
+        self.assertEqual(choose("Serie norte (V01)"), str(exports / "serie_norte_v01.csv"))
+        exporter.layout = FakeLayout()
+        cls.draw(exporter, self.context)
+        self.assertIn(f"Se exportarán {len(series.sections)} perfiles", exporter.layout.texts())
+        self.assertEqual(choose("Perfil norte (V01)"), str(exports / "perfil_norte_v01.csv"))
+
+        typed = str(self.folder / "mi_entrega.csv")  # escrito a mano o elegido con el explorador
+        exporter.filepath = typed
+        self.assertEqual(choose("Serie norte (V01)"), typed)
+        self.assertEqual(choose("Perfil norte (V01)"), typed)
+        exporter.filepath = ""
+        self.assertEqual(choose("Serie norte (V01)"), str(exports / "serie_norte_v01.csv"))
+
+        self.assertEqual(exporter.execute(self.context), {"FINISHED"}, self.reports)
+        parsed = profile_csv.parse((exports / "serie_norte_v01.csv").read_bytes())
+        self.assertEqual(len(parsed.sections), len(series.sections))
+        self.assertFalse(Path(typed).exists())
 
 if __name__ == "__main__":
     unittest.main()

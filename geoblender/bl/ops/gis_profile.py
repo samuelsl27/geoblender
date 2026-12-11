@@ -1610,6 +1610,32 @@ def saved_items(_self: Any, _context: Any) -> list[tuple[str, str, str]]:
     return _CHOICES.profiles or _nothing(_no_saved_text())
 
 
+def export_target(project: Any, name: str, version_uid: str) -> Path:
+    """El fichero que propone «Exportar perfiles…» para el perfil o la serie ``name`` guardados en ``version_uid`` (vacío: del proyecto):
+    ``exports/<nombre>_<v01>.csv`` del proyecto o, en solo lectura, ese nombre en la carpeta personal (T12)."""
+    from ...gis import provenance as gis_provenance
+
+    item = next((saved for saved in _CHOICES.saved if (saved.name, saved.version_uid) == (name, version_uid)), None)
+    code = f"_{item.version_code.lower()}" if item is not None and item.version_code else ""
+    folder = Path(project.root, gis_provenance.EXPORTS_FOLDER) if project.writable else Path.home()
+    return folder / f"{gis_provenance.dataset_slug(name)}{code}.csv"
+
+
+def follow_choice(self: Any, _context: Any) -> None:
+    """El ``update`` de la lista de «Exportar perfiles…» (T45; hallazgo 5 del H3; UI-21): al elegir otro perfil o una serie, el fichero
+    propuesto pasa al de lo elegido (:func:`export_target`), salvo que la persona lo haya escrito a mano o elegido con el explorador (el
+    fichero ya no es el último propuesto, ``proposed``): ese no se toca. Vacío, se vuelve a proponer. Solo cambia el diálogo."""
+    shown = str(getattr(self, "filepath", "") or "")
+    if (shown and shown != str(getattr(self, "proposed", "") or "")) or str(getattr(self, "profile_name", "") or "").strip():
+        return
+    found = _CHOICES.picked.get(str(getattr(self, "choice", "") or ""))
+    project = current_project()
+    if found is None or project is None:
+        return
+    target = str(export_target(project, found[0], found[1]))
+    self.filepath = self.proposed = target
+
+
 def section_items(_self: Any, _context: Any) -> list[tuple[str, str, str]]:
     """Cada perfil guardado y cada perfil de una serie guardada, por su PK."""
     return _CHOICES.sections or _nothing(_no_saved_text())
@@ -2019,7 +2045,8 @@ class GEOBLENDER_OT_gis_export_profiles(bpy.types.Operator):
     bl_options = {"REGISTER"}
 
     choice: EnumProperty(  # type: ignore[valid-type]
-        name="Profile", description="Saved profile or series of profiles to export", items=saved_items, options=_FIELD)
+        name="Profile", description="Saved profile or series of profiles to export", items=saved_items, options=_FIELD,
+        update=follow_choice)
     profile_name: StringProperty(  # type: ignore[valid-type]
         name="Profile name", description="Name of the saved profile or series (from a script; empty: the one chosen in the list)",
         options={"SKIP_SAVE"})
@@ -2028,6 +2055,8 @@ class GEOBLENDER_OT_gis_export_profiles(bpy.types.Operator):
         name="Format", description="Format of the file", items=FORMAT_ITEMS, default="CSV", options=_FIELD)
     filepath: StringProperty(  # type: ignore[valid-type]
         name="File", description="File to write (never over an input of the project)", subtype="FILE_PATH", options={"SKIP_SAVE"})
+    # El último fichero propuesto (T45): mientras ``filepath`` sea él, sigue a lo elegido en la lista (:func:`follow_choice`).
+    proposed: StringProperty(options=_HIDDEN)  # type: ignore[valid-type]
     overwrite: BoolProperty(  # type: ignore[valid-type]
         name="Replace", description="Replace the file if it already exists", options=_FIELD)
     confirm: BoolProperty(default=False, options=_HIDDEN)  # type: ignore[valid-type]
@@ -2066,7 +2095,7 @@ class GEOBLENDER_OT_gis_export_profiles(bpy.types.Operator):
         if str(getattr(self, "choice", "") or "") not in _CHOICES.picked:
             self.choice = _CHOICES.profiles[0][0]
         if not self.filepath:
-            self.filepath = str(self._default_target(project))
+            self.filepath = self.proposed = str(self._default_target(project))
         from ..ui import commands
 
         title = commands.text(commands.catalog().commands[EXPORT_PROFILES].label)
@@ -2083,13 +2112,8 @@ class GEOBLENDER_OT_gis_export_profiles(bpy.types.Operator):
         return found[0], found[1]
 
     def _default_target(self, project: Any) -> Path:
-        from ...gis import provenance as gis_provenance
-
         name, version = self._picked()
-        item = next((saved for saved in _CHOICES.saved if (saved.name, saved.version_uid) == (name, version)), None)
-        code = f"_{item.version_code.lower()}" if item is not None and item.version_code else ""
-        folder = Path(project.root, gis_provenance.EXPORTS_FOLDER) if project.writable else Path.home()
-        return folder / f"{gis_provenance.dataset_slug(name)}{code}.csv"
+        return export_target(project, name, version)
 
     def draw(self, context: Any) -> None:
         layout = self.layout
