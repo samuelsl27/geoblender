@@ -58,7 +58,8 @@ recorta en el cruce y se cuenta.
 **Los bordes** (T19, :func:`edges`, A8; RF-028-18): donde la superficie se separa **del terreno del que parte** (:func:`terrain_of`: la
 partida de la operación que la escribió, siguiendo la cadena de superficies de diseño y de entidades hasta el terreno), *marching squares*
 sobre diseño − terreno con 1 mm de tolerancia: el límite de lo que baja es ``edge_cut`` y el de lo que sube, ``edge_fill``, con la Z del
-diseño; el paso directo de excavación a relleno no es un borde con el terreno y se cuenta. Y el contorno de cada plataforma de la capa de
+diseño; cada uno, el contorno entero de su zona: el tramo en que el desmonte toca al terraplén (donde el diseño corta el terreno) sale en
+los dos, con los mismos vértices (T39). Y el contorno de cada plataforma de la capa de
 entidades de la 015 (:func:`platform_rings`, ``des_enl``) con la Z de la superficie (``platform``). Se piden aparte (``edges=True``) y
 valen **sin escalonado registrado** (RF-028-17: entonces solo los bordes).
 
@@ -246,7 +247,6 @@ DISCARD_REASONS: Mapping[str, str] = MappingProxyType({
     "road_side_unknown": "tramo de borde de pista donde la superficie no se separa de la rasante",
     "road_not_live": "pista descartada o sin calcular",
     "edges_without_terrain": "superficie sin terreno de partida del que separarse",
-    "edge_cut_fill": "tramo de paso directo de excavación a relleno, que no es un borde con el terreno",
     "edge_point": "borde de excavación o de relleno de un solo punto",
     "platform_discarded": "plataforma descartada",
     "platform_outside": "tramo del contorno de una plataforma fuera de la superficie",
@@ -950,10 +950,11 @@ def _gaps(keep: np.ndarray, closed: bool) -> int:
 
 def _zone_edges(values: np.ndarray, state: np.ndarray, valid: np.ndarray, grid: Grid, sign: int, kind: str, design: Raster,
                 discarded: Counter[str]) -> list[Breakline]:
-    """El límite de la zona ``state == sign`` con el terreno que no se mueve (``state == 0``): *marching squares* a nivel 0,5 de su
-    indicadora (sin dato donde no lo hay), recortada a su caja más una celda; cada vértice, a medio camino entre una celda de la zona y una de
-    fuera, con la Z del diseño en ese punto (la media de las dos: la interpolación lineal de la rejilla); los tramos cuya celda de fuera es de
-    la otra zona no se dibujan (``edge_cut_fill``)."""
+    """El contorno entero de la zona ``state == sign``: *marching squares* a nivel 0,5 de su indicadora (sin dato donde no lo hay),
+    recortada a su caja más una celda; cada vértice, a medio camino entre una celda de la zona y una de fuera, con la Z del diseño en ese punto
+    (la media de las dos: la interpolación lineal de la rejilla). Donde la celda de fuera es de la otra zona (el paso de desmonte a
+    terraplén, donde el diseño corta el terreno) el tramo **también es borde** (T39): sale en los dos, con los mismos vértices. Una línea de
+    un solo vértice se cuenta (``edge_point``)."""
     rows, cols = np.nonzero(state == sign)
     if len(rows) == 0:
         return []
@@ -968,17 +969,13 @@ def _zone_edges(values: np.ndarray, state: np.ndarray, valid: np.ndarray, grid: 
     heights = values[r0:r1, c0:c1]
     found: list[Breakline] = []
     for line in traced:
+        if len(line.xyz) < 2:
+            discarded["edge_point"] += 1
+            continue
         row_a, col_a, row_b, col_b = _vertex_cells(line.xyz, window)
-        a_in = indicator[row_a, col_a] == 1.0
-        out_row, out_col = np.where(a_in, row_b, row_a), np.where(a_in, col_b, col_a)
-        keep = (zone[out_row, out_col] == 0).astype(np.int8)
         z = 0.5 * (heights[row_a, col_a] + heights[row_b, col_b])
-        discarded["edge_cut_fill"] += _gaps(keep, line.closed)
-        for _kind, taken in _runs(keep, line.closed):
-            if len(taken) < 2:
-                discarded["edge_point"] += 1
-                continue
-            found.append(Breakline(np.column_stack([line.xyz[taken, :2], z[taken]]), kind))
+        taken = np.append(np.arange(len(line.xyz)), 0) if line.closed else np.arange(len(line.xyz))
+        found.append(Breakline(np.column_stack([line.xyz[taken, :2], z[taken]]), kind))
     return found
 
 
@@ -1012,8 +1009,8 @@ def edges(design: Raster, terrain: Raster | None = None, platforms: Iterable[Any
     """Los bordes de la superficie de diseño ``design`` (RF-028-18; A8): con el terreno del que parte (``terrain``, de su misma rejilla),
     **donde se separa de él** —*marching squares* sobre diseño − terreno con una tolerancia de 1 mm (:data:`LEVEL_TOLERANCE_M`): el límite
     de lo que baja más de 1 mm es ``edge_cut`` y el de lo que sube, ``edge_fill``; cada vértice, a medio camino entre una celda que se mueve
-    y una que no (a ≤ media celda del borde verdadero), con la Z del diseño; el paso directo de excavación a relleno no es un borde con el
-    terreno (``edge_cut_fill``)— y, de cada anillo de ``platforms`` (los contornos de las huellas de las plataformas, ``(k, 2)`` cerrados),
+    y una que no (a ≤ media celda del borde verdadero), con la Z del diseño; cada uno, el contorno entero de su zona: el paso directo de
+    excavación a relleno sale en los dos (T39)— y, de cada anillo de ``platforms`` (los contornos de las huellas de las plataformas, ``(k, 2)`` cerrados),
     un ``platform`` con la Z del diseño en sus vértices (un tramo fuera de la superficie, ``platform_outside``). Todas de cota variable, sin
     banco y con su longitud en planta; primero los cortes, después los rellenos y después las plataformas, en su orden. ``TypeError`` si
     ``design`` o ``terrain`` no es un ``Raster``; ``ValueError`` si no son de la misma rejilla o un contorno no es un anillo. Las entradas no

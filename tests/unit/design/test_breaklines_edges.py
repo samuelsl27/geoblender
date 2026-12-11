@@ -6,8 +6,9 @@ del que parte y el contorno de cada plataforma:
 
 - *marching squares* sobre la diferencia diseño − terreno con una **tolerancia de 1 mm**: el límite de lo que baja (más de 1 mm por debajo
   del terreno) es ``edge_cut`` y el de lo que sube, ``edge_fill``; cada vértice, a medio camino entre una celda que se mueve y una que no
-  (a ≤ media celda del borde verdadero), con **la Z del diseño** en ese punto; el paso directo de excavación a relleno no es un borde con
-  el terreno: no se dibuja y se cuenta (``edge_cut_fill``);
+  (a ≤ media celda del borde verdadero), con **la Z del diseño** en ese punto; el borde de excavación es el contorno entero de la zona de
+  desmonte y el de relleno, el de la de terraplén: el tramo en que una toca a la otra (donde el diseño corta el terreno) sale **en los dos**,
+  con los mismos vértices (T39);
 - cada anillo del contorno de una plataforma (las huellas de la capa de entidades de la 015) es un ``platform`` con la Z del diseño en sus
   vértices; un tramo fuera de la superficie no se dibuja y se cuenta (``platform_outside``);
 - todas de cota variable (sin ``level_m``), sin banco y con su longitud en planta.
@@ -114,27 +115,43 @@ class EdgesTest(unittest.TestCase):
         np.testing.assert_allclose(line.xyz[:, 2], raster_mod.sample(design, line.xyz[:, :2]), rtol=0.0, atol=1e-9)
         self.assertAlmostEqual(line.length_m, CELLS - 1.0, places=9)
 
-    def test_c_the_way_from_cut_to_fill_is_not_an_edge(self) -> None:
-        """A8: una explanada horizontal a 304 m sobre el terreno inclinado (40 × 20 m) es de relleno al oeste de x = 40 m y de excavación
-        al este; sus bordes son los límites con el terreno que no se mueve, y la línea de paso de la una a la otra no se dibuja (se cuenta
-        una vez por cada borde que la toca)."""
+    def test_c_the_way_from_cut_to_fill_is_in_both_edges(self) -> None:
+        """RF-028-18, A8 (T39): una explanada horizontal a 304,03 m sobre el terreno inclinado (40 × 20 m) es de terraplén al oeste de
+        x = 40,3 m (donde el diseño corta el terreno) y de desmonte al este. Cada zona da **un anillo cerrado** (``edge_cut`` y ``edge_fill``):
+        su contorno entero, también el tramo en que toca a la otra, que sale en los dos con los mismos vértices, a ≤ media celda de la recta
+        x = 40,3 m y con la Z del diseño; su longitud cuenta en los dos, y nada se descarta."""
+        crossing = 40.3
+
         def platform(x: np.ndarray, y: np.ndarray, ground: np.ndarray) -> np.ndarray:
             box = (x > X0 + 20.0) & (x < X0 + 60.0) & (y > Y0 + 30.0) & (y < Y0 + 50.0)
-            return np.where(box, 304.0 + 0.05 * (y - Y0), ground)
+            return np.where(box, 300.0 + 0.10 * crossing + 0.05 * (y - Y0), ground)
 
         design, terrain = surfaces(platform)
         found = breaklines.edges(design, terrain)
-        self.assertEqual(sorted(line.kind for line in found.lines), ["edge_cut", "edge_fill"])
-        self.assertEqual(dict(found.discarded), {"edge_cut_fill": 2})
-        for line in found.lines:
+        self.assertEqual([line.kind for line in found.lines], ["edge_cut", "edge_fill"])
+        self.assertEqual(dict(found.discarded), {})
+        cut, fill = found.lines
+        shared = {row.tobytes() for row in cut.xyz[:, :2]} & {row.tobytes() for row in fill.xyz[:, :2]}
+        self.assertEqual(len(shared), 20, "el tramo de paso: un vértice por fila de celdas de la explanada")
+        for line, (west, east) in ((cut, (crossing, 60.0)), (fill, (20.0, crossing))):
             with self.subTest(kind=line.kind):
-                self.assertFalse(np.array_equal(line.xyz[0], line.xyz[-1]))
-                local = line.xyz[:, 0] - X0
-                if line.kind == "edge_cut":
-                    self.assertGreater(float(local.min()), 40.0)
-                else:
-                    self.assertLess(float(local.max()), 40.0)
+                self.assertTrue(np.array_equal(line.xyz[0], line.xyz[-1]), "un anillo cerrado")
+                np.testing.assert_allclose(line.xyz[:, 2], raster_mod.sample(design, line.xyz[:, :2]), rtol=0.0, atol=1e-9)
+                self.assertEqual((line.level_m, line.bench_height_m, line.bench, line.gradient_pct), (None, None, None, None))
                 self.assertAlmostEqual(line.length_m, plan_length(line.xyz), places=9)
+                local = line.xyz[:, :2] - (X0, Y0)
+                self.assertGreaterEqual(float(local[:, 0].min()), west - 0.5)
+                self.assertLessEqual(float(local[:, 0].max()), east + 0.5)
+                on_way = np.array([row.tobytes() in shared for row in line.xyz[:, :2]])
+                self.assertLessEqual(float(np.abs(local[on_way, 0] - crossing).max()), 0.5)
+                self.assertLessEqual(float(local[on_way, 1].min()), 31.0)
+                self.assertGreaterEqual(float(local[on_way, 1].max()), 49.0)
+                steps = np.hypot(*np.diff(line.xyz[:, :2], axis=0).T)
+                way_length = float(steps[on_way[:-1] & on_way[1:]].sum())
+                self.assertGreaterEqual(way_length, 19.0 - 1e-9, "el tramo de paso cuenta en la longitud de cada borde")
+                width = (east - west)
+                self.assertGreater(line.length_m, 2.0 * (width + 20.0) - 4.0)
+                self.assertLess(line.length_m, 2.0 * (width + 20.0) + 2.0)
 
     def test_d_the_outline_of_a_platform(self) -> None:
         """RF-028-18: cada anillo de la huella de una plataforma (como los de la capa de entidades de la 015: un anillo cerrado por los
@@ -183,10 +200,11 @@ class SourceTest(unittest.TestCase):
         llevan el terreno de partida (``start_surface``) y la capa de entidades (``entity_map``); el cálculo sin el proyecto las suma en su
         orden."""
         self.assertEqual(breaklines.SOURCES, ("pit", "berms", "roads", "edges", "platforms"))
-        reasons = {"edges_without_terrain", "edge_cut_fill", "edge_point", "platform_discarded", "platform_outside", "platforms_not_live"}
+        reasons = {"edges_without_terrain", "edge_point", "platform_discarded", "platform_outside", "platforms_not_live"}
         self.assertLessEqual(reasons, set(breaklines.DISCARD_REASONS))
         for reason in reasons:
             self.assertTrue(breaklines.discard_text(reason))
+        self.assertNotIn("edge_cut_fill", breaklines.DISCARD_REASONS, "el paso de desmonte a terraplén es un borde de las dos zonas (T39)")
         uses = breaklines.breakline_inputs("des_psf_carga", terrain="gis_dtm_terreno", entity_layer="des_enl")
         self.assertEqual([(use.item, use.role) for use in uses],
                          [("des_psf_carga", provenance.SURFACE_ROLE), ("gis_dtm_terreno", breaklines.START_SURFACE_ROLE),
