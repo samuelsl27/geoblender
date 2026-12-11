@@ -759,6 +759,18 @@ def saved_named(name: str, version_uid: str, saved: Iterable[Any]) -> Any | None
         return None
 
 
+def free_name(kind: str, version_uid: str, saved: Iterable[Any]) -> str:
+    """El nombre propuesto para guardar un perfil (``kind`` ``"profile"``: «Perfil 1», «Perfil 2»…) o una serie (``"series"``: «Serie 1»…)
+    en la versión ``version_uid`` (``''``: el proyecto): el primero que no sustituye nada de ``saved`` ahí (spec 028, T44; UI-21: el
+    diálogo no abre en conflicto con lo guardado), en el idioma de Geoblender."""
+    number = 1
+    while True:
+        name = tr("Series {number}", number=number) if kind == "series" else tr("Profile {number}", number=number)
+        if saved_named(name, version_uid, saved) is None:
+            return name
+        number += 1
+
+
 def replaced_text(item: Any, where: str) -> str:
     """Lo que se pierde al sustituir lo guardado ``item`` (UI-15): «El perfil «Norte» ya está guardado en el proyecto: si se sustituye, se
     pierden su traza y sus cotas» o, de una serie, sus perfiles; ``where``, «en el proyecto» o «en la versión V01»."""
@@ -1400,13 +1412,15 @@ class GEOBLENDER_OT_gis_save_profile(ProvenanceAwareOperator, bpy.types.Operator
     def invoke(self, context: Any, event: Any) -> set[str]:
         """El diálogo que pide el nombre (con uno propuesto) y dice dónde se guardará. Nada se escribe hasta guardar."""
         self.provenance_dialog = True
-        if not self.profile_name.strip():
-            self.profile_name = tr("Profile {number}", number=1)
         tool = running_tool()
         try:
             refresh_saved(getattr(tool, "_project", None), scene_versions.active_version() or "")
         except (GeoblenderError, sqlite3.Error, OSError):
             LOGGER.warning("No se pudo leer lo guardado para avisar de sustituirlo", exc_info=True)
+        if not self.profile_name.strip():  # el primero libre donde se guardará (T44; UI-21)
+            shown = scene_versions.active()
+            here = tool is not None and shown is not None and in_version(tool._chosen)
+            self.profile_name = free_name("profile", shown.uid if here else "", _CHOICES.saved)
         return context.window_manager.invoke_props_dialog(self, width=DIALOG_WIDTH, translate=False, title=tr("Save profile"),
                                                           confirm_text=tr("Save"))
 
@@ -1745,6 +1759,16 @@ class GEOBLENDER_OT_gis_create_profile_series(ProvenanceAwareOperator, bpy.types
     from_dialog: BoolProperty(default=False, options=_HIDDEN)  # type: ignore[valid-type]
     """Lanzada por el botón «Crear la serie» de su diálogo (otra instancia, T35): como desde la interfaz."""
 
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        """Lo de toda orden que escribe (proyecto en escritura y versión activa editable) y, además, una capa de líneas en el proyecto de
+        donde tomar el eje: sin ella, en gris con su motivo (T44; UI-13), no un error al pulsarla."""
+        reason = series_unavailable()
+        if reason:
+            cls.poll_message_set(reason)
+            return False
+        return True
+
     def invoke(self, context: Any, event: Any) -> set[str]:
         """El diálogo: el eje de listas (la primera capa y su primera línea, propuestas), los números, las superficies (las de la versión
         activa, propuestas) y lo avanzado plegado; abajo, cuántos perfiles saldrán y los cruces (UI-24). Nada se escribe hasta crear."""
@@ -1776,8 +1800,13 @@ class GEOBLENDER_OT_gis_create_profile_series(ProvenanceAwareOperator, bpy.types
         lines = _CHOICES.lines[str(self.axis_layer)]
         if str(getattr(self, "axis_line", "") or "") not in {identifier for identifier, _label, _about in lines}:
             self.axis_line = lines[0][0]
-        if not self.series_name.strip():
-            self.series_name = tr("Series {number}", number=1)
+        if not self.series_name.strip():  # el primero libre donde se guardará con lo propuesto (T44; UI-21)
+            shown = scene_versions.active()
+            try:
+                here = shown is not None and in_version(self._chosen())
+            except (GeoblenderError, sqlite3.Error, OSError):
+                here = False
+            self.series_name = free_name("series", shown.uid if here else "", _CHOICES.saved)
         from ..ui import commands
 
         title = commands.text(commands.catalog().commands[SERIES_COMMAND].label)
@@ -2412,6 +2441,30 @@ def close_all() -> None:
     CACHE.clear()
 
 
+def series_unavailable(_context: Any = None, _cmd: Any = None) -> str:
+    """Por qué no se puede lanzar ahora «Serie de perfiles…», en el idioma de Geoblender, o "" (spec 028, T44; UI-13): sin proyecto, en
+    solo lectura o con la versión activa no editable, lo de siempre; si no, sin una capa de líneas con alguna línea en el proyecto,
+    «No hay capas de líneas en el proyecto: importe una en Topografía». Es su ``poll`` y la comprobación del menú
+    (``commands.register_check``, que cuenta también con la versión, como ``bl.ui.provenance.version_check``). Si no se puede leer el
+    proyecto, "" (lo dirá la orden al abrirse)."""
+    from ...gis import store as gis_store  # al usarlo: habilitar no lo carga
+    from . import core_provenance  # por el módulo: lo mismo que mira ``ProvenanceAwareOperator.poll``
+
+    reason = core_provenance.write_unavailable() or core_provenance.version_unavailable(PROFILE_VERSION)
+    if reason:
+        return reason
+    project = current_project()
+    if project is None:
+        return ""
+    try:
+        if gis_store.has_line_layer(project):
+            return ""
+    except (GeoblenderError, sqlite3.Error, OSError):
+        LOGGER.debug("No se pudo mirar si hay capas de líneas para la serie", exc_info=True)
+        return ""
+    return tr("There are no layers of lines in the project: import one in Topography")
+
+
 def draw_check(_context: Any, _cmd: Any) -> str:
     """La comprobación de «no aplicable ahora» de la herramienta de perfil: ninguna (spec 028, T11). La orden declara ``gis.profile_version``
     (de versión), pero dibujar no escribe: con la versión activa no editable el perfil interactivo sigue; lo que no se puede es guardarlo
@@ -2420,15 +2473,18 @@ def draw_check(_context: Any, _cmd: Any) -> str:
 
 
 def register() -> None:
-    """Pone :func:`draw_check` a la herramienta de perfil si nadie le puso otra; idempotente."""
+    """Pone :func:`draw_check` a la herramienta de perfil y :func:`series_unavailable` a la serie si nadie les puso otra; idempotente."""
     from ..ui import commands
 
     if commands.check_of(DRAW_PROFILE) is None:
         commands.register_check(DRAW_PROFILE, draw_check)
+    if commands.check_of(SERIES_COMMAND) is None:
+        commands.register_check(SERIES_COMMAND, series_unavailable)
 
 
 def unregister() -> None:
-    """Al desactivar Geoblender: nada de la herramienta ni de un perfil abierto queda (principio 8), y se quita :func:`draw_check`."""
+    """Al desactivar Geoblender: nada de la herramienta ni de un perfil abierto queda (principio 8), y se quitan :func:`draw_check` y
+    :func:`series_unavailable`."""
     from ..ui import commands
 
     close_all()
@@ -2436,6 +2492,8 @@ def unregister() -> None:
     CHOSEN.clear()
     if commands.check_of(DRAW_PROFILE) is draw_check:
         commands.unregister_check(DRAW_PROFILE)
+    if commands.check_of(SERIES_COMMAND) is series_unavailable:
+        commands.unregister_check(SERIES_COMMAND)
 
 
 classes: tuple[type, ...] = (GEOBLENDER_OT_gis_draw_profile, GEOBLENDER_OT_gis_save_profile, GEOBLENDER_OT_gis_open_profile,
@@ -2450,7 +2508,7 @@ __all__ = ["AREA_COMMAND", "AreaResult", "CACHE", "CHOSEN", "DRAW_PROFILE", "GEO
            "GEOBLENDER_OT_gis_open_saved_profile", "GEOBLENDER_OT_gis_save_profile", "GridCache", "LineLayer", "OPEN_PROFILE", "OPEN_SAVED_PROFILE",
            "SAVE_PROFILE", "TRACE", "axis_layer_items", "axis_line_items", "chosen_surfaces", "classes", "close_all", "current_project", "draw_check",
            "draw_surfaces", "elevation_area", "elevation_point", "EDGE_GAP_PX", "fit_elevation_area",
-           "fill_surfaces", "in_version", "line_layers", "offered_surfaces", "open_layout",
+           "fill_surfaces", "free_name", "in_version", "line_layers", "offered_surfaces", "open_layout",
            "open_save_dialog", "paint_trace", "pick_tolerance_m", "plan_point", "prepare_surfaces", "refresh_axes", "refresh_saved", "register", "remember_surfaces",
-           "restore_layout", "running_tool", "save_unavailable", "saved_items", "saved_status_text", "saved_text", "section_items", "status_text",
+           "restore_layout", "running_tool", "save_unavailable", "saved_items", "saved_status_text", "saved_text", "section_items", "series_unavailable", "status_text",
            "surface_detail", "unregister", "view_ray"]

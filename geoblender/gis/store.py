@@ -272,6 +272,7 @@ __all__ = [
     "feature_source",
     "feature_sources",
     "export_layer",
+    "has_line_layer",
     "list_gis_datasets",
     "load_domains",
     "load_features",
@@ -2007,6 +2008,31 @@ def list_gis_datasets(
     return [record for record in found
             if (chosen_kinds is None or record.kind in chosen_kinds)
             and (prefixes is None or record.name.startswith(prefixes))]
+
+
+def has_line_layer(project: StoreProject) -> bool:
+    """Si el proyecto tiene alguna capa de entidades viva (``gis_fea_``) de líneas con alguna
+    entidad: lo que necesita el eje de una serie de perfiles (spec 028, T44; UI-13). Lo mira el
+    ``poll`` de «Serie de perfiles…» cada vez que se dibuja el menú: una sola lectura, sin
+    descodificar ninguna geometría (que una línea sea de una sola parte lo dice la orden al
+    abrirse). Una capa cuya tabla falta no cuenta."""
+    prefix = FAMILIES_BY_CODE[FEATURES].prefix
+    live = tuple(str(status) for status in LIVE_STATUSES)
+    with project.read() as conn:
+        rows = conn.execute(
+            f"SELECT d.locator, g.geometry_type_name FROM gb_dataset AS d "
+            f"JOIN gpkg_geometry_columns AS g ON g.table_name = d.locator "
+            f"WHERE d.module = ? AND substr(d.name, 1, ?) = ? AND d.status "
+            f"IN ({', '.join('?' for _ in live)}) ORDER BY d.name",
+            (MODULE, len(prefix), prefix, *live),
+        ).fetchall()
+        for table, geometry in rows:
+            if FEATURE_KINDS.get(str(geometry).upper()) != "line" or not _table_exists(conn, table):
+                continue
+            quoted = str(table).replace('"', '""')
+            if conn.execute(f'SELECT 1 FROM "{quoted}" LIMIT 1').fetchone() is not None:
+                return True
+    return False
 
 
 def _resolve(project: StoreProject, ref: DatasetRecord | str,

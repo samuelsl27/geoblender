@@ -22,6 +22,9 @@ la disposición «Diseño y perfil», su segunda área y el diálogo que abre In
 - RF-028-09, D-9, UI-32 (g; T40): ``V`` recorre la exageración vertical (H = V, ×2, ×5, ×10) en la herramienta y en un perfil abierto; la
   barra de estado la dice; con ×5, lo guardado y su CSV son los del perfil sin exagerar.
 - UI-13 (e): con el proyecto en solo lectura, guardar está en gris con su causa, Intro lo dice sin abrir nada y la herramienta sigue.
+- UI-03, UI-13, UI-21 (h; T44, hallazgos 4 y 8 del H3): este proyecto no tiene capas de líneas, así que «Serie de perfiles…» sale en gris
+  con su motivo en su ``poll`` y en el menú, en español y en inglés, en vez de dar un error al pulsarla; «Guardar perfil» propone el primer
+  nombre libre donde se guardará («Perfil 2» con «Perfil 1» guardado en el proyecto, «Perfil 1» en V01), sin el aviso de sustituir.
 
 Se ejecuta con ``tools/run_blender_tests.py``.
 """
@@ -41,7 +44,7 @@ from tests.blender.test_ui_dialogs import _defaults
 from tests.support import blender_ext
 from tests.support.blender_ext import module_name
 from tests.support.core_fixtures import settings_values
-from tests.support.fake_layout import FakeLayout, operator_self
+from tests.support.fake_layout import FakeLayout, draw, operator_self
 from tests.support.trees import remove_tree
 
 CENTER = (523000.0, 4387000.0)
@@ -49,6 +52,11 @@ HALF_M, STEP_M = 100.0, 2.0
 SURFACE_OP = "core.test_profile_store_ui"
 VERSION_OP = "core.test_profile_store_ui_version"
 GROUND, DESIGN = "gis_dtm_suelo", "des_srf_diseno"
+SERIES = "geoblender.gis_create_profile_series"
+TOPOGRAPHY = "GEOBLENDER_MT_ui_topography"
+NO_LINES = {"es": "No hay capas de líneas en el proyecto: importe una en Topografía",
+            "en": "There are no layers of lines in the project: import one in Topography"}
+"""El motivo de «Serie de perfiles…» en gris sin capas de líneas (T44): el mismo texto que el error que daba al pulsarla."""
 
 
 def _module(name: str) -> ModuleType:
@@ -462,6 +470,63 @@ class ProfileStoreUiTest(unittest.TestCase):
         self.assertEqual(self.drawn._STATE.exaggeration, 2.0)
         self.assertEqual(opener.modal(self.context, press("LEFTMOUSE", at=(0.0, 0.0))), {"PASS_THROUGH"})  # sigue sin editarse
         opener.modal(self.context, press("ESC"))
+
+
+    # --- (h) Sin capas de líneas y el nombre libre (T44) ------------------------------------------------------------------------------
+
+    def test_h_without_layers_of_lines_the_series_is_grey_and_the_proposed_name_is_free(self) -> None:
+        """UI-03, UI-13, UI-21 (T44; hallazgos 4 y 8 del H3): sin capas de líneas en el proyecto, «Serie de perfiles…» no se puede lanzar y
+        lo dice (``poll_message_set``, que Blender enseña en su descripción emergente) y el menú Topografía la dibuja en gris, en español y
+        en inglés; el error al pulsarla queda solo para lo que no se ve desde el menú. «Guardar perfil» abre con el primer nombre libre donde
+        se guardará: con «Perfil 1» guardado en el proyecto, «Perfil 2» y sin el aviso de sustituir; con una superficie de V01, «Perfil 1»
+        (en V01 no hay ninguno); en inglés, «Profile 2» con «Profile 1» guardado."""
+        series = self.tool.GEOBLENDER_OT_gis_create_profile_series
+        commands = _module("bl.ui.commands")
+
+        def polled() -> tuple[bool, list[str]]:
+            messages: list[str] = []
+            with mock.patch.object(series, "poll_message_set", classmethod(lambda _cls, text: messages.append(text)), create=True):
+                return bool(series.poll(bpy.context)), messages
+
+        for language in ("es", "en"):
+            with self.subTest(idioma=language):
+                self.i18n.set_language(language)
+                self.assertEqual(polled(), (False, [NO_LINES[language]]))
+                self.assertEqual(commands.not_applicable(None, commands.catalog().commands[SERIES]), NO_LINES[language])
+                shown = draw(getattr(bpy.types, TOPOGRAPHY), bpy.context)
+                (item,) = [item for item in shown.items if item.target == SERIES]
+                self.assertFalse(item.enabled)
+        self.i18n.set_language("es")
+        with mock.patch.object(self.session, "write_unavailable", return_value="Proyecto en solo lectura: prueba"):
+            self.assertEqual(polled(), (False, ["Proyecto en solo lectura: prueba"]))  # lo de siempre, antes
+
+        trace = np.array([[CENTER[0] - 50.0, CENTER[1] - 20.0], [CENTER[0] + 40.0, CENTER[1] + 25.0]])
+        self.store.save_profile(self.project, "Perfil 1", [self.store.SurfaceInput(GROUND, GROUND)], step_m=5.0, trace=trace)
+        context = SimpleNamespace(**{**vars(self.context), "window_manager": SimpleNamespace(invoke_props_dialog=lambda op, **options: {"RUNNING_MODAL"})})
+
+        def proposed(*names: str) -> tuple[str, str]:
+            tool = self.start(*names)
+            self.click(tool, (-60.0, -40.0), (50.0, 30.0))
+            tool.modal(self.context, press("RET"))
+            saver = self.saver("")
+            self.assertEqual(saver.invoke(context, None), {"RUNNING_MODAL"})
+            saver.layout = FakeLayout()
+            self.tool.GEOBLENDER_OT_gis_save_profile.draw(saver, self.context)
+            tool.modal(self.context, press("ESC"))
+            return saver.profile_name, " ".join(saver.layout.texts())
+
+        name, texts = proposed(GROUND)
+        self.assertEqual(name, "Perfil 2")
+        self.assertNotIn("ya está guardado", texts)
+        self.assertIn("Se guarda en el proyecto", texts)
+        self.scene_versions.set_active(bpy.context, self.project, self.v1.uid, remember=False)
+        name, texts = proposed(GROUND, DESIGN)
+        self.assertEqual(name, "Perfil 1")
+        self.assertIn("Se guarda en la versión V01", texts)
+        self.scene_versions.set_active(bpy.context, self.project, None, remember=False)
+        self.i18n.set_language("en")
+        self.store.save_profile(self.project, "Profile 1", [self.store.SurfaceInput(GROUND, GROUND)], step_m=5.0, trace=trace)
+        self.assertEqual(proposed(GROUND)[0], "Profile 2")
 
 
 if __name__ == "__main__":

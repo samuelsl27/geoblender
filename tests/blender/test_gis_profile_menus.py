@@ -31,6 +31,9 @@ es de verdad (las órdenes, el almacén de ``gis.profile_store``, la procedencia
   aparte y sin marcar; sin ella, «Crear la serie» en gris y, desde un guion, rechazada sin escribir; al crearla, su primer perfil se abre en
   el alzado.
 - UI-34 (m; T35): los recuentos en singular y en plural («1 par de transversales se corta», «Serie de 1 perfil»).
+- UI-03, UI-21 (n; T44, hallazgo 8 del H3): el diálogo propone el primer nombre libre donde se guardará la serie: con «Serie 1»
+  guardada en V01, «Serie 2» y sin el aviso de sustituir; sin versión activa (se guarda en el proyecto), «Serie 1»; en inglés, «Series 2».
+  Con una capa de líneas, la orden está activa (sin ella, en gris: ``test_gis_profile_store_ui.py``, h).
 - RF-028-02, UI-04, UI-06/08 (i; T33): la lista de la serie da el nombre para una persona de cada superficie (nunca la clave interna), sin
   la máscara; con V01 activa, marcadas de partida las de V01 y el terreno (el único MDT del proyecto).
 
@@ -709,6 +712,46 @@ class ProfileMenusTest(unittest.TestCase):
         card = _module("bl.ui.profile_card")
         obj = SimpleNamespace(geoblender=SimpleNamespace(dataset_uid=stored.records[0].uid, kind="PROFILE"), name="traza")
         self.assertIn("1 perfil", [line.text for line in card.profile_lines(self.project, obj)])
+
+
+    # --- (n) El nombre libre por defecto (T44) --------------------------------------------------------------------------------------
+
+    def test_n_the_proposed_name_is_the_first_free_one_where_it_is_saved(self) -> None:
+        """UI-03, UI-21 (T44; hallazgo 8 del H3): con V01 activa (lo propuesto se guarda en V01), el diálogo abre con «Serie 1» y sin aviso;
+        creada, el siguiente abre con «Serie 2», sin el aviso de sustituir y con «Crear la serie» activa; sin versión activa (al proyecto,
+        donde no hay ninguna «Serie 1»), con «Serie 1»; en inglés, con «Series 1» creada en V01, «Series 2». Con la capa de ejes, la orden
+        está activa."""
+        series = self.commands.registered_class(SERIES)
+        self.assertTrue(series.poll(bpy.context))
+        self.assertEqual(self.commands.not_applicable(None, self.commands.catalog().commands[SERIES]), "")
+        self.scene_versions.set_active(bpy.context, self.project, self.v1.uid, remember=False)
+        saved = {item.name for item in self.store.list_profiles(self.project, self.v1.uid)}
+        self.assertNotIn("Serie 1", saved)
+
+        def opened(**values: Any) -> Any:
+            fake = self.series(use=(GROUND, DESIGN), start_m="0", spacing_m="80", left_m="20", right_m="20", **values)
+            fake.axis_line = self.line_id(fake, "Eje recto")
+            return fake
+
+        fake = opened()
+        self.assertEqual(fake.series_name, "Serie 1")
+        self.assertEqual(fake._cls.execute(fake, self.context), {"FINISHED"}, self.reports)
+        self.assertEqual(self.store.read_profile(self.project, "Serie 1", version_uid=self.v1.uid).version_uid, self.v1.uid)
+        fake = opened()
+        self.assertEqual(fake.series_name, "Serie 2")
+        layout = self.footer_drawn(fake)
+        texts = " ".join(layout.texts())
+        self.assertNotIn("ya está guardada", texts)
+        self.assertIn("Se guarda en la versión V01", texts)
+        self.assertEqual([item for item in layout.items if item.target == "replace"], [])
+        self.assertEqual([item for item in layout.of_kind("operator") if item.target == SERIES], [])  # sin el botón en gris
+        self.scene_versions.set_active(bpy.context, self.project, None, remember=False)
+        self.assertEqual(self.series().series_name, "Serie 1")
+        self.scene_versions.set_active(bpy.context, self.project, self.v1.uid, remember=False)
+        self.i18n.set_language("en")
+        fake = opened(series_name="Series 1")
+        self.assertEqual(fake._cls.execute(fake, self.context), {"FINISHED"}, self.reports)
+        self.assertEqual(opened().series_name, "Series 2")
 
 
 if __name__ == "__main__":
