@@ -13,6 +13,8 @@ lo demás es de verdad. Es lo que el H1 vio mal en pantalla (T13, hallazgo 1):
 - ninguna etiqueta ni casilla cortada (``label_px`` ≤ el ancho del diálogo) a 1,0, 1,25 y 1,5556, en español y en inglés;
 - (T35) «Serie de perfiles…» como se abre (el eje en L de la capa, paso de 20 m, semianchos de 25 m) y con el longitudinal, **con el aviso
   de los cruces**, cabe entera a 1,0, 1,25 y 1,5556, dibujada a cada escala (medía 670 px con el aviso en tres líneas).
+- (T40) la misma serie con el nombre de una ya guardada (el aviso de sustituir y su casilla) cabe también a las tres escalas, en español y
+  en inglés (medía 710 px: 1.104 a 1,5556).
 
 Tarda unos segundos (construir el proyecto): paso «hito». Se ejecuta con ``tools/run_blender_tests.py``.
 """
@@ -174,6 +176,41 @@ class ProfileListsH1Test(unittest.TestCase):
                     self.assertLessEqual(self.labels.label_px(warning[0].text, icon=True, scale=scale), width)
                     self.assertTrue(dh.fit(height, self.tool.DIALOG_WIDTH, scale).fits, f"{height} px × {scale}")
                 print(f"[MEDIDA] serie del H1 con el aviso de los cruces, {language} a {scale}: {height} px ({height * scale:.0f} px en pantalla)")
+
+    def test_d_the_series_with_a_saved_name_fits_at_every_scale(self) -> None:
+        """UI-01, UI-02, UI-15, UI-28 (T40; sale de la verificación única): la serie del H1 de la prueba (c) con el nombre de una serie ya
+        guardada en V01 (el aviso de lo que se pierde y la casilla de sustituir, de la T35) medía 710 px y no cabía a 1,5556. Sin marcar y
+        marcada la casilla, cabe en 1920 × 1001 dibujada a 1,0, 1,25 y 1,5556, en español y en inglés; lo que se pierde sigue a la vista, en
+        rojo, la casilla aparte y sin marcar de partida, y ninguna etiqueta ni casilla se corta (``label_px``)."""
+        width = self.labels.dialog_width(self.tool.DIALOG_WIDTH)
+        for language in ("es", "en"):
+            self.i18n.set_language(language)
+            fake = self.opened(SERIES)
+            fake.longitudinal = True
+            saved = SimpleNamespace(name=fake.series_name, kind="series", version_uid=self.v1.uid, version_code="V01",
+                                    sections=tuple((index, f"P-0+{index * 20:03d}") for index in range(6)))
+            with mock.patch.object(self.tool._CHOICES, "saved", (saved,)):
+                for replace in (False, True):
+                    fake.replace = replace
+                    for scale in dh.SCALES:
+                        with mock.patch.object(self.labels.compat, "ui_scale", return_value=scale):
+                            layout = self.drawn(fake)
+                        height = dh.height(layout)
+                        texts = " ".join(layout.texts())
+                        with self.subTest(idioma=language, sustituir=replace, escala=scale):
+                            boxes = [item for item in layout.items if item.target == "replace"]
+                            self.assertEqual(len(boxes), 1, layout.texts())
+                            self.assertIn("6 perfiles" if language == "es" else "6 profiles", texts)
+                            self.assertTrue([item for item in layout.items if item.alert and item.kind == "label"], layout.texts())
+                            self.assertTrue(dh.fit(height, self.tool.DIALOG_WIDTH, scale).fits, f"{height} px × {scale}")
+                            for item in layout.items:
+                                checkbox = item.kind == "prop" and item.target in ("use", "replace")
+                                if (item.kind != "label" and not checkbox) or not item.text:
+                                    continue
+                                self.assertLessEqual(self.labels.label_px(item.text, icon=checkbox or item.icon != "NONE", scale=scale), width,
+                                                     item.text)
+                        print(f"[MEDIDA] serie del H1 con un nombre guardado (sustituir: {replace}), {language} a {scale}: {height} px "
+                              f"({height * scale:.0f} px en pantalla)")
 
 
 if __name__ == "__main__":

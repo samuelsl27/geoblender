@@ -31,9 +31,24 @@ SCALES: tuple[float, ...] = (1.0, 1.25, 1.5556)
 FIELD_KINDS = ("prop", "prop_search", "prop_enum")
 
 
+def _footer_splits(items: list[Any]) -> set[int]:
+    """Los ``split`` que llevan un ``template_popup_confirm`` en una de sus filas: el pie del diálogo con el botón de aceptar en gris al
+    lado (``docs/trampas.md`` §5; ``bl.ops.gis_profile.draw_footer``). Es **la fila de botones** que :data:`CHROME_PX` ya cuenta, así que
+    el botón en gris de ese pie no suma otra fila (spec 028, T40: el modelo la contaba dos veces)."""
+    found = set()
+    for item in items:
+        if item.kind == "template_popup_confirm" and item.layout is not None:
+            parent = item.layout.parent
+            if parent is not None and getattr(parent, "kind", "") == "split":
+                found.add(id(parent))
+    return found
+
+
 def height(shown: Any) -> int:
     """Lo que mide, en píxeles a escala 1,0, el diálogo dibujado en ``shown`` (un ``FakeLayout``)."""
-    items = shown.items
+    footers = _footer_splits(shown.items)
+    items = [item for item in shown.items
+             if not (item.kind == "operator" and item.layout is not None and id(item.layout.parent) in footers)]
     kinds = [item.kind for item in items]
     boxes = len({
         id(item.layout) for item in items

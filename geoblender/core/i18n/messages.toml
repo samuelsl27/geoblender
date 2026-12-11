@@ -16950,9 +16950,6 @@ es = "Elija el perfil o la serie que se exporta"
 ["Create the series"]
 es = "Crear la serie"
 
-["Cross sections"]
-es = "Perfiles transversales"
-
 ["DXF: available with spec 023"]
 es = "DXF: disponible con la spec 023"
 
@@ -17380,3 +17377,70 @@ es = "{text}; descartadas: {why}"
 
 ["{text}; {more}"]
 es = "{text}; {more}"
+
+# Spec 028, T40: la exageración vertical a la vista, el área entre dos superficies del perfil abierto y el aviso de sustituir lo guardado.
+["H = V"]
+es = "H = V"
+
+["V: exaggeration ({value})"]
+es = "V: exageración ({value})"
+
+["A: area between surfaces"]
+es = "A: área entre superficies"
+
+["Draw the trace of the profile first: the area is measured between two of its surfaces"]
+es = "Dibuje antes la traza del perfil: el área se mide entre dos de sus superficies"
+
+["Open a profile in the elevation first: {path}"]
+es = "Abra antes un perfil en el alzado: {path}"
+
+["The profile has a single surface («{surface}»): the area needs two; draw or save it with another surface"]
+es = "El perfil tiene una sola superficie («{surface}»): el área necesita dos; dibújelo o guárdelo con otra superficie"
+
+["«{second}» above «{first}»: {area} [CAL]"]
+es = "«{second}» por encima de «{first}»: {area} [CAL]"
+
+["«{second}» below «{first}»: {area} [CAL]"]
+es = "«{second}» por debajo de «{first}»: {area} [CAL]"
+
+["Surface {number} of the profile"]
+es = "Superficie {number} del perfil"
+
+["First surface"]
+es = "Primera superficie"
+
+["Second surface"]
+es = "Segunda superficie"
+
+["Surface of the profile from which the area is measured, above and below it"]
+es = "Superficie del perfil desde la que se mide el área, por encima y por debajo de ella"
+
+["Surface of the profile whose area above and below the first is measured"]
+es = "Superficie del perfil cuya área por encima y por debajo de la primera se mide"
+
+["The stretches without data in either of the two are not counted"]
+es = "Los tramos sin dato en alguna de las dos no cuentan"
+
+["Calculated with the elevations of the profile at its stations; nothing is written in the project"]
+es = "Calculado con las cotas del perfil en sus estaciones; no se escribe nada en el proyecto"
+
+["Close"]
+es = "Cerrar"
+
+["Choose two surfaces of the profile"]
+es = "Elija dos superficies del perfil"
+
+["The profile «{name}» is already saved {where}"]
+es = "El perfil «{name}» ya está guardado {where}"
+
+["The series «{name}» is already saved {where}"]
+es = "La serie «{name}» ya está guardada {where}"
+
+["Replace the saved one: its trace and its elevations are lost"]
+es = "Sustituir lo guardado: se pierden su traza y sus cotas"
+
+["Replace the saved one: its profile is lost"]
+es = "Sustituir lo guardado: se pierde su perfil"
+
+["Replace the saved one: its {count} profiles are lost"]
+es = "Sustituir lo guardado: se pierden sus {count} perfiles"

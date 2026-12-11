@@ -340,6 +340,18 @@ entry = "R-31"
 action = "D"
 frequency = 2
 
+# «Área entre dos superficies del perfil…» (spec 028, T40; RF-028-14, P3; propuesta por defecto de la sesión principal, revisable): con un
+# perfil en el alzado, el área de una superficie por encima y por debajo de otra; también la tecla A del alzado. No escribe nada.
+[[menu.group.item]]
+key = "geoblender.gis_profile_area"
+label.en = "Area between two surfaces of the profile…"
+label.es = "Área entre dos superficies del perfil…"
+description.en = "Area between two surfaces of the profile open in the elevation, above and below the first (CALCULATED); nothing is written in the project"
+description.es = "Área entre dos superficies del perfil abierto en el alzado, por encima y por debajo de la primera (CALCULADO); no se escribe nada en el proyecto"
+entry = "R-31"
+action = "D"
+frequency = 1
+
 [[menu.group.item]]
 key = "geoblender.gis_create_profile_series"
 label.en = "Profile series…"

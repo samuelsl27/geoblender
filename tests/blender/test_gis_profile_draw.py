@@ -19,6 +19,8 @@ norte, con trazas a −81° y a 0°.
 - RF-028-09, UI-12, UI-28 (g; T34, hallazgo 2 del H1): con 15 superficies de cotas dispares y con una traza de 19 m, la abscisa va
   de 0 a la longitud y llena el ancho; la exageración que hace legible el alzado se aplica solo en la vista y se rotula; la leyenda
   (plegada) y los rótulos de las líneas caben y no se pisan.
+- RF-028-09, D-9 (h; T40): la exageración se elige a la vista entre H = V, ×2, ×5 y ×10; la elegida se aplica y se rotula y, si con
+  ella el perfil no cabe, manda el encuadre de la T34 (rotulado); el perfil, sus filas del CSV y sus bytes no cambian.
 - Principio 8, S-2 (f): ``show`` pone un manejador ``POST_PIXEL`` (uno solo aunque se repita), ``hide`` lo quita y desactivar
   Geoblender lo quita también; solo se pinta en el área elegida.
 
@@ -389,6 +391,57 @@ class ProfileDrawTest(unittest.TestCase):
                         if curve.label is not None:
                             self.assertLessEqual(abs(curve.label.y + 0.35 * font - float(curve.runs[-1][-1][1])),
                                                  2.0 * self.draw.ROW_PX * scale + 1e-6, curve.name)
+
+    # --- (h) La exageración elegida a la vista (T40) -----------------------------------------------------------------------------
+
+    def test_the_chosen_exaggeration_only_changes_the_view(self) -> None:
+        """RF-028-09, D-9 (T40; sale de la verificación única): la exageración se elige a la vista entre H = V, ×2, ×5 y ×10 (la tecla de
+        la herramienta las recorre en ese orden y vuelve a H = V). Con ×5 elegida, el alzado pintado la aplica (``mapping.exaggeration`` = 5:
+        un metro de cota mide cinco de abscisa) y la rotula («Exageración vertical ×5,0»); con ×10 en una región baja, donde el perfil no
+        cabe, manda el encuadre de la T34 y lo rotula («…, para que se lea»). El perfil, sus filas del CSV y sus bytes, bit a bit iguales
+        que con H = V: la exageración nunca entra en lo guardado ni en lo exportado."""
+        draw, store = self.draw, _module("gis.profile_store")
+        self.assertEqual(draw.EXAGGERATIONS, (1.0, 2.0, 5.0, 10.0))
+        self.assertEqual([draw.next_exaggeration(value) for value in draw.EXAGGERATIONS], [2.0, 5.0, 10.0, 1.0])
+        self.assertEqual(draw.next_exaggeration(3.0), 5.0)  # una que no es de la lista: la siguiente
+        self.assertEqual(draw.next_exaggeration(40.0), 1.0)
+        self.assertEqual(draw.exaggeration_text(1.0), "H = V")
+        self.assertEqual(draw.exaggeration_text(5.0), "×5,0")
+        profile = self._profile(-81.0, rows=2, gap=(60.0, 90.0))
+
+        def csv(shown: object) -> tuple[list[tuple[str, ...]], bytes]:
+            stored = SimpleNamespace(sections=(SimpleNamespace(name="Perfil de prueba", profile=shown),), surfaces=())
+            rows = store.profile_csv_rows(stored)
+            return rows, store.profile_csv_bytes(rows)
+
+        rows_before, bytes_before = csv(profile)
+        z_before, s_before = profile.z.tobytes(), profile.stations.s.tobytes()
+        area = SimpleNamespace(as_pointer=lambda: 4343, tag_redraw=lambda: None, regions=())
+        tall_region = SimpleNamespace(type="WINDOW", x=0, y=0, width=900, height=900)
+        low_region = SimpleNamespace(type="WINDOW", x=0, y=0, width=900, height=400)  # ×10 no cabe; ×2, sí
+        with mock.patch.object(self.overlay, "paint"), mock.patch.object(draw, "_measure", _measure):
+            draw.show(profile, area)
+            plain = draw.paint_region(area, tall_region, scale=1.0)
+            draw.show(profile, area, exaggeration=5.0)
+            five = draw.paint_region(area, tall_region, scale=1.0)
+            draw.show(profile, area, exaggeration=10.0)
+            fitted = draw.paint_region(area, low_region, scale=1.0)
+        self.assertEqual(plain.mapping.exaggeration, 1.0)
+        self.assertIn("H = V (sin exageración vertical)", self._texts(plain))
+        self.assertEqual(five.mapping.exaggeration, 5.0)
+        x0, y0 = five.mapping.to_px(0.0, 400.0)
+        x1, y1 = five.mapping.to_px(10.0, 410.0)
+        self.assertAlmostEqual(float(y1 - y0), 5.0 * float(x1 - x0), delta=1e-9)
+        self.assertIn("Exageración vertical ×5,0", self._texts(five))
+        self.assertNotIn("H = V (sin exageración vertical)", self._texts(five))
+        self.assertEqual(fitted.mapping.exaggeration, 2.0)
+        self.assertIn("Exageración vertical ×2,0, para que se lea", self._texts(fitted))
+        self.assertTrue([text for text in self._texts(fitted) if text.endswith(", para que se lea")], self._texts(fitted))
+        self.assertIs(draw.shown(), profile)
+        self.assertEqual((profile.z.tobytes(), profile.stations.s.tobytes()), (z_before, s_before))
+        rows_after, bytes_after = csv(draw.shown())
+        self.assertEqual(rows_after, rows_before)
+        self.assertEqual(bytes_after, bytes_before)
 
     # --- (f) El manejador y el área ---------------------------------------------------------------------------------------------
 

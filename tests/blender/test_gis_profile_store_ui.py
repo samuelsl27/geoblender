@@ -19,6 +19,8 @@ la disposición «Diseño y perfil», su segunda área y el diálogo que abre In
 - UI-15, UI-20, UI-34 (f; T35): «Guardar perfil» lleva los botones de Geoblender («Guardar» y «Cancelar»); con el nombre de un perfil
   guardado en el mismo sitio dice qué se pierde y pide marcar «Sustituir lo guardado» (sin marcar, «Guardar» en gris y la orden se niega
   sin escribir); marcada, lo sustituye.
+- RF-028-09, D-9, UI-32 (g; T40): ``V`` recorre la exageración vertical (H = V, ×2, ×5, ×10) en la herramienta y en un perfil abierto; la
+  barra de estado la dice; con ×5, lo guardado y su CSV son los del perfil sin exagerar.
 - UI-13 (e): con el proyecto en solo lectura, guardar está en gris con su causa, Intro lo dice sin abrir nada y la herramienta sigue.
 
 Se ejecuta con ``tools/run_blender_tests.py``.
@@ -401,10 +403,9 @@ class ProfileStoreUiTest(unittest.TestCase):
         self.assertEqual(saver.invoke(context, None), {"RUNNING_MODAL"})
         saver.layout = FakeLayout()
         self.tool.GEOBLENDER_OT_gis_save_profile.draw(saver, self.context)
-        self.assertIn("El perfil «Perfil doble» ya está guardado en el proyecto: si se sustituye, se pierden su traza y sus cotas",
-                      " ".join(saver.layout.texts()))
-        (box,) = [item for item in saver.layout.items if item.target == "replace"]
-        self.assertEqual((box.text, box.properties), ("Sustituir lo guardado", False))
+        self.assertIn("El perfil «Perfil doble» ya está guardado en el proyecto", " ".join(saver.layout.texts()))
+        (box,) = [item for item in saver.layout.items if item.target == "replace"]  # lo que se pierde, en la casilla (T40)
+        self.assertEqual((box.text, box.properties), ("Sustituir lo guardado: se pierden su traza y sus cotas", False))
         (blocked,) = [item for item in saver.layout.of_kind("operator") if item.target == self.tool.SAVE_PROFILE]
         self.assertEqual((blocked.text, blocked.enabled), ("Guardar", False))
         self.assertEqual(saver.execute(self.context), {"CANCELLED"})
@@ -415,6 +416,50 @@ class ProfileStoreUiTest(unittest.TestCase):
         again = self.store.read_profile(self.project, "Perfil doble")
         self.assertNotEqual(again.operation_uid, first.operation_uid)
         self.assertEqual(len(again.sections[0].trace), 3)
+
+    # --- (g) La exageración vertical, a la vista (T40) ---------------------------------------------------------------------------------
+
+    def test_g_the_exaggeration_is_chosen_with_v_and_never_saved(self) -> None:
+        """RF-028-09, D-9, UI-32 (T40; sale de la verificación única): la herramienta se abre con H = V y ``V`` recorre H = V, ×2, ×5, ×10 y
+        vuelta a H = V; la barra de estado dice la tecla y la elegida, y el alzado la aplica y la rotula. Con ×5, guardar deja las cotas del
+        perfil provisional bit a bit y sus filas del CSV iguales que las del perfil sin exagerar, y nada de la exageración en los ajustes de
+        la operación. Un perfil guardado se abre con H = V y ``V`` también lo cambia (solo la vista)."""
+        tool = self.start(GROUND)
+        self.click(tool, (-70.0, -60.0), (40.0, -60.0), (40.0, 50.0))
+        self.assertEqual(self.drawn._STATE.exaggeration, 1.0)
+        self.assertIn("V: exageración (H = V)", self.status[-1])
+        seen = []
+        for _ in range(4):
+            self.assertEqual(tool.modal(self.context, press("V")), {"RUNNING_MODAL"})
+            seen.append(self.drawn._STATE.exaggeration)
+        self.assertEqual(seen, [2.0, 5.0, 10.0, 1.0])
+        self.assertIn("V: exageración (H = V)", self.status[-1])
+        tool.modal(self.context, press("V"))
+        tool.modal(self.context, press("V"))
+        self.assertEqual(self.drawn._STATE.exaggeration, 5.0)
+        self.assertIn("V: exageración (×5,0)", self.status[-1])
+        self.assertEqual(len(tool._points), 3)  # V no toca la traza
+        provisional = tool._profile
+        tool.modal(self.context, press("RET"))
+        saver = self.saver("Perfil exagerado")
+        self.assertEqual(saver.execute(self.context), {"FINISHED"}, self.reports)
+        self.assertEqual(self.drawn._STATE.exaggeration, 5.0)  # la vista sigue como estaba
+        stored = self.store.read_profile(self.project, "Perfil exagerado")
+        self.assertEqual(stored.sections[0].profile.z.tobytes(), provisional.z.tobytes())
+        self.assertEqual(stored.sections[0].profile.stations.s.tobytes(), provisional.stations.s.tobytes())
+        self.assertFalse([key for key in stored.settings if "exag" in key.lower()], stored.settings)
+        plain = SimpleNamespace(sections=(SimpleNamespace(name=stored.sections[0].name, profile=provisional),), surfaces=())
+        self.assertEqual(self.store.profile_csv_rows(stored), self.store.profile_csv_rows(plain))
+        self.assertEqual(tool.modal(self.context, press("ESC")), {"CANCELLED"})
+
+        opener = self.opener("Perfil exagerado")
+        self.assertEqual(opener.execute(self.context), {"RUNNING_MODAL"}, self.reports)
+        self.assertEqual(self.drawn._STATE.exaggeration, 1.0)
+        self.assertIn("V: exageración (H = V)", self.status[-1])
+        self.assertEqual(opener.modal(self.context, press("V")), {"RUNNING_MODAL"})
+        self.assertEqual(self.drawn._STATE.exaggeration, 2.0)
+        self.assertEqual(opener.modal(self.context, press("LEFTMOUSE", at=(0.0, 0.0))), {"PASS_THROUGH"})  # sigue sin editarse
+        opener.modal(self.context, press("ESC"))
 
 
 if __name__ == "__main__":

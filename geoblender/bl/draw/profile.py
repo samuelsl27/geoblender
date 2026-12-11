@@ -18,7 +18,8 @@ llegan en float64 y solo los píxeles finales son ``float``). La abscisa es la l
 - **El encuadre** (T34, hallazgo 2 del H1): la abscisa va siempre de la primera a la última estación (de 0 a la longitud) a todo lo
   ancho, con un margen en píxeles; el sobrante, en vertical. Si a la exageración pedida el relieve no cabe o mide menos de
   :data:`READABLE_PX`, se aplica la de la serie 1, 2, 5 × 10ⁿ que lo arregla, rotulada («…, para que se lea») y solo en la vista (D-9:
-  ni el perfil ni lo guardado o exportado la llevan). La leyenda se pliega en columnas (y resume lo que no quepa) y los rótulos de las
+  ni el perfil ni lo guardado o exportado la llevan). La pedida la elige la persona a la vista entre :data:`EXAGGERATIONS` (H = V, ×2,
+  ×5 y ×10; :func:`next_exaggeration`, la tecla ``V`` de la orden; T40). La leyenda se pliega en columnas (y resume lo que no quepa) y los rótulos de las
   líneas se separan una fila o, si no caben cerca de su final, quedan solo en la leyenda: nada se sale ni se pisa (UI-28).
 - **El cursor** (T10; RF-028-11): :func:`probe_at` pasa un píxel de la región a su abscisa con la inversa del :class:`Mapping` y de ella
   a X, Y y las cotas con ``gis.profiles.probe`` (lógica pura); :func:`cursor_items` es lo que se pinta de él (una línea vertical, una
@@ -55,9 +56,9 @@ if TYPE_CHECKING:
     from ...gis.profiles import Probe, Profile
 
 __all__ = [
-    "BACKGROUND_HEX", "DASHES", "FONT_PX", "ROW_PX", "STROKES", "Curve", "Elevation", "Mapping", "build", "cursor", "cursor_items",
-    "cursor_texts", "dash_segments", "drawing", "hex_of", "hide", "hover", "nice_ticks", "overlap_insets", "paint_region", "probe_at",
-    "register", "show", "shown", "unregister",
+    "BACKGROUND_HEX", "DASHES", "EXAGGERATIONS", "FONT_PX", "ROW_PX", "STROKES", "Curve", "Elevation", "Mapping", "build", "cursor",
+    "cursor_items", "cursor_texts", "dash_segments", "drawing", "exaggeration_text", "hex_of", "hide", "hover", "next_exaggeration",
+    "nice_ticks", "overlap_insets", "paint_region", "probe_at", "register", "show", "shown", "unregister",
 ]
 
 LOGGER = logging.getLogger("geoblender.bl.draw")
@@ -116,6 +117,9 @@ DASHES: dict[str, tuple[float, ...] | None] = {
 """Lo que pinta y lo que deja cada trazo, alternos, en px a la escala 1."""
 _NICE = (1.0, 2.0, 5.0)
 _MIN_STEP_M = 0.01
+EXAGGERATIONS: tuple[float, ...] = (1.0, 2.0, 5.0, 10.0)
+"""Las exageraciones verticales que se eligen a la vista (spec 028, T40; RF-028-09): H = V, ×2, ×5 y ×10, en ese orden (la tecla ``V``
+de la herramienta y de un perfil abierto las recorre). Solo la vista (D-9): nunca entran en el perfil, lo guardado ni lo exportado."""
 
 
 def _rgba(color: str) -> Color:
@@ -259,11 +263,28 @@ def _runs(values: np.ndarray) -> list[tuple[int, int]]:
     return list(zip(np.flatnonzero(edges == 1).tolist(), np.flatnonzero(edges == -1).tolist(), strict=True))
 
 
+def _factor(exaggeration: float) -> str:
+    """El factor de una exageración como se rotula («5,0», «0,05»): un decimal o los que hagan falta si es menor que 1."""
+    return format_number(exaggeration, max(1, -math.floor(math.log10(exaggeration))))
+
+
+def next_exaggeration(current: float) -> float:
+    """La exageración de :data:`EXAGGERATIONS` que sigue a ``current`` (la siguiente mayor); tras la última, H = V (T40)."""
+    return next((value for value in EXAGGERATIONS if value > current * (1.0 + 1e-12)), EXAGGERATIONS[0])
+
+
+def exaggeration_text(exaggeration: float) -> str:
+    """La exageración elegida, corta (la barra de estado; T40): «H = V» o «×5,0», con el factor como en el rótulo del alzado."""
+    if exaggeration == 1.0:
+        return tr("H = V")
+    return f"×{_factor(exaggeration)}"
+
+
 def _exaggeration_text(exaggeration: float, fitted: bool) -> str:
     """El rótulo de la exageración: «H = V», la elegida o, si el alzado la ha cambiado (``fitted``), la que lo hace legible."""
     if exaggeration == 1.0:
         return tr("H = V (no vertical exaggeration)")
-    factor = format_number(exaggeration, max(1, -math.floor(math.log10(exaggeration))))
+    factor = _factor(exaggeration)
     if fitted:
         return tr("Vertical exaggeration ×{factor}, so that it can be read", factor=factor)
     return tr("Vertical exaggeration ×{factor}", factor=factor)

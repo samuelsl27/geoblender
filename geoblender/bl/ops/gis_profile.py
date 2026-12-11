@@ -23,6 +23,12 @@ RF-028-10, RF-028-11, RF-028-25; plan 028 §5.5, P-1, P-2 y P-3; UI-04, UI-07, U
   dice la abscisa, X, Y y la cota de cada superficie en ese punto, y la planta lleva su **marca** sobre la traza (``TRACE.mark``). Los dos
   se quitan al salir del alzado, al cambiar la traza y al cerrar, y **nunca** entran en el perfil, en lo guardado ni en lo exportado
   (RF-028-11): la orden solo pasa el píxel; la abscisa y las cotas son del dominio.
+- **La vista del alzado** (spec 028, T40; RF-028-09, RF-028-14), con la herramienta y con un perfil guardado abierto, sin modificadores:
+  **``V``** recorre la exageración vertical (H = V, ×2, ×5, ×10; ``bl.draw.profile.EXAGGERATIONS``), que la barra de estado dice y el
+  alzado rotula; si con ella el perfil no cabe o no se lee, manda el encuadre de la T34. Solo la vista (D-9): ni el perfil ni lo guardado
+  o exportado la llevan. **``A``** abre «Área entre dos superficies del perfil…» (:class:`GEOBLENDER_OT_gis_profile_area`, también en
+  Topografía ▸ Perfiles): la segunda superficie por encima y por debajo de la primera, con ``gis.profiles.area_between`` (CALCULADO, m² con
+  coma); sin perfil o con una sola superficie, en gris con su motivo (:func:`area_unavailable`). No escribe nada.
 - **Nada se escribe en el proyecto** (RF-028-10, UI-18): la traza dibujada no es una capa (P-3) y guardar es «Guardar perfil» (T11).
   Intro comprueba la traza y abre «Guardar perfil de superficies…» (:class:`GEOBLENDER_OT_gis_save_profile`, interna): el nombre y dónde
   irá; guarda con ``gis.profile_store.save_profile`` en el proyecto o en la versión activa (D-7, DIFF-028c) y la herramienta pasa a
@@ -119,6 +125,12 @@ SAVE_KEYS = ("RET", "NUMPAD_ENTER")
 CANCEL_KEYS = ("ESC",)
 MOVE_KEYS = ("MOUSEMOVE", "INBETWEEN_MOUSEMOVE")
 """Las teclas (plan 028 §5.5): clic añade, ``L`` toma una línea, Retroceso quita el último, Intro guarda y Esc cancela."""
+EXAGGERATION_KEYS = ("V",)
+AREA_KEYS = ("A",)
+"""Las de la vista del alzado (spec 028, T40), sin modificadores y también con un perfil guardado abierto: ``V`` recorre la exageración
+vertical (H = V, ×2, ×5, ×10; RF-028-09, D-9) y ``A`` abre el área entre dos superficies (RF-028-14), como la ``A`` de «Medir»."""
+AREA_COMMAND = "geoblender.gis_profile_area"
+"""«Área entre dos superficies del perfil…» (T40; Topografía ▸ Perfiles y la tecla ``A`` del alzado)."""
 PICK_PX = 12.0
 """Lo que puede distar del ratón (px a la escala 1) la línea que toma ``L``."""
 PICK_FALLBACK_M = 10.0
@@ -434,16 +446,27 @@ def surface_detail(surface: ProfileSurface) -> str:
     return tr("{version} · {status}", version=version, status=status)
 
 
-def status_text(count: int, length_m: float | None, *, source: str = "", notice: str = "") -> str:
+def view_keys_text(exaggeration: float, surfaces: int) -> str:
+    """Las teclas de la vista del alzado en la barra de estado (spec 028, T40; RF-028-09, RF-028-14; UI-32): ``V`` y la exageración
+    elegida («V: exageración (H = V)») y, si el perfil tiene dos superficies o más, ``A`` para el área entre dos de ellas."""
+    from ..draw import profile as drawn
+
+    parts = [tr("V: exaggeration ({value})", value=drawn.exaggeration_text(exaggeration))]
+    if surfaces >= 2:
+        parts.append(tr("A: area between surfaces"))
+    return " · ".join(parts)
+
+
+def status_text(count: int, length_m: float | None, *, source: str = "", notice: str = "", view: str = "") -> str:
     """El texto de la barra de estado mientras se dibuja (UI-14, UI-32): lo último que pasó, el perfil provisional con sus vértices y
-    su longitud, la línea de la que sale y las teclas."""
+    su longitud, la línea de la que sale, las teclas y las de la vista del alzado (``view``, :func:`view_keys_text`; T40)."""
     from ...core import magnitudes
 
     keys = tr("Click: add a vertex · L: take the line of a layer under the mouse · Backspace: remove the last · Enter: save · Esc: cancel")
     length = magnitudes.format("length", length_m) if length_m is not None else magnitudes.format("length", 0.0)
     state = (tr("Provisional profile (not saved): 1 vertex, {length}", length=length) if count == 1
              else tr("Provisional profile (not saved): {vertices} vertices, {length}", vertices=count, length=length))
-    return " · ".join(part for part in (notice, state, source, keys) if part)
+    return " · ".join(part for part in (notice, state, source, view, keys) if part)
 
 
 # --- Las listas: las capas de líneas y las superficies (UI-04) ---------------------------------------------------------------------------
@@ -671,13 +694,35 @@ def refused_text(item: Any, where: str) -> str:
     return tr("{text}. Mark «Replace the saved one» or change the name; nothing has been saved", text=replaced_text(item, where))
 
 
+def saved_already_text(item: Any, where: str) -> str:
+    """«El perfil «Norte» ya está guardado en el proyecto» o «La serie «…» ya está guardada en la versión V01» (el aviso de sustituir; T40)."""
+    from ...gis import profile_store  # al usarlo: habilitar no lo carga
+
+    if item.kind != profile_store.KIND_SERIES:
+        return tr("The profile «{name}» is already saved {where}", name=item.name, where=where)
+    return tr("The series «{name}» is already saved {where}", name=item.name, where=where)
+
+
+def replace_box_text(item: Any) -> str:
+    """El texto de la casilla de sustituir, con lo que se pierde (T40): «Sustituir lo guardado: se pierden su traza y sus cotas» o, de una
+    serie, sus perfiles."""
+    from ...gis import profile_store  # al usarlo: habilitar no lo carga
+
+    if item.kind != profile_store.KIND_SERIES:
+        return tr("Replace the saved one: its trace and its elevations are lost")
+    if len(item.sections) == 1:
+        return tr("Replace the saved one: its profile is lost")
+    return tr("Replace the saved one: its {count} profiles are lost", count=len(item.sections))
+
+
 def draw_replace(layout: Any, owner: Any, item: Any, where: str) -> None:
-    """Lo que se pierde (en rojo, con su icono) y la casilla «Sustituir lo guardado», aparte del botón principal y sin marcar (UI-15, UI-20,
-    UI-21)."""
-    _wrapped(layout, replaced_text(item, where), alert=True, icon="ERROR")
+    """Que ya está guardado y dónde (en rojo, con su icono) y la casilla «Sustituir lo guardado» con lo que se pierde, aparte del botón
+    principal y sin marcar (UI-15, UI-20, UI-21). Spec 028, T40: lo que se pierde va en el texto de la casilla, no en otra línea, para que
+    «Serie de perfiles…» quepa a 1,5556 (UI-01)."""
+    _wrapped(layout, saved_already_text(item, where), alert=True, icon="ERROR")
     row = layout.row()
     row.use_property_split = False
-    row.prop(owner, "replace", text=tr("Replace the saved one"), translate=False)
+    row.prop(owner, "replace", text=replace_box_text(item), translate=False)
 
 
 def where_text(version_code: str) -> str:
@@ -721,6 +766,7 @@ class _ProfileModal:
         self._text = ""
         self._text_on: Any = None
         self._window = getattr(context, "window", None)
+        self._exaggeration = 1.0  # H = V al abrir la herramienta o un perfil (RF-028-09; T40)
         self._target, self._previous = open_layout(context)
         self._arrived = False
         self._hook = self._abort
@@ -746,6 +792,12 @@ class _ProfileModal:
             return {"PASS_THROUGH"}
         if kind in CANCEL_KEYS:
             return self._cancel(context, restore=True)
+        if self._profile is not None and kind in EXAGGERATION_KEYS + AREA_KEYS and not _modified(event):
+            if kind in EXAGGERATION_KEYS:  # la vista del alzado (T40): también con un perfil guardado abierto
+                self._exaggerate(context)
+            else:
+                self._area_keys(context)
+            return {"RUNNING_MODAL"}
         if not self._editing:
             return {"PASS_THROUGH"}  # un perfil guardado no se edita: orbitar, encuadrar y los menús siguen
         if kind in ADD_KEYS:
@@ -823,7 +875,26 @@ class _ProfileModal:
             return
         from ..draw import profile as drawn
 
-        drawn.show(self._profile, self._area, note=self._note())
+        drawn.show(self._profile, self._area, exaggeration=self._exaggeration, note=self._note())
+
+    def _exaggerate(self, context: Any) -> None:
+        """``V`` (T40; RF-028-09, D-9): la exageración vertical siguiente de ``bl.draw.profile.EXAGGERATIONS`` (H = V, ×2, ×5, ×10 y otra
+        vez H = V), solo en la vista: el perfil, la traza y lo guardado no cambian. Si con ella el perfil no cabe o no se lee, el alzado
+        aplica la del encuadre de la T34 y lo rotula."""
+        from ..draw import profile as drawn
+
+        self._exaggeration = drawn.next_exaggeration(self._exaggeration)
+        self._show()
+        self._status(context)
+
+    def _area_keys(self, context: Any) -> None:
+        """``A`` (T40; RF-028-14): abre «Área entre dos superficies del perfil…» o, si no se puede (una sola superficie), dice por qué en
+        la barra de estado sin abrir nada (UI-13)."""
+        reason = area_unavailable()
+        if reason is not None:
+            self._status(context, reason)
+            return
+        open_area_dialog(context)
 
     def _plan(self) -> None:
         """La traza en planta: los vértices con la cota de la primera superficie que la tiene en ellos (o la del GeoOrigin)."""
@@ -847,11 +918,17 @@ class _ProfileModal:
         trace = np.array(self._points, dtype=np.float64)
         return float(np.sum(np.hypot(*np.diff(trace, axis=0).T)))
 
+    def _view_keys(self) -> str:
+        """Las teclas de la vista del alzado (T40), solo con un perfil en el alzado."""
+        if self._profile is None:
+            return ""
+        return view_keys_text(self._exaggeration, len(self._profile.names))
+
     def _status(self, context: Any, notice: str = "") -> None:
         if self._saved is None:
-            self._text = status_text(len(self._points), self._length(), source=self._source_text, notice=notice)
+            self._text = status_text(len(self._points), self._length(), source=self._source_text, notice=notice, view=self._view_keys())
         else:
-            self._text = saved_status_text(self._saved_text, self._stale, notice=notice)
+            self._text = saved_status_text(self._saved_text, self._stale, notice=notice, view=self._view_keys())
         self._put(context)
         _redraw(context)
 
@@ -1188,11 +1265,11 @@ def _recompute_path() -> str:
     return search.path_text(commands.catalog(), RECOMPUTE_STALE, i18n.language())
 
 
-def saved_status_text(saved: str, stale: str, *, notice: str = "") -> str:
+def saved_status_text(saved: str, stale: str, *, notice: str = "", view: str = "") -> str:
     """El texto de la barra de estado con un perfil guardado abierto (UI-32): lo último que pasó, su nombre y su sitio, «Obsoleto» con su
-    causa y lo que lo rehace (RF-028-06), y la tecla que lo cierra."""
+    causa y lo que lo rehace (RF-028-06), las teclas de la vista del alzado (``view``; T40) y la tecla que lo cierra."""
     redo = tr("{path} redoes it", path=_recompute_path()) if stale else ""
-    return " · ".join(part for part in (notice, saved, stale, redo, tr("Esc: close")) if part)
+    return " · ".join(part for part in (notice, saved, stale, redo, view, tr("Esc: close")) if part)
 
 
 class GEOBLENDER_OT_gis_save_profile(ProvenanceAwareOperator, bpy.types.Operator):
@@ -1352,6 +1429,7 @@ class _Choices:
     profiles: list[tuple[str, str, str]] = field(default_factory=list)
     sections: list[tuple[str, str, str]] = field(default_factory=list)
     picked: dict[str, tuple[str, str, int]] = field(default_factory=dict)
+    area: list[tuple[str, str, str]] = field(default_factory=list)
 
 
 _CHOICES = _Choices()
@@ -1661,11 +1739,9 @@ class GEOBLENDER_OT_gis_create_profile_series(ProvenanceAwareOperator, bpy.types
         layout = self.layout
         layout.use_property_split = True
         layout.prop(self, "series_name", text=tr("Name"), translate=False)
-        box = layout.box()
+        box = layout.box()  # el eje y sus transversales, juntos (T40: sin título aparte, para que quepa a 1,5556; UI-01, UI-26)
         box.prop(self, "axis_layer", text=tr("Axis layer"), translate=False)
         box.prop(self, "axis_line", text=tr("Axis"), translate=False)
-        box = layout.box()
-        box.label(text=tr("Cross sections"), translate=False)
         box.prop(self, "start_m", text=tr("Initial chainage (m)"), translate=False)
         box.prop(self, "spacing_m", text=tr("Step (m)"), translate=False)
         box.prop(self, "left_m", text=tr("Half-width to the left (m)"), translate=False)
@@ -2026,6 +2102,181 @@ class GEOBLENDER_OT_gis_open_saved_profile(_ProfileModal, bpy.types.Operator):
         return self.open_saved(context, found[0], found[1], found[2])
 
 
+# --- El área entre dos superficies del perfil abierto (spec 028, T40; RF-028-14, P3) ------------------------------------------------------
+
+
+def _modified(event: Any) -> bool:
+    """Si ``event`` lleva Mayús, Ctrl, Alt o la tecla del sistema (las teclas de la vista del alzado van sin ellas: Ctrl+V o Mayús+A
+    siguen siendo de Blender)."""
+    return any(bool(getattr(event, name, False)) for name in ("shift", "ctrl", "alt", "oskey"))
+
+
+def area_unavailable() -> str | None:
+    """Por qué no se puede pedir ahora el área entre dos superficies (UI-13; lo que dice el ``poll`` de «Área entre dos superficies del
+    perfil…» y la tecla ``A``), en el idioma de Geoblender, o ``None`` si se puede: sin un perfil en el alzado (la herramienta con una traza
+    válida o un perfil guardado abierto) o con un perfil de una sola superficie. No lee el proyecto."""
+    from ...core import i18n
+    from ...core.catalog import search
+    from ..ui import commands
+
+    tool = running_tool()
+    profile = None if tool is None else tool._profile
+    if profile is None:
+        if tool is not None and getattr(tool, "_editing", False):
+            return tr("Draw the trace of the profile first: the area is measured between two of its surfaces")
+        return tr("Open a profile in the elevation first: {path}", path=search.path_text(commands.catalog(), DRAW_PROFILE, i18n.language()))
+    if len(profile.names) < 2:
+        return tr("The profile has a single surface («{surface}»): the area needs two; draw or save it with another surface",
+                  surface=profile.names[0] if profile.names else "")
+    return None
+
+
+def open_area_dialog(context: Any) -> None:
+    """Abre «Área entre dos superficies del perfil…»; sin pantalla, nada (aparte para que las pruebas lo sustituyan)."""
+    if not _has_screen(getattr(context, "window_manager", None)):
+        return
+    try:
+        bpy.ops.geoblender.gis_profile_area("INVOKE_DEFAULT")
+    except RuntimeError:
+        LOGGER.info("«Área entre dos superficies» no se ha abierto", exc_info=True)
+
+
+@dataclass(frozen=True)
+class AreaResult:
+    """El área (m², CALCULADO) de la superficie ``second`` del perfil por encima y por debajo de ``first`` (los nombres, para una persona),
+    tal como la da ``gis.profiles.area_between``, y si alguno de los dos tiene tramos sin dato (``holes``), que no cuentan (RF-028-04)."""
+
+    above_m2: float
+    below_m2: float
+    first: str
+    second: str
+    holes: bool
+
+
+def area_result(first: int, second: int, profile: Profile | None = None) -> AreaResult:
+    """El área entre las superficies número ``first`` y ``second`` de ``profile`` (por defecto, el del alzado abierto) con
+    ``gis.profiles.area_between`` (RF-028-14): la orden no calcula. La misma superficie dos veces, o una que el perfil no tiene, el
+    ``GeoblenderError`` del dominio; sin perfil, ``ValueError``. Nada se escribe."""
+    from ...gis.profiles import area_between
+
+    if profile is None:
+        tool = running_tool()
+        profile = None if tool is None else tool._profile
+    if profile is None:
+        raise ValueError("no hay ningún perfil en el alzado")
+    above, below = area_between(profile, int(first), int(second))
+    z = np.asarray(profile.z, dtype=np.float64)
+    holes = bool(np.isnan(z[int(first)]).any() or np.isnan(z[int(second)]).any())
+    return AreaResult(above, below, str(profile.names[int(first)]), str(profile.names[int(second)]), holes)
+
+
+def area_texts(result: AreaResult) -> tuple[str, str]:
+    """Lo que dice el área (UI-03, UI-07): «‹segunda› por encima de ‹primera›: 1 234,56 m² [CAL]» y lo mismo por debajo, en m² con dos
+    decimales y coma (``core.magnitudes``)."""
+    from ...core import magnitudes
+
+    return (tr("«{second}» above «{first}»: {area} [CAL]", second=result.second, first=result.first,
+               area=magnitudes.format("area", result.above_m2)),
+            tr("«{second}» below «{first}»: {area} [CAL]", second=result.second, first=result.first,
+               area=magnitudes.format("area", result.below_m2)))
+
+
+def area_surface_items(_self: Any, _context: Any) -> list[tuple[str, str, str]]:
+    """Las superficies del perfil del alzado, por su nombre para una persona y su número en él (UI-04)."""
+    return _CHOICES.area or _nothing(area_unavailable() or "")
+
+
+def refresh_area_surfaces() -> None:
+    """Vuelve a leer las superficies del perfil del alzado para las listas del área (listas vivas del módulo)."""
+    tool = running_tool()
+    profile = None if tool is None else tool._profile
+    names = () if profile is None else profile.names
+    _CHOICES.area = [(str(index), str(name), tr("Surface {number} of the profile", number=index + 1)) for index, name in enumerate(names)]
+
+
+class GEOBLENDER_OT_gis_profile_area(bpy.types.Operator):
+    """Area between two surfaces of the profile open in the elevation, above and below the first (CALCULATED); nothing is written in the project"""
+
+    bl_idname = AREA_COMMAND
+    bl_label = "Area between two surfaces of the profile…"
+    bl_translation_context = TRANSLATION_CONTEXT
+    bl_options = {"REGISTER"}
+
+    first_surface: EnumProperty(  # type: ignore[valid-type]
+        name="First surface", description="Surface of the profile from which the area is measured, above and below it",
+        items=area_surface_items, options=_FIELD)
+    second_surface: EnumProperty(  # type: ignore[valid-type]
+        name="Second surface", description="Surface of the profile whose area above and below the first is measured",
+        items=area_surface_items, options=_FIELD)
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        """Con un perfil de dos superficies o más en el alzado (UI-13: si no, dice por qué)."""
+        reason = area_unavailable()
+        if reason is not None:
+            cls.poll_message_set(reason)
+            return False
+        return True
+
+    def invoke(self, context: Any, event: Any) -> set[str]:
+        """La ventana: las dos superficies (la primera y la segunda del perfil, propuestas) y el área, que se ve al cambiarlas. Nada se
+        escribe."""
+        from ..ui import commands
+
+        reason = area_unavailable()
+        if reason is not None:
+            self.report({"ERROR"}, reason)
+            return {"CANCELLED"}
+        refresh_area_surfaces()
+        self.first_surface, self.second_surface = "0", "1"
+        title = commands.text(commands.catalog().commands[AREA_COMMAND].label)
+        return context.window_manager.invoke_props_dialog(self, width=DIALOG_WIDTH, translate=False, title=title)
+
+    def _picked(self) -> tuple[int, int]:
+        return int(str(self.first_surface)), int(str(self.second_surface))
+
+    def draw(self, context: Any) -> None:
+        layout = self.layout
+        tool = running_tool()
+        if tool is not None and tool._profile is not None:
+            _wrapped(layout, tool._note())
+        layout.use_property_split = True
+        layout.prop(self, "first_surface", text=tr("First surface"), translate=False)
+        layout.prop(self, "second_surface", text=tr("Second surface"), translate=False)
+        box = layout.box()
+        try:
+            result = area_result(*self._picked())
+        except GeoblenderError as exc:
+            _wrapped(box, error_text(exc), alert=True, icon="ERROR")
+        except (ValueError, IndexError):
+            _wrapped(box, area_unavailable() or "", alert=True, icon="ERROR")
+        else:
+            for text in area_texts(result):
+                _wrapped(box, text)
+            if result.holes:
+                _wrapped(box, tr("The stretches without data in either of the two are not counted"))
+        _wrapped(layout, tr("Calculated with the elevations of the profile at its stations; nothing is written in the project"))
+        layout.row().template_popup_confirm("", text="", cancel_text=tr("Close"), translate=False)
+
+    def execute(self, context: Any) -> set[str]:
+        """Dice el área (un guion o F3; la ventana no lo necesita: la enseña al elegir): la segunda por encima y por debajo de la primera,
+        CALCULADO. Nada se escribe."""
+        reason = area_unavailable()
+        if reason is not None:
+            self.report({"ERROR"}, reason)
+            return {"CANCELLED"}
+        try:
+            result = area_result(*self._picked())
+        except GeoblenderError as exc:
+            self.report({"ERROR"}, error_text(exc))
+            return {"CANCELLED"}
+        except (ValueError, IndexError):
+            self.report({"ERROR"}, tr("Choose two surfaces of the profile"))
+            return {"CANCELLED"}
+        self.report({"INFO"}, " · ".join(area_texts(result)))
+        return {"FINISHED"}
+
+
 def _drawn() -> set[str]:
     """``{"profile"}`` si el módulo del alzado ya está importado (no se importa solo para quitarlo)."""
     return {"profile"} if f"{__package__.rsplit('.', 1)[0]}.draw.profile" in sys.modules else set()
@@ -2082,10 +2333,13 @@ def unregister() -> None:
 
 
 classes: tuple[type, ...] = (GEOBLENDER_OT_gis_draw_profile, GEOBLENDER_OT_gis_save_profile, GEOBLENDER_OT_gis_open_profile,
-                             GEOBLENDER_OT_gis_open_saved_profile, GEOBLENDER_OT_gis_create_profile_series, GEOBLENDER_OT_gis_export_profiles)
-"""T09: la herramienta; T11: guardar y abrir uno; T12: «Abrir perfil…», la serie y la exportación (las tres de Topografía ▸ Perfiles)."""
+                             GEOBLENDER_OT_gis_open_saved_profile, GEOBLENDER_OT_gis_create_profile_series, GEOBLENDER_OT_gis_export_profiles,
+                             GEOBLENDER_OT_gis_profile_area)
+"""T09: la herramienta; T11: guardar y abrir uno; T12: «Abrir perfil…», la serie y la exportación (las tres de Topografía ▸ Perfiles);
+T40: el área entre dos superficies del perfil abierto."""
 
-__all__ = ["CACHE", "CHOSEN", "DRAW_PROFILE", "EXPORT_PROFILES", "FORMAT_ITEMS", "GEOBLENDER_OT_gis_create_profile_series",
+__all__ = ["AREA_COMMAND", "AreaResult", "CACHE", "CHOSEN", "DRAW_PROFILE", "GEOBLENDER_OT_gis_profile_area", "area_result",
+           "area_surface_items", "area_texts", "area_unavailable", "open_area_dialog", "refresh_area_surfaces", "view_keys_text", "EXPORT_PROFILES", "FORMAT_ITEMS", "GEOBLENDER_OT_gis_create_profile_series",
            "GEOBLENDER_OT_gis_draw_profile", "GEOBLENDER_OT_gis_export_profiles", "GEOBLENDER_OT_gis_open_profile",
            "GEOBLENDER_OT_gis_open_saved_profile", "GEOBLENDER_OT_gis_save_profile", "GridCache", "LineLayer", "OPEN_PROFILE", "OPEN_SAVED_PROFILE",
            "SAVE_PROFILE", "TRACE", "axis_layer_items", "axis_line_items", "chosen_surfaces", "classes", "close_all", "current_project", "draw_check",

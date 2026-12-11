@@ -75,8 +75,11 @@ ELBOW = ((-60.0, -60.0), (0.0, -60.0), (0.0, 40.0))
 TOPOGRAPHY = "GEOBLENDER_MT_ui_topography"
 DRAW, OPEN, SERIES, EXPORT = ("geoblender.gis_draw_profile", "geoblender.gis_open_saved_profile",
                               "geoblender.gis_create_profile_series", "geoblender.gis_export_profiles")
-MENU_ORDERS = (DRAW, OPEN, SERIES, EXPORT)
-LABELS_ES = {DRAW: "Perfil de superficies", OPEN: "Abrir perfil…", SERIES: "Serie de perfiles…", EXPORT: "Exportar perfiles…"}
+AREA = "geoblender.gis_profile_area"
+"""«Área entre dos superficies del perfil…» (T40): en gris con su motivo sin un perfil en el alzado."""
+MENU_ORDERS = (DRAW, OPEN, AREA, SERIES, EXPORT)
+LABELS_ES = {DRAW: "Perfil de superficies", OPEN: "Abrir perfil…", AREA: "Área entre dos superficies del perfil…", SERIES: "Serie de perfiles…",
+             EXPORT: "Exportar perfiles…"}
 READ_ONLY = "Proyecto en solo lectura: prueba"
 NOT_EDITABLE = "V01 está en estado SUPERADO: cree una versión nueva a partir de ella"
 SCALES = dh.SCALES
@@ -300,6 +303,7 @@ class ProfileMenusTest(unittest.TestCase):
         self.assertEqual([item.target for item in group], list(MENU_ORDERS))
         self.assertEqual([item.text for item in group], [LABELS_ES[idname] for idname in MENU_ORDERS])
         self.assertTrue(all(item.enabled for item in group))
+        self.assertFalse(bpy.ops.geoblender.gis_profile_area.poll())  # T40: Blender la pone en gris, con su motivo, sin un perfil en el alzado
         self.assertFalse([item.text for item in shown.items if item.text.startswith("Disponible en")])
         self.assertIn(EXPORT, [item.key for menu in catalog.menus.values() for group in menu.groups for item in group.items
                                if item.cross and menu.id != TOPOGRAPHY])
@@ -656,10 +660,9 @@ class ProfileMenusTest(unittest.TestCase):
         fake = self.series(series_name="Serie repetida", start_m="0", spacing_m="80", left_m="20", right_m="20")
         fake.axis_line = self.line_id(fake, "Eje recto")
         layout = self.footer_drawn(fake)
-        self.assertIn("La serie «Serie repetida» ya está guardada en el proyecto: si se sustituye, se pierden sus 5 perfiles",
-                      " ".join(layout.texts()))
-        (box,) = [item for item in layout.items if item.target == "replace"]
-        self.assertEqual((box.text, box.properties), ("Sustituir lo guardado", False))
+        self.assertIn("La serie «Serie repetida» ya está guardada en el proyecto", " ".join(layout.texts()))
+        (box,) = [item for item in layout.items if item.target == "replace"]  # lo que se pierde, en la casilla (T40)
+        self.assertEqual((box.text, box.properties), ("Sustituir lo guardado: se pierden sus 5 perfiles", False))
         (blocked,) = [item for item in layout.of_kind("operator") if item.target == SERIES]
         self.assertEqual((blocked.text, blocked.enabled), ("Crear la serie", False))
         (footer,) = layout.of_kind("template_popup_confirm")

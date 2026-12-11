@@ -32,6 +32,9 @@ prueba**, inventados.
   dos decimales y coma; el hueco, «sin dato») y su marca en planta sobre la traza; el cursor y su marca **nunca** entran en lo que se
   guardaría o exportaría (el perfil de la herramienta, sus filas de estaciones y el CSV de la T07 no cambian) ni en el alzado construido,
   y se quitan al salir del alzado, al cambiar la traza y al cerrar.
+- RF-028-14, UI-07, UI-13, UI-18, UI-28 (j; T40): «Área entre dos superficies del perfil…» (y la tecla ``A``) en gris con su motivo sin perfil
+  o con una sola superficie; con dos, el área por encima y por debajo de la primera, bit a bit la de ``gis.profiles.area_between``, en m²
+  con coma; sin textos cortados, con la barra de estado entera en 1920 px, y sin escribir nada en el proyecto.
 
 Se ejecuta con ``tools/run_blender_tests.py``.
 """
@@ -65,6 +68,8 @@ DRAW_PROFILE = "geoblender.gis_draw_profile"
 NAMES = ("Suelo perfil", "Techo perfil")
 """Los nombres para una persona de las dos superficies (los de ``gis_dtm_suelo_perfil`` y ``gis_dtm_techo_perfil``; T33)."""
 INTERNAL = ("gis_", "des_", "res_")
+STATUS_BAR_PX = 1880.0
+"""Lo que cabe de un texto de la barra de estado en una ventana de 1920 px, con 20 px de margen a cada lado (T40)."""
 
 
 def _module(name: str) -> ModuleType:
@@ -585,6 +590,109 @@ class ProfileToolTest(unittest.TestCase):
                 self.assertEqual(tool.modal(context, press("MOUSEMOVE")), {"CANCELLED"})
                 self.assertEqual(self.restored, [])
                 self.assertFalse(self.tool.TRACE.active)
+
+    # --- (j) El área entre dos superficies del perfil abierto (T40) ----------------------------------------------------------------
+
+    def area_operator(self, **values: Any) -> Any:
+        cls = self.tool.GEOBLENDER_OT_gis_profile_area
+        return operator_self(cls, report=lambda kind, text: self.reports.append((next(iter(kind)), text)), bl_idname=cls.bl_idname,
+                             **{**_defaults(cls), **values})
+
+    def area_drawn(self, op: Any, context: Any) -> FakeLayout:
+        op.layout = FakeLayout()
+        self.tool.GEOBLENDER_OT_gis_profile_area.draw(op, context)
+        return op.layout
+
+    def test_j_the_area_between_two_surfaces_of_the_open_profile(self) -> None:
+        """RF-028-14, UI-07, UI-13, UI-18, UI-28 (T40; sale de la verificación única): «Área entre dos superficies del perfil…» está en gris
+        con su motivo sin un perfil abierto y con un perfil de una sola superficie (y ``A`` en la herramienta lo dice en la barra sin abrir
+        nada). Con dos, ``A`` abre su ventana: la primera y la segunda superficie, de listas, y el área de la segunda por encima y por debajo
+        de la primera, **bit a bit** la de ``gis.profiles.area_between`` (CALCULADO), en m² con dos decimales y coma (``core.magnitudes``);
+        cambiar el orden da la del orden nuevo y la misma superficie dos veces lo dice en rojo. Con el hueco de la segunda, dice que esos
+        tramos no cuentan. Ninguna etiqueta se corta a 1,0, 1,25 y 1,5556 en español ni en inglés, y la ventana cabe; su botón es
+        «Cerrar». Nada se escribe en el proyecto."""
+        magnitudes, profiles = _module("core.magnitudes"), _module("gis.profiles")
+        labels, dh = _module("bl.ui.labels"), importlib.import_module("tests.support.dialog_height")
+        opened: list[Any] = []
+        patcher = mock.patch.object(self.tool, "open_area_dialog", side_effect=lambda context: opened.append(context))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        before = self.project_print()
+        no_profile = self.tool.area_unavailable()
+        self.assertTrue(no_profile and "perfil" in no_profile, no_profile)
+        self.assertFalse(bpy.ops.geoblender.gis_profile_area.poll())
+
+        tool = self.operator()  # una sola superficie
+        tool.invoke(SimpleNamespace(**{**vars(self.context), "window_manager": SimpleNamespace(
+            modal_handler_add=lambda op: None, invoke_props_dialog=lambda op, **options: {"RUNNING_MODAL"})}), None)
+        for row in tool.surfaces:
+            row.use = row.label == NAMES[0]
+        self.assertEqual(tool.execute(self.context), {"RUNNING_MODAL"})
+        self.click(tool, (-60.0, 0.0), (60.0, 10.0))
+        single = self.tool.area_unavailable()
+        self.assertTrue(single and "una sola superficie" in single, single)
+        self.assertFalse(bpy.ops.geoblender.gis_profile_area.poll())
+        self.assertNotIn("A: área", self.status[-1])
+        self.assertEqual(tool.modal(self.context, press("A")), {"RUNNING_MODAL"})
+        self.assertEqual(opened, [])
+        self.assertIn(single, self.status[-1])
+        tool.modal(self.context, press("ESC"))
+
+        tool = self.start()  # las dos
+        self.click(tool, (-60.0, 0.0), (60.0, 10.0))
+        self.assertIsNone(self.tool.area_unavailable())
+        self.assertTrue(bpy.ops.geoblender.gis_profile_area.poll())
+        self.assertIn("A: área entre superficies", self.status[-1])
+        self.assertEqual(tool.modal(self.context, press("A")), {"RUNNING_MODAL"})
+        self.assertEqual(len(opened), 1)
+        profile = tool._profile
+        names = profile.names
+        context = SimpleNamespace(**{**vars(self.context), "window_manager": SimpleNamespace(invoke_props_dialog=lambda op, **options: {"RUNNING_MODAL"})})
+        op = self.area_operator()
+        self.assertEqual(op.invoke(context, None), {"RUNNING_MODAL"})
+        self.assertEqual((op.first_surface, op.second_surface), ("0", "1"))
+        for first, second in ((0, 1), (1, 0)):
+            expected = profiles.area_between(profile, first, second)
+            with self.subTest(primera=first, segunda=second):
+                op.first_surface, op.second_surface = str(first), str(second)
+                result = self.tool.area_result(first, second)
+                self.assertEqual((result.above_m2, result.below_m2), expected)  # bit a bit
+                texts = " ".join(self.area_drawn(op, context).texts())
+                self.assertIn(f"«{names[second]}» por encima de «{names[first]}»: {magnitudes.format('area', expected[0])} [CAL]", texts)
+                self.assertIn(f"«{names[second]}» por debajo de «{names[first]}»: {magnitudes.format('area', expected[1])} [CAL]", texts)
+                self.assertIn("no se escribe nada en el proyecto", texts)
+                self.assertIn("sin dato", texts)  # el hueco de la segunda superficie
+        op.first_surface = op.second_surface = "0"
+        layout = self.area_drawn(op, context)
+        self.assertTrue([item for item in layout.items if item.kind == "label" and item.alert], layout.texts())
+        self.assertNotIn("por encima de", " ".join(layout.texts()))
+        op.first_surface, op.second_surface = "0", "1"
+        (footer,) = self.area_drawn(op, context).of_kind("template_popup_confirm")
+        self.assertEqual((footer.target, footer.options.get("cancel_text")), ("", "Cerrar"))
+        self.assertEqual(op.execute(self.context), {"FINISHED"}, self.reports)
+        expected = profiles.area_between(profile, 0, 1)
+        self.assertEqual(self.reports[-1][0], "INFO")
+        self.assertIn(magnitudes.format("area", expected[1]), self.reports[-1][1])
+
+        width = labels.dialog_width(self.tool.DIALOG_WIDTH)
+        for language in ("es", "en"):
+            self.i18n.set_language(language)
+            for scale in dh.SCALES:
+                with mock.patch.object(labels.compat, "ui_scale", return_value=scale):
+                    layout = self.area_drawn(op, context)
+                with self.subTest(idioma=language, escala=scale):
+                    self.assertTrue(dh.fit(dh.height(layout), self.tool.DIALOG_WIDTH, scale).fits, dh.height(layout))
+                    for item in layout.items:
+                        if item.kind == "label" and item.text:
+                            self.assertLessEqual(labels.label_px(item.text, icon=item.icon != "NONE", scale=scale), width, item.text)
+                    self.assertFalse([text for text in layout.texts() if text.startswith(INTERNAL)])
+            tool.modal(self.context, press("V"))  # la barra de estado con todas sus teclas, la más larga: cabe en 1920 px (UI-28)
+            for scale in dh.SCALES:
+                with self.subTest(idioma=language, escala=scale, barra=self.status[-1]):
+                    self.assertLessEqual(labels.label_px(self.status[-1], scale=scale) * scale, STATUS_BAR_PX)
+        self.i18n.set_language("es")
+        tool.modal(self.context, press("ESC"))
+        self.assertEqual(self.project_print(), before)
 
 
 if __name__ == "__main__":
