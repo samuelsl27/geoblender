@@ -39,6 +39,7 @@ schema = import_geoblender("core.provenance.schema")
 i18n = import_geoblender("core.i18n")
 design_export = import_geoblender("design.export_layers")
 reserves_export = import_geoblender("reserves.export_layers")
+constraint_styles = import_geoblender("core.constraints.styles")
 
 CATALOG = georef.load_catalog()
 CRS = CATALOG.horizontal(25830)
@@ -275,6 +276,50 @@ class TableLayerTest(_ProjectCase):
         self.assertEqual(written.geometry_type, "MULTILINESTRING")
         for got, expected in zip(written.coords, rings, strict=True):
             self.assertEqual(np.asarray(got, dtype=np.float64).tobytes(), expected.tobytes())
+
+    def pit_table(self, *, project_style: str | None = None) -> None:
+        """Una capa de cortas inventada, ``des_pit_v01``, con los campos de la de la 018 que lee su estilo y, con ``project_style``, el estilo por
+        defecto que el proyecto le guardó (como el que escribe una persona desde QGIS)."""
+        columns = (Column("code", "TEXT", True), Column("name", "TEXT", True), Column("state", "TEXT", True), Column("kind", "TEXT", True),
+                   Column("z_m", "DOUBLE", False))
+        conn = sqlite3.connect(self.project.path)
+        try:
+            with conn:
+                gpkg_base.create_feature_table(conn, "des_pit_v01", "LINESTRING", SRS, True, columns, "Prueba")
+                conn.execute('INSERT INTO "des_pit_v01" (geom, code, name, state, kind, z_m) VALUES (?, ?, ?, ?, ?, ?)',
+                             (wkb.encode_geometry("LINESTRING", LINES[1], SRS, True), "PIT-001", "Corta", "live", "toe", 300.0))
+                if project_style is not None:
+                    conn.execute(constraint_styles._STYLES_DDL)
+                    conn.execute(constraint_styles._STYLES_INSERT, ("des_pit_v01", "geom", "Mi estilo", project_style, "De una persona"))
+        finally:
+            conn.close()
+
+    def test_e_a_version_layer_keeps_the_style_it_opens_with(self) -> None:
+        """CE-028-07, RF-028-22, RF-018-33: una capa de versión con estilo (las polilíneas de las cortas) se exporta con el estilo por tipo con que
+        QGIS la abre desde el proyecto, el que le da Geoblender con sus campos; las demás, sin estilo, como antes. Regresión: «Capas a GeoPackage…»
+        la exportaba sin estilo y QGIS la abría con un solo color."""
+        self.pit_table()
+        layer = export_registry.table_layer(self.project, SimpleNamespace(name="des_pit", locator="des_pit_v01"), "Polilíneas de las cortas")
+        wanted = constraint_styles.style_for("des_pit_v01", ("fid", "code", "name", "state", "kind", "z_m"))
+        self.assertIsNotNone(layer.style)
+        self.assertEqual((layer.style.name, layer.style.qml, layer.style.description), (wanted.name, wanted.qml, wanted.description))
+        self.assertIsNone(export_registry.table_layer(self.project, self.record("tst_lin"), "Prueba").style)
+        target = self.project.path.with_name("cortas.gpkg")
+        vector.write_layers(target, [layer.decoded(SRS)], CRS, CATALOG.vertical(5782))
+        out = sqlite3.connect(target)
+        try:
+            rows = out.execute("SELECT f_table_name, styleName, styleQML, useAsDefault FROM layer_styles").fetchall()
+        finally:
+            out.close()
+        self.assertEqual(rows, [("des_pit_v01", wanted.name, wanted.qml, 1)])
+
+    def test_f_the_style_the_project_keeps_wins(self) -> None:
+        """CE-028-07, RF-028-22: si el proyecto guarda un estilo por defecto para la tabla (el que una persona guardó desde QGIS), es ese el que se
+        exporta."""
+        qml = constraint_styles.style_for("des_pit_v01").qml.replace("Polilíneas", "Mis polilíneas")
+        self.pit_table(project_style=qml)
+        layer = export_registry.table_layer(self.project, SimpleNamespace(name="des_pit", locator="des_pit_v01"), "Polilíneas de las cortas")
+        self.assertEqual((layer.style.name, layer.style.qml, layer.style.description), ("Mi estilo", qml, "De una persona"))
 
 
 DESIGN_FAMILIES = ("des_pit", "des_sky", "des_rax", "des_dcn", "des_dbk", "des_dumps")

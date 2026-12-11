@@ -196,8 +196,9 @@ def version_layers(project: Any, version_uid: str, prefix: str, *, where: Where 
 def table_layer(project: Any, record: Any, label: str, *, where: Where | None = None) -> StoredLayer:
     """La tabla del dato ``record`` (su ``locator`` en el GeoPackage del proyecto) para exportarla como está guardada (RF-028-22, RF-006-25): con el
     nombre de la tabla (el de la versión, ``des_pit_v01``), su tipo y su Z (``gpkg_geometry_columns``), sus columnas (menos ``fid`` y la geometría)
-    y, por ``fid``, las filas con geometría (que cumplan ``where``, si se da) sin descodificarlas; con el identificador «<label>: <tabla>» y la
-    descripción de un entregable. Solo lee. ``GisError`` ``gis.dataset_file_missing`` si falta la tabla o no es una capa."""
+    y, por ``fid``, las filas con geometría (que cumplan ``where``, si se da) sin descodificarlas; con el identificador «<label>: <tabla>», la
+    descripción de un entregable y el estilo con que QGIS la abre desde el proyecto (:func:`_table_style`; CE-028-07). Solo lee.
+    ``GisError`` ``gis.dataset_file_missing`` si falta la tabla o no es una capa."""
     from ..core.gpkg.base import ColumnDef
     from .messages import GisError
     from .vector import StoredLayer
@@ -215,6 +216,34 @@ def table_layer(project: Any, record: Any, label: str, *, where: Where | None = 
         selected = ", ".join(f'"{name}"' for name in (column, *(item.name for item in columns)))
         condition, values = _condition(column, where)
         rows = conn.execute(f'SELECT {selected} FROM "{table}" WHERE {condition} ORDER BY fid', values).fetchall()
+        style = _table_style(conn, table, column, columns)
     return StoredLayer(table, kind, has_z, columns, tuple(bytes(row[0]) for row in rows),
                        {item.name: tuple(row[index + 1] for row in rows) for index, item in enumerate(columns)},
-                       identifier=f"{label}: {table}", description=f"{label}: entregable de Geoblender")
+                       identifier=f"{label}: {table}", description=f"{label}: entregable de Geoblender", style=style)
+
+
+def _table_style(conn: sqlite3.Connection, table: str, geometry: str, columns: Sequence[Any]) -> Any:
+    """El estilo con que QGIS abre ``table`` desde el proyecto (CE-028-07; RF-028-22, RF-018-33), para que la capa exportada se vea igual: el que el
+    proyecto le guarda por defecto en ``layer_styles`` (el de Geoblender o el que una persona guardó desde QGIS) o, si no lo tiene, el que Geoblender
+    da a esa capa de versión (``core.constraints.styles.style_for``: las cortas, su línea de cielo, los ejes de pistas y la capa de entidades, con los
+    campos de la tabla); ``None`` si no es ninguna de ellas. Solo lee."""
+    from ..core.constraints import styles as constraint_styles
+    from .styles import LayerStyle
+
+    if _table_exists(conn, constraint_styles.STYLES_TABLE):
+        found = conn.execute(f'SELECT "styleName", "styleQML", "description" FROM "{constraint_styles.STYLES_TABLE}" WHERE lower("f_table_name") = lower(?) '
+                             'AND "useAsDefault" AND lower(coalesce("f_geometry_column", \'\')) IN (lower(?), \'\') ORDER BY "id" DESC LIMIT 1',
+                             (table, geometry)).fetchone()
+        if found is not None:
+            try:
+                return LayerStyle(str(found[0] or ""), str(found[1] or ""), str(found[2] or ""))
+            except (TypeError, ValueError):
+                pass  # un estilo que no es de QGIS 4.2 (sin nombre o sin QML): el de Geoblender
+    layer = constraint_styles.version_layer(table)
+    if layer is None:
+        return None
+    classes = None
+    if layer is constraint_styles.VersionLayer.ROADS and any(item.name == "class_name" for item in columns):
+        classes = tuple(str(value) for (value,) in conn.execute(f'SELECT DISTINCT "class_name" FROM "{table}" WHERE "class_name" IS NOT NULL ORDER BY 1'))
+    found_row = constraint_styles.style_for(table, ("fid", *(item.name for item in columns)), classes)
+    return LayerStyle(found_row.name, found_row.qml, found_row.description)
