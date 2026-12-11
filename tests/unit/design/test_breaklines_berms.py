@@ -21,6 +21,7 @@ cantera sintética de la 014, en ``tests/referencia/des/test_ref_breaklines_berm
 
 from __future__ import annotations
 
+import math
 import unittest
 from typing import Any
 
@@ -112,9 +113,11 @@ class FromBermGridTest(unittest.TestCase):
             self.assertIsNone(line.gradient_pct)
 
     def test_a_closed_floor_gives_a_closed_toe(self) -> None:
-        """RF-028-16, A6: un fondo de 3 × 3 celdas rodeado de celdas más altas da **un** pie cerrado (su primer vértice repetido al final),
-        por los puntos medios entre las celdas de dentro y las de fuera, de 4 · 2 m más 4 esquinas de √0,5 m; la berma de abajo no tiene
-        cabeza, ni berma encima: sin altura y del banco 0."""
+        """RF-028-16, A6: un fondo de 3 × 3 celdas rodeado de celdas más altas da **un** pie cerrado (su primer vértice repetido al final)
+        con un vértice por cada borde entre una celda de dentro y una de fuera; la berma de abajo no tiene cabeza, ni berma encima: sin
+        altura y del banco 0. Sin la escalera de las celdas (T38), sus esquinas se redondean: ningún vértice a más de media diagonal de celda
+        de su punto medio y más corto que el contorno por los puntos medios (4 · 2 m más 4 esquinas de √0,5 m), pero no menos que sus
+        tramos rectos (8 m)."""
         surface = np.full((9, 9), 1290.3)
         surface[3:6, 3:6] = 1287.4
         berm = np.where(surface == 1287.4, 1287.4, NAN)
@@ -123,8 +126,14 @@ class FromBermGridTest(unittest.TestCase):
         self.assertEqual((line.kind, line.level_m, line.bench_height_m, line.bench), ("toe", 1287.4, None, 0))
         self.assertEqual(line.xyz[0].tolist(), line.xyz[-1].tolist())
         self.assertEqual(len(line.xyz), 13)
-        self.assertAlmostEqual(line.length_m, 8.0 + 4.0 * np.sqrt(0.5), delta=1e-9)
+        self.assertLess(line.length_m, 8.0 + 4.0 * np.sqrt(0.5))
+        self.assertGreater(line.length_m, 8.0)
         self.assertTrue(bool(np.all(line.xyz[:, 2] == 1287.4)))
+        middles = np.array([(3.0, y) for y in (3.5, 4.5, 5.5)] + [(6.0, y) for y in (3.5, 4.5, 5.5)] + [(x, 3.0) for x in (3.5, 4.5, 5.5)]
+                           + [(x, 6.0) for x in (3.5, 4.5, 5.5)])
+        xy = line.xyz[:, :2] - (X0, Y0)
+        gap = np.hypot(xy[:, None, 0] - middles[None, :, 0], xy[:, None, 1] - middles[None, :, 1]).min(axis=1)
+        self.assertLessEqual(float(gap.max()), 0.5 * math.sqrt(2.0))
 
     def test_two_berms_side_by_side_and_two_regions_at_one_level(self) -> None:
         """A6: dos bermas pegadas a distinta cota (sin cara entre ellas) dan el pie de la de abajo y la cabeza de la de arriba en el mismo
@@ -175,6 +184,126 @@ class FromBermGridTest(unittest.TestCase):
         before = (berm.values.tobytes(), surface.values.tobytes())
         breaklines.from_berm_grid(berm, surface)
         self.assertEqual((berm.values.tobytes(), surface.values.tobytes()), before)
+
+
+SLOPED_LEVEL = 1295.4
+"""La cota de la berma del medio de los bancos oblicuos (inventada): una berma a 1 287,4 m debajo y otra a 1 303,4 m encima."""
+SLOPED_HEIGHT = 8.0
+SLOPED_FACE = math.tan(math.radians(65.0))
+"""La pendiente de las caras de los bancos oblicuos (65°, en m/m)."""
+SLOPED_WIDTH = 10.0
+"""La anchura de la berma del medio (m)."""
+
+
+def benches(distance: np.ndarray) -> np.ndarray:
+    """La cota de tres bermas escalonadas en función de ``distance`` (m, en planta; positiva hacia donde baja): la del medio a
+    :data:`SLOPED_LEVEL` entre −:data:`SLOPED_WIDTH` y 0, una cara de 65° a cada lado y las bermas de 8 m más abajo y más arriba."""
+    return np.where(distance > 0.0, np.maximum(SLOPED_LEVEL - SLOPED_HEIGHT, SLOPED_LEVEL - SLOPED_FACE * distance),
+                    np.where(distance < -SLOPED_WIDTH, np.minimum(SLOPED_LEVEL + SLOPED_HEIGHT, SLOPED_LEVEL + SLOPED_FACE * (-SLOPED_WIDTH - distance)),
+                             SLOPED_LEVEL))
+
+
+def analytic_offsets() -> dict[tuple[float, str], float]:
+    """Dónde están de verdad, en la distancia de :func:`benches`, la cabeza y el pie de cada berma: (cota, tipo) → distancia."""
+    run = SLOPED_HEIGHT / SLOPED_FACE
+    return {(SLOPED_LEVEL - SLOPED_HEIGHT, "toe"): run, (SLOPED_LEVEL, "crest"): 0.0, (SLOPED_LEVEL, "toe"): -SLOPED_WIDTH,
+            (SLOPED_LEVEL + SLOPED_HEIGHT, "crest"): -SLOPED_WIDTH - run}
+
+
+def sloped_rasters(distance_of: Any, size: int) -> tuple[Any, Any]:
+    """La rejilla de bermas (las celdas exactamente a una de las tres cotas) y la superficie de :func:`benches` en ``size`` × ``size`` celdas
+    de 1 m, con ``distance_of(x, y)`` (x, y desde la esquina suroeste) la distancia de cada centro."""
+    grid = dfx.grid_from(size, size, 1.0, west=X0, south=Y0)
+    x, y = dfx.centers(grid)
+    surface = benches(distance_of(x, y))
+    levels = (SLOPED_LEVEL - SLOPED_HEIGHT, SLOPED_LEVEL, SLOPED_LEVEL + SLOPED_HEIGHT)
+    return dfx.raster(grid, np.where(np.isin(surface, levels), surface, NAN)), dfx.raster(grid, surface)
+
+
+STRAIGHT_SIZE = 90
+STRAIGHT_ANGLE = math.radians(30.0)
+"""El rumbo del borde recto de las bermas: 30° desde el este."""
+STRAIGHT_NORMAL = (-math.sin(STRAIGHT_ANGLE), math.cos(STRAIGHT_ANGLE))
+
+
+def straight_distance(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """La distancia a la recta a 30° por el centro de la rejilla de los bancos rectos, positiva hacia el norte."""
+    half = STRAIGHT_SIZE / 2.0
+    return (x - half) * STRAIGHT_NORMAL[0] + (y - half) * STRAIGHT_NORMAL[1]
+
+
+CIRCLE_SIZE = 130
+CIRCLE_RADIUS = 40.0
+CIRCLE_CENTER = (65.3, 64.8)
+"""El centro de los bancos circulares (desde la esquina suroeste; fuera de un centro o una esquina de celda)."""
+
+
+def circle_distance(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """La distancia al círculo de 40 m de radio de los bancos circulares, positiva hacia dentro (el fondo está en el centro)."""
+    return CIRCLE_RADIUS - np.hypot(x - CIRCLE_CENTER[0], y - CIRCLE_CENTER[1])
+
+
+class WithoutCellTeethTest(unittest.TestCase):
+    """T38 (RF-028-16; CE-028-06): las cabezas y los pies de la rejilla de bermas **sin los dientes de las celdas**. Un borde oblicuo trazado
+    sobre la indicadora de las celdas sigue su escalera: se aparta de la recta hasta ≈ 0,43 celdas y sale ≈ 5–7 % más largo que la línea
+    real. Con una berma de borde recto a 30° y otra circular de 40 m de radio en celdas de 1 m (inventadas), con caras de 65°: la longitud
+    de cada cabeza y cada pie, como mucho un 1 % más que la analítica; cada vértice, a no más de media celda de ella y de media diagonal de
+    celda del borde entre una celda de su berma y una de fuera; Z = la cota de la berma bit a bit."""
+
+    def check(self, found: Any, offset_of: Any, analytic_length: Any) -> None:
+        wanted = analytic_offsets()
+        keys = [(line.level_m, line.kind) for line in found.lines]
+        self.assertEqual(sorted(keys), sorted(wanted))  # una línea por cabeza y por pie, y nada más
+        lines = dict(zip(keys, found.lines, strict=True))
+        for key, line in sorted(lines.items()):
+            with self.subTest(level=key[0], kind=key[1]):
+                xy = line.xyz[:, :2] - (X0, Y0)
+                self.assertTrue(bool(np.all(line.xyz[:, 2] == key[0])))
+                self.assertLessEqual(float(np.abs(offset_of(xy[:, 0], xy[:, 1]) - wanted[key]).max()), 0.5)
+                ratio = line.length_m / analytic_length(xy, wanted[key])
+                self.assertLessEqual(ratio, 1.01)
+                self.assertGreaterEqual(ratio, 0.99)
+
+    def check_reach(self, found: Any, berms: Any) -> None:
+        """Ningún vértice a más de media diagonal de celda del borde de celdas de su berma (de donde lo pone el trazado por celdas)."""
+        values = berms.values
+        level_of = np.where(np.isfinite(values), values, -1.0)
+        x, y = dfx.centers(berms.grid)
+        for line in found.lines:
+            here = level_of == line.level_m
+            middles = []
+            for axis in (0, 1):
+                inside = here[:, :-1] & ~here[:, 1:] | ~here[:, :-1] & here[:, 1:] if axis == 1 else here[:-1, :] & ~here[1:, :] | ~here[:-1, :] & here[1:, :]
+                cx = (x[:, :-1] + x[:, 1:]) / 2.0 if axis == 1 else (x[:-1, :] + x[1:, :]) / 2.0
+                cy = (y[:, :-1] + y[:, 1:]) / 2.0 if axis == 1 else (y[:-1, :] + y[1:, :]) / 2.0
+                middles.append(np.column_stack([cx[inside], cy[inside]]))
+            edge = np.concatenate(middles)
+            xy = line.xyz[:, :2] - (X0, Y0)
+            gap = np.hypot(xy[:, None, 0] - edge[None, :, 0], xy[:, None, 1] - edge[None, :, 1]).min(axis=1)
+            self.assertLessEqual(float(gap.max()), 0.5 * math.sqrt(2.0) + 1e-9)
+
+    def test_a_straight_berm_edge_at_30_degrees(self) -> None:
+        """RF-028-16: la berma de borde recto a 30°: sus cabezas y pies de borde a borde de la rejilla, con la longitud de la recta entre
+        sus extremos (hoy, +7,4 %)."""
+        berms, surface = sloped_rasters(straight_distance, STRAIGHT_SIZE)
+        found = breaklines.from_berm_grid(berms, surface)
+
+        def length(xy: np.ndarray, _offset: float) -> float:
+            along = xy[:, 0] * math.cos(STRAIGHT_ANGLE) + xy[:, 1] * math.sin(STRAIGHT_ANGLE)
+            return float(along.max() - along.min())
+
+        self.check(found, straight_distance, length)
+        self.check_reach(found, berms)
+
+    def test_a_circular_berm_of_40_m(self) -> None:
+        """RF-028-16: el fondo circular: la cabeza de la berma del medio es el círculo de 40 m de radio, cerrado, y las demás, los círculos
+        concéntricos a su distancia (hoy, +5,5 %)."""
+        berms, surface = sloped_rasters(circle_distance, CIRCLE_SIZE)
+        found = breaklines.from_berm_grid(berms, surface)
+        for line in found.lines:
+            self.assertEqual(line.xyz[0].tolist(), line.xyz[-1].tolist())
+        self.check(found, circle_distance, lambda _xy, offset: 2.0 * math.pi * (CIRCLE_RADIUS - offset))
+        self.check_reach(found, berms)
 
 
 START_BAND = slice(20, 26)

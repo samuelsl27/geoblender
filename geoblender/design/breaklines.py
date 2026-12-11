@@ -27,7 +27,13 @@ la indicadora de la región: cada vértice, en el punto medio entre una celda de
 celda de fuera: **más baja**, la cabeza del banco de debajo (``crest``); **más alta**, el pie del banco de encima (``toe``); sin dato o fuera
 de la rejilla, ninguna (donde la berma acaba contra la ladera, su borde también es un cambio de pendiente: cabeza si la ladera queda más
 baja, pie si más alta; trozos que, lejos de una cara, limpian los filtros de D-5, T20). Las rachas de vértices de un mismo tipo son las líneas, **con Z = zb en todos sus vértices** (nunca una cota supuesta
-en un múltiplo de nada: RF-028-16); una racha de un solo vértice se cuenta (``berm_edge_point``). **La altura de banco** es la
+en un múltiplo de nada: RF-028-16); una racha de un solo vértice se cuenta (``berm_edge_point``). **Sin los dientes de las celdas**
+(T38): en un borde oblicuo o curvo esa traza sigue la escalera de las celdas (≈ 5 % más larga que la línea real), así que cada línea se
+alisa con una media móvil a lo largo de ella de :data:`_DESTAIR_CELLS` celdas (:func:`_destair`; los extremos de una abierta no se
+mueven) y ningún vértice se aparta más de media diagonal de celda de donde lo pone la traza; un tramo recto a lo largo de las celdas queda
+bit a bit. Trazarlas sobre la superficie continua (la curva justo por debajo o por encima de la cota de la berma, en una banda de una
+celda) no sirve en estas superficies: la berma es exactamente llana y la cara empieza en la celda de al lado, así que esa curva o sigue
+la misma escalera o se sale de la banda y se rompe. **La altura de banco** es la
 diferencia con **la berma contigua**: desde cada vértice se cruza la cara en línea recta (de la celda de dentro a la de fuera) hasta la
 primera celda de berma de otra cota —hacia abajo desde una cabeza, hacia arriba desde un pie; si antes la superficie se da la vuelta, sale de
 la rejilla o no tiene dato, ninguna— y la de la línea es la mediana baja de sus vértices (una diferencia real, redondeada a 10⁻⁹ m como la
@@ -538,6 +544,52 @@ _HEIGHT_DECIMALS = 9
 """La altura de banco se redondea a 10⁻⁹ m, como las cifras de la tabla de bermas."""
 _CROSSING = 0.5
 """El nivel de la indicadora de una región que traza su borde: el punto medio entre una celda de dentro y una de fuera."""
+_DESTAIR_CELLS = 4.0
+"""La ventana de la media móvil que quita la escalera de las celdas a una cabeza o un pie de la rejilla de bermas (T38), en celdas: la
+escalera de un borde oblicuo se repite cada pocas celdas y una esquina de verdad se redondea poco (además, ningún vértice se aparta más de
+media diagonal de celda de donde lo pone el trazado por celdas)."""
+_STILL_M = 1e-9
+"""Un vértice que la media movería menos que esto se queda donde está, bit a bit: un tramo recto no se mueve por el redondeo."""
+
+
+def _destair(xy: np.ndarray, closed: bool, dx: float, dy: float) -> np.ndarray:
+    """La línea ``xy`` ``(n, 2)`` (en un anillo, ``closed``, sin repetir el primer vértice) **sin la escalera de las celdas** (T38; A6.2):
+    cada vértice va a la media de la propia línea a lo largo de una ventana de :data:`_DESTAIR_CELLS` celdas centrada en él (en una abierta,
+    más corta cerca de los extremos, que no se mueven; en un anillo, como mucho un cuarto de su perímetro), y nunca a más de media diagonal de
+    celda (``dx``, ``dy``) de donde estaba. La entrada no se modifica."""
+    count = len(xy)
+    if count < 3:
+        return xy
+    rel = xy - xy[0]
+    path = np.vstack([rel, rel[:1]]) if closed else rel
+    seg = np.hypot(*np.diff(path, axis=0).T)
+    at = np.concatenate([[0.0], np.cumsum(seg)])
+    total = float(at[-1])
+    if not total > 0.0:
+        return xy
+    area = np.concatenate([np.zeros((1, 2)), np.cumsum(0.5 * (path[:-1] + path[1:]) * seg[:, None], axis=0)])
+    slope = np.diff(path, axis=0) / np.where(seg > 0.0, seg, 1.0)[:, None]
+
+    def integral(t: np.ndarray) -> np.ndarray:
+        """La integral de la línea (relativa a su primer vértice) desde su principio hasta la longitud ``t``; en un anillo, con vueltas."""
+        turns = np.floor(t / total) if closed else np.zeros_like(t)
+        t = t - turns * total
+        k = np.clip(np.searchsorted(at, t, side="right") - 1, 0, len(seg) - 1)
+        u = (t - at[k])[:, None]
+        return area[k] + u * path[k] + 0.5 * u * u * slope[k] + turns[:, None] * area[-1]
+
+    here = at[:count]
+    window = 0.5 * _DESTAIR_CELLS * max(dx, dy)
+    half = np.full(count, min(window, 0.125 * total)) if closed else np.minimum(window, np.minimum(here, total - here))
+    moving = np.flatnonzero(half > 0.0)
+    shift = np.zeros_like(rel)
+    mean = (integral(here[moving] + half[moving]) - integral(here[moving] - half[moving])) / (2.0 * half[moving])[:, None]
+    shift[moving] = mean - rel[moving]
+    size = np.hypot(shift[:, 0], shift[:, 1])
+    reach = 0.5 * math.hypot(dx, dy)
+    shift *= np.where(size > reach, reach / np.where(size > 0.0, size, 1.0), 1.0)[:, None]
+    shift[size <= _STILL_M] = 0.0
+    return xy + shift
 
 
 def _regions(units: np.ndarray, berm: np.ndarray) -> np.ndarray:
@@ -698,7 +750,9 @@ def from_berm_grid(berms: Raster, surface: Raster) -> Breaklines:
                 up = np.full(len(taken), kind == 2)
                 heights = _contiguous(units, berm, values, out_row[taken], out_col[taken], out_row[taken] - in_row[taken],
                                       out_col[taken] - in_col[taken], level, up)
-                xyz = np.column_stack([edge.xyz[taken, :2], np.full(len(taken), zb)])
+                ring = len(taken) > 2 and taken[0] == taken[-1]
+                xy = _destair(edge.xyz[taken[:-1] if ring else taken, :2], ring, grid.dx, grid.dy)
+                xyz = np.column_stack([np.vstack([xy, xy[:1]]) if ring else xy, np.full(len(taken), zb)])
                 bench = index if kind == 2 else (index - 1 if index > 0 else None)
                 found.append(Breakline(xyz, "toe" if kind == 2 else "crest", zb, _lower_median(heights), bench))
     return Breaklines(tuple(found), MappingProxyType(dict(sorted(discarded.items()))))

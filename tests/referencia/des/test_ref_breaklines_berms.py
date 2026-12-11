@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import math
 import unittest
+from types import SimpleNamespace
 from typing import Any, ClassVar
 
 import numpy as np
@@ -175,9 +176,16 @@ class QuarryBermBreaklinesReferenceTest(unittest.TestCase):
 
 
 def on_bench_length(test: QuarryBermBreaklinesReferenceTest, line: Any) -> float:
-    """La longitud (m, en planta) de los tramos de ``line`` con los dos extremos donde el cálculo a mano pone su cabeza o su pie."""
-    on = test.on_bench(line)
-    return float((np.hypot(*np.diff(line.xyz[:, :2], axis=0).T) * (on[:-1] & on[1:])).sum())
+    """La longitud (m, en planta) de los tramos de ``line`` con los dos extremos donde el cálculo a mano pone su cabeza o su pie, medida
+    sobre la línea con un punto cada décima de celda (T38: sin la escalera de las celdas, la simplificación deja tramos largos, y uno con
+    un extremo contra la ladera no debe contar entero como fuera)."""
+    pieces = [line.xyz[:1]]
+    for start, stop in zip(line.xyz[:-1], line.xyz[1:], strict=True):
+        count = max(1, math.ceil(float(np.hypot(*(stop - start)[:2])) / (0.1 * qfx.STEP_M)))
+        pieces.append(start + (stop - start) * (np.arange(1, count + 1) / count)[:, None])
+    dense = SimpleNamespace(xyz=np.vstack(pieces), level_m=line.level_m, kind=line.kind)
+    on = test.on_bench(dense)
+    return float((np.hypot(*np.diff(dense.xyz[:, :2], axis=0).T) * (on[:-1] & on[1:])).sum())
 
 
 class FilteredQuarryBermBreaklinesReferenceTest(QuarryBermBreaklinesReferenceTest):
