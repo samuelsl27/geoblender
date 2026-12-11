@@ -96,7 +96,7 @@ PHASE_COLUMNS = (("nombre", "TEXT"), ("orden", "INTEGER"), ("papel", "TEXT"), ("
 @dataclass(frozen=True, slots=True)
 class Built:
     """Lo que dejó :func:`build`: la carpeta del proyecto, su nombre, los nombres de sus superficies (terreno, corta y MDT de los
-    avances), la capa de ejes y los códigos de V01 y V02."""
+    avances), la capa de ejes, los códigos de V01 y V02 y, en el del H2, las superficies de la cantera de la 014 (final y explotación)."""
 
     root: Path
     name: str
@@ -105,6 +105,7 @@ class Built:
     advances: tuple[str, ...]
     axes: str
     versions: tuple[str, str]
+    quarry: tuple[str, ...] = ()
 
 
 def skewed_line() -> np.ndarray:
@@ -123,6 +124,8 @@ class H1ProjectCase(pd.PitProjectCase):
     """El proyecto de :func:`build`, como clase de pruebas: lo de :class:`~tests.support.pit_data.PitProjectCase` y, en ``setUpClass``, la
     corta, los dos avances y la capa de ejes (``cls.pit_surface``, ``cls.advance_surfaces``)."""
 
+    FLOOR_M: ClassVar[float] = pd.FLOOR_Z_M
+    """La cota del fondo de la corta y el ancla de su perfil (``BANCO_EXPLOTACION``); el proyecto del H2 (``profile_h2_project``) pone otra."""
     pit_surface: ClassVar[str]
     advance_surfaces: ClassVar[tuple[str, ...]]
 
@@ -156,18 +159,19 @@ class H1ProjectCase(pd.PitProjectCase):
 
     @classmethod
     def create_pit(cls) -> None:
-        """El perfil de banco del proyecto, la capa del fondo y la corta ascendente creada en V01."""
+        """El perfil de banco del proyecto, la capa del fondo y la corta ascendente creada en V01 (con las rampas de :meth:`pit_ramps`)."""
         parameters = core_params.ParameterStore(cls.project)
         cls.clock.advance(minutes=1)
         with cls.project.write_transaction() as conn:
             for param, value in (("height_m", pd.EXPL.height_m), ("face_deg", pd.EXPL.face_deg), ("berm_m", pd.EXPL.berm_m),
-                                 ("anchor_m", pd.EXPL.anchor_m), ("mesh_factor", 1.0)):
+                                 ("anchor_m", cls.FLOOR_M), ("mesh_factor", 1.0)):
                 parameters.create(conn, design_params.bench_key(pd.EXPL.code, param), value, kind="ADOPTADO" if param == "mesh_factor" else "HIPÓTESIS",
                                   reason=REASON, source="Perfil de prueba", source_kind="person", decided_by=BY)
         floor = (((pd.absolute(pd.circle_ring(), cls.grid),),),)
-        sdata.write_layer(cls.project, cls.clock, sdata.FieldsLayer(FLOORS, "polygon", floor, ("Fondo de la corta",), {"cota_m": (pd.FLOOR_Z_M,)}))
+        sdata.write_layer(cls.project, cls.clock, sdata.FieldsLayer(FLOORS, "polygon", floor, ("Fondo de la corta",), {"cota_m": (cls.FLOOR_M,)}))
+        ramps = cls.pit_ramps()
         asked = pit_model.PitRequest(PIT_NAME, road_model.LayerFields(FLOORS, "nombre"), "up", TERRAIN, profile=pd.EXPL.code, level_field="cota_m",
-                                     arc_tol_m=pd.HYPOTHESES.arc_m, simplify_m=pd.HYPOTHESES.simplify_m)
+                                     arc_tol_m=pd.HYPOTHESES.arc_m, simplify_m=pd.HYPOTHESES.simplify_m, **({"ramps": ramps} if ramps else {}))
         calculation = None
         for step in design_steps.pit_run(cls.project, asked, version=cls.v1.uid, masks=access.load_masks(cls.project, cls.v1.uid)):
             calculation = step.result
@@ -181,6 +185,11 @@ class H1ProjectCase(pd.PitProjectCase):
         assert found.grid == cls.grid, "la superficie de la corta no está en la rejilla del proyecto"
         cls.pit_values = np.array(found.values, dtype=np.float64)
         cls.clock.advance(minutes=1)
+
+    @classmethod
+    def pit_ramps(cls) -> tuple[str, ...]:
+        """Las rampas de la corta (sus códigos), escritas en el proyecto antes de calcularla: en el H1, ninguna."""
+        return ()
 
     @classmethod
     def create_advances(cls) -> None:
@@ -244,13 +253,22 @@ def _never(request: Any) -> Any:
 def build(folder: str | Path) -> Built:
     """Construye el proyecto (véase el módulo) en ``folder/proyectos/<nombre>.gbproj``, cerrado, y lo devuelve. ``FileExistsError`` si ya
     está."""
+    built = build_case(folder, H1ProjectCase)
+    print(f"Proyecto del H1: {built.root} (terreno {built.terrain}; corta {built.pit} en {built.versions[0]}; "
+          f"avances {', '.join(built.advances)}; ejes {built.axes})")
+    return built
+
+
+def build_case(folder: str | Path, case: type[H1ProjectCase]) -> Built:
+    """Prepara la clase ``case`` (:class:`H1ProjectCase` o una hija), copia su proyecto cerrado en ``folder/proyectos/`` y lo devuelve.
+    ``FileExistsError`` si ya está."""
     target_dir = Path(folder) / "proyectos"
-    case = H1ProjectCase
     try:
         case.setUpClass()
         root = Path(case.project.root)
         name = case.project.name
-        built = Built(target_dir / root.name, name, TERRAIN, case.pit_surface, case.advance_surfaces, AXES, (case.v1.code, case.v2.code))
+        built = Built(target_dir / root.name, name, TERRAIN, case.pit_surface, case.advance_surfaces, AXES, (case.v1.code, case.v2.code),
+                      tuple(getattr(case, "quarry_surfaces", ())))
         if built.root.exists():
             raise FileExistsError(f"ya hay un proyecto en {built.root}")
         case.project.close()
@@ -260,6 +278,4 @@ def build(folder: str | Path) -> Built:
         case.doClassCleanups()
         for error in getattr(case, "tearDown_exceptions", ()):
             print(f"Aviso al limpiar: {error[1]!r}", file=sys.stderr)
-    print(f"Proyecto del H1: {built.root} (terreno {built.terrain}; corta {built.pit} en {built.versions[0]}; "
-          f"avances {', '.join(built.advances)}; ejes {built.axes})")
     return built
