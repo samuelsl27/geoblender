@@ -25,6 +25,10 @@ llegan en float64 y solo los píxeles finales son ``float``). La abscisa es la l
   baja. Solo en la vista (D-9: ni el perfil ni lo guardado o exportado la llevan). La leyenda se pliega en columnas (y resume lo que no
   quepa) y los rótulos de las líneas se separan una fila o, si no caben cerca de su final, quedan solo en la leyenda: nada se sale ni se
   pisa (UI-28).
+- **Legible a cualquier escala** (T43, hallazgo 3 del H3): el área del alzado tiene un alto mínimo en px de pantalla que crece con la
+  escala (:func:`area_height`; la orden sube el borde con la planta, que conserva la mitad de la columna), las curvas tienen el suyo
+  (:data:`PLOT_MIN_PX`: la leyenda se pliega antes y sus cabeceras van una tras otra en la misma fila), el eje de cotas lleva siempre dos
+  rótulos como poco y la lectura del cursor se pone donde no tapa ninguna línea (o se pliega en columnas si no cabe en alto).
 - **El cursor** (T10; RF-028-11): :func:`probe_at` pasa un píxel de la región a su abscisa con la inversa del :class:`Mapping` y de ella
   a X, Y y las cotas con ``gis.profiles.probe`` (lógica pura); :func:`cursor_items` es lo que se pinta de él (una línea vertical, una
   marca en cada cota con su color y un cuadro con la abscisa, X e Y y la cota de cada superficie, «sin dato» en un hueco, UI-07).
@@ -67,7 +71,7 @@ __all__ = [
     "PlanTrace", "build", "cursor",
     "cursor_items", "cursor_texts", "dash_segments", "drawing", "exaggeration_text", "hex_of", "hide", "hover", "next_exaggeration",
     "nice_ticks", "overlap_insets", "paint_region", "plan_trace", "probe_at", "register", "scroll", "show", "shown", "unregister",
-    "SCROLL_SHARE",
+    "SCROLL_SHARE", "AREA_MIN_PX", "PLAN_SHARE_MIN", "PLOT_MIN_PX", "area_height",
 ]
 
 LOGGER = logging.getLogger("geoblender.bl.draw")
@@ -104,6 +108,17 @@ LEGEND_SHARE = 0.4
 """La parte del alto de la región que puede ocupar la leyenda; lo que no quepa, plegado en columnas, se resume (T34)."""
 LABELS_SHARE = 0.3
 """La parte del ancho de la región que pueden ocupar los rótulos al final de las líneas (T34)."""
+PLOT_MIN_PX = 100.0
+"""El alto útil mínimo del rectángulo de las curvas, en px a la escala 1 (T43, hallazgo 3 del H3): unas cinco filas de texto, sitio para
+varios rótulos de cota y para la lectura del cursor con dos superficies. La leyenda no se lo quita (se pliega antes) y el área del alzado
+crece para tenerlo (:data:`AREA_MIN_PX`)."""
+AREA_MIN_PX = 280.0
+"""El alto mínimo del área del alzado de «Diseño y perfil», en px a la escala 1 (× la escala de la interfaz; T43): con sus dos cabeceras,
+la leyenda y el eje de abscisas deja :data:`PLOT_MIN_PX` a las curvas. A 1,0 el reparto del generador (el 35 % de la columna) ya lo da."""
+PLAN_SHARE_MIN = 0.5
+"""Lo que conserva como poco la vista en planta de la columna que comparte con el alzado (T43): sigue siendo la vista de trabajo."""
+HEAD_GAP_PX = 18.0
+"""Lo que separa dos cabeceras de la leyenda en la misma fila (la nota, la exageración, el aviso de que no cabe; T43)."""
 
 BACKGROUND_HEX = "#1A1A1A"
 """El fondo del alzado: tapa la escena de su área (el área es del alzado, S-2), con 3:1 o más frente a cada color de
@@ -359,6 +374,30 @@ def _pack_labels(wanted: dict[int, float], row: float, low: float, high: float, 
     return {}
 
 
+def area_height(current: float, column: float, scale: float) -> int:
+    """El alto en px de pantalla que debe tener el área del alzado (T43, hallazgo 3 del H3), que mide ``current`` y comparte con la vista en
+    planta una columna de ``column`` px, a la escala de la interfaz ``scale``: :data:`AREA_MIN_PX` × ``scale`` como poco, sin quitar a la
+    planta más de lo que deja :data:`PLAN_SHARE_MIN`, y nunca menos de lo que ya mide (lo que la persona agrandó, se queda)."""
+    scale = _positive("la escala de la interfaz", scale)
+    wanted = min(AREA_MIN_PX * scale, (1.0 - PLAN_SHARE_MIN) * float(column))
+    return int(max(math.floor(float(current)), math.floor(wanted)))
+
+
+def _flow(widths: Sequence[float], room: float, gap: float) -> list[list[int]]:
+    """Las filas (índices, en orden) en que caben los textos de anchos ``widths`` uno tras otro, separados ``gap``, en ``room`` px: uno
+    más ancho que ``room``, solo en su fila."""
+    rows: list[list[int]] = []
+    used = 0.0
+    for index, width in enumerate(widths):
+        if rows and used + gap + width <= room + 1e-9:
+            rows[-1].append(index)
+            used += gap + width
+        else:
+            rows.append([index])
+            used = width
+    return rows
+
+
 def _frame(profile: Profile, frame: Sequence[float] | None) -> tuple[float, float, float, float, bool]:
     """El encuadre ``(s0, s1, z_bot, z_top)`` y si hay alguna cota: el pedido o, sin él, de la primera a la última estación y de la
     cota más baja a la más alta."""
@@ -425,15 +464,22 @@ def build(profile: Profile, size: Sequence[float], *, measure: Callable[[str], f
     # cada una, y las superficies plegadas en columnas a la derecha del título de las cotas, en LEGEND_SHARE del alto como mucho; lo que
     # no quepa, resumido en «… y N más». El encuadre (T34): la abscisa, de s0 a s1 a todo lo ancho (con un margen de píxeles, nunca
     # abscisas fuera del perfil); el sobrante, en vertical. La exageración, la elegida (T42) o, «ajustada», la que lo encaja en el alto.
-    # Si con ella no cabe, la fila que lo dice quita alto a las curvas: se vuelve a repartir con ella (sigue sin caber).
+    # Si con ella no cabe, la fila que lo dice quita alto a las curvas: se vuelve a repartir con ella (sigue sin caber). Las cabeceras van
+    # una tras otra en la misma fila mientras quepan (T43: en un alzado bajo y ancho, cada fila cuenta); la de la exageración «ajustada»,
+    # que aún no se sabe, se mide con el factor más largo que puede salir. Las superficies no quitan a las curvas su alto mínimo
+    # (PLOT_MIN_PX): antes se resumen en «… y N más».
+    head_gap = HEAD_GAP_PX * scale
+    guess = _exaggeration_text(1e-4 if requested is None else requested, requested is None)
     for extra in (0, 1):
-        head_rows = (2 if note else 1) + extra
+        wanted_heads = [text for text in (note, guess, hint if extra else "") if text]
+        head_rows = len(_flow([measure(text) for text in wanted_heads], room, head_gap))
         shown, more = len(names), ""
         column_w, columns, legend_rows = 0.0, 1, 0
         if names:
             column_w = max(sample + gap + measure(name) for name in names)
             columns = max(1, min(len(names), int((room + column_gap) // (column_w + column_gap))))
-            most = max(1, int(LEGEND_SHARE * inner_h // row) - head_rows)
+            most = max(1, min(int(LEGEND_SHARE * inner_h // row),
+                              int((inner_h - bottom - PLOT_MIN_PX * scale - 2.0 * pad) // row)) - head_rows)
             if math.ceil(len(names) / columns) > most:
                 shown = max(columns * most - 1, 0)
                 more = tr("… and {count} more", count=len(names) - shown)
@@ -488,11 +534,19 @@ def build(profile: Profile, size: Sequence[float], *, measure: Callable[[str], f
         marks += [(x, py0), (x, py0 - tick)]
         texts.append(Text(x - w / 2.0, py0 - tick - row + baseline, text, TEXT_COLOR))
 
-    # Las cotas: un rótulo a la izquierda de cada marca, a fila y media como poco.
+    # Las cotas: un rótulo a la izquierda de cada marca, a fila y media como poco; si así sale uno solo, a una fila o al alto de la letra,
+    # para que haya siempre dos (T43: con uno solo, el eje no da la escala).
     elevation: list[tuple[float, str]] = []
     if has_data:
-        _step, values = nice_ticks(float(vis_z0), float(vis_z1), k * e,
-                                   lambda step_px, _values: step_px >= ELEVATION_GAP_ROWS * row)
+        values = []
+        for gap_px in (ELEVATION_GAP_ROWS * row, row, font):
+            _step, values = nice_ticks(float(vis_z0), float(vis_z1), k * e,
+                                       lambda step_px, found, gap_px=gap_px: step_px >= gap_px and len(found) >= 2)
+            if len(values) >= 2:
+                break
+        else:
+            _step, values = nice_ticks(float(vis_z0), float(vis_z1), k * e,
+                                       lambda step_px, _values: step_px >= ELEVATION_GAP_ROWS * row)
         for value in values:
             y = float(mapping.to_px(0.0, value)[1])
             text = magnitudes.format("length", value)
@@ -560,17 +614,25 @@ def build(profile: Profile, size: Sequence[float], *, measure: Callable[[str], f
         note = tr("No data")
         items.append(Text((px0 + px1 - measure(note)) / 2.0, (py0 + py1) / 2.0, note, TEXT_COLOR))
 
-    # La leyenda, arriba a la derecha: las cabeceras y las superficies, por columnas, con la muestra de su trazo; «… y N más» al final.
+    # La leyenda, arriba a la derecha: las cabeceras (una tras otra mientras quepan) y las superficies, por columnas, con la muestra de su
+    # trazo; «… y N más» al final.
     used = max(1, min(columns, shown + (1 if more else 0)))
-    legend_w = max([measure(text) for text in heads] + [used * column_w + (used - 1) * column_gap])
+    head_w = [measure(text) for text in heads]
+    head_flow = _flow(head_w, room, head_gap)
+    rows_w = [sum(head_w[index] for index in line) + (len(line) - 1) * head_gap for line in head_flow]
+    legend_w = max([*rows_w, used * column_w + (used - 1) * column_gap])
+    legend_h = (len(head_flow) + legend_rows) * row
     lx1, ly1 = legend_x1, inner[3] - pad
     lx0 = max(lx1 - legend_w, legend_x0)
     items.append(Box(lx0 - pad / 2.0, ly1 - legend_h - pad / 2.0, lx1 + pad / 2.0, ly1 + pad / 2.0, PANEL))
-    for index, text in enumerate(heads):
-        items.append(Text(lx0, ly1 - (index + 1) * row + baseline, text, TEXT_COLOR))
+    for line_index, line in enumerate(head_flow):
+        x = lx0
+        for index in line:
+            items.append(Text(x, ly1 - (line_index + 1) * row + baseline, heads[index], TEXT_COLOR))
+            x += head_w[index] + head_gap
     for slot in range(shown + (1 if more else 0)):
         x = lx0 + (slot // legend_rows) * (column_w + column_gap)
-        low = ly1 - (slot % legend_rows + 1 + len(heads)) * row
+        low = ly1 - (slot % legend_rows + 1 + len(head_flow)) * row
         if slot == shown:
             items.append(Text(x, low + baseline, more, TEXT_COLOR))
             continue
@@ -611,8 +673,9 @@ def cursor_texts(found: Probe) -> tuple[str, ...]:
 
 def cursor_items(elevation: Elevation, found: Probe, *, measure: Callable[[str], float], scale: float = 1.0) -> tuple[Any, ...]:
     """Lo que se pinta del cursor **encima** del alzado, aparte de ``elevation.items`` (que no cambia): una línea vertical por su abscisa
-    en el rectángulo de las curvas, una cruz en cada cota con dato con el color de su superficie y, arriba, un cuadro con
-    :func:`cursor_texts` junto a la línea (a la derecha o, si no cabe, a la izquierda), dentro del rectángulo de las curvas."""
+    en el rectángulo de las curvas, una cruz en cada cota con dato con el color de su superficie y un cuadro con :func:`cursor_texts`
+    dentro del rectángulo de las curvas, donde no tape ninguna línea (T43): junto a la línea arriba (a la derecha o a la izquierda), abajo
+    o en una esquina, y plegado si así no cabe en ningún hueco (:func:`_readout_shapes`, :func:`_readout_spot`)."""
     scale = _positive("la escala de la interfaz", scale)
     left, bottom, right, top = elevation.plot
     row, pad, tick, gap = ROW_PX * scale, PAD_PX * scale, TICK_PX * scale, LABEL_GAP_PX * scale
@@ -627,15 +690,85 @@ def cursor_items(elevation: Elevation, found: Probe, *, measure: Callable[[str],
             cross = np.array([(at - tick, y), (at + tick, y), (at, y - tick), (at, y + tick)], dtype=np.float64)
             items.append(Lines(cross, curve.color, CURVE_PX * scale))
     texts = cursor_texts(found)
-    width, height = max(measure(text) for text in texts), len(texts) * row
-    start = at + gap
-    if start + width + pad > right:
-        start = at - gap - width
-    start = max(start, left + pad)
-    high = top - pad
+    widths = [measure(text) for text in texts]
+    painted = [curve.segments for curve in elevation.curves if len(curve.segments)]
+    a = np.vstack([segments[0::2] for segments in painted]) if painted else np.empty((0, 2))
+    b = np.vstack([segments[1::2] for segments in painted]) if painted else np.empty((0, 2))
+    # T43 (hallazgo 3 del H3): la lectura no tapa las líneas. Se prueba como es (una fila por texto) y, si en ningún sitio deja de tapar,
+    # plegada: las cotas en columnas, la abscisa y X e Y en una fila, y todo en una fila; la primera forma y el primer sitio que no tapan
+    # nada. Si ninguno, la forma más alta que cabe en el alto de las curvas, donde menos tape.
+    room_w, room_h = right - left - 2.0 * pad, top - bottom - 2.0 * pad
+    shapes = _readout_shapes(widths, row, 2.0 * gap)
+    fitting = [shape for shape in shapes if shape[1] <= room_h + 1e-9 and shape[0] <= room_w + 1e-9] or shapes[:1]
+    chosen = fitting[0]
+    hits, start, high = _readout_spot(elevation, at, chosen[0], chosen[1], scale, a, b)
+    for shape in fitting[1:]:
+        if not hits:
+            break
+        found_hits, found_start, found_high = _readout_spot(elevation, at, shape[0], shape[1], scale, a, b)
+        if not found_hits:  # plegada, solo si así deja de tapar; si tapa en todas, la menos plegada donde menos tape
+            chosen, hits, start, high = shape, found_hits, found_start, found_high
+    width, height, places = chosen
     items.append(Box(start - pad / 2.0, high - height - pad / 2.0, start + width + pad / 2.0, high + pad / 2.0, PANEL))
-    items.extend(Text(start, high - (index + 1) * row + baseline, text, TEXT_COLOR) for index, text in enumerate(texts))
+    items.extend(Text(start + dx, high - dy - row + baseline, text, TEXT_COLOR) for text, (dx, dy) in zip(texts, places, strict=True))
     return tuple(items)
+
+
+def _readout_shapes(widths: Sequence[float], row: float, gap: float) -> list[tuple[float, float, list[tuple[float, float]]]]:
+    """Las formas de la lectura del cursor de textos de anchos ``widths`` (la abscisa, X e Y y una cota por superficie), de la menos a la
+    más plegada (T43): ``(ancho, alto, [(dx, dy) de cada texto desde la esquina de arriba a la izquierda])``. Primero una fila por texto
+    y las cotas en 1, 2… columnas; después la abscisa y X e Y en una fila y las cotas debajo en 1, 2… columnas; al final, todo en una
+    fila."""
+    heads, values = list(widths[:2]), list(widths[2:])
+    column_w = max(values, default=0.0)
+    shapes: list[tuple[float, float, list[tuple[float, float]]]] = []
+    for joined in (False, True):
+        if joined:
+            places = [(0.0, 0.0), (heads[0] + gap, 0.0)]
+            head_w, head_rows = heads[0] + gap + heads[1], 1
+        else:
+            places = [(0.0, 0.0), (0.0, row)]
+            head_w, head_rows = max(heads), 2
+        for columns in range(1, max(len(values), 1) + 1):
+            rows = math.ceil(len(values) / columns) if values else 0
+            spots = [((slot // max(rows, 1)) * (column_w + gap), (head_rows + slot % max(rows, 1)) * row) for slot in range(len(values))]
+            width = max(head_w, columns * column_w + (columns - 1) * gap if values else 0.0)
+            shapes.append((width, (head_rows + rows) * row, places + spots))
+    x, line = 0.0, []
+    for width in widths:
+        line.append((x, 0.0))
+        x += width + gap
+    shapes.append((x - gap, row, line))
+    return shapes
+
+
+def _readout_spot(elevation: Elevation, at: float, width: float, height: float, scale: float, a: np.ndarray,
+                  b: np.ndarray) -> tuple[int, float, float]:
+    """Dónde va el cuadro de la lectura del cursor (``width`` × ``height`` px de texto) en la abscisa ``at`` (T43, hallazgo 3 del H3): el
+    primer sitio del rectángulo de las curvas en que no tapa ninguno de los trazos pintados ``a``–``b``, por este orden: junto a la línea
+    del cursor arriba (a la derecha y a la izquierda), junto a ella abajo y en las cuatro esquinas; lo que no cabe a lo ancho junto a la
+    línea, después y ajustado al rectángulo; si todos tapan alguno, el que menos. Devuelve cuántos tapa, el borde izquierdo de los textos y
+    lo alto de la primera fila."""
+    left, bottom, right, top = elevation.plot
+    pad, gap = PAD_PX * scale, LABEL_GAP_PX * scale
+    lowest, highest = bottom + pad + height, top - pad
+    spots: list[tuple[float, float]] = []
+    for high in (highest, lowest):
+        spots += [(at + gap, high), (at - gap - width, high)]
+    spots += [(left + pad, highest), (right - pad - width, highest), (left + pad, lowest), (right - pad - width, lowest)]
+    ranked = sorted(enumerate(spots), key=lambda item: (not left + pad - 1e-9 <= item[1][0] <= right - pad - width + 1e-9, item[0]))
+    best = (math.inf, 0.0, 0.0)
+    for _order, (start, high) in ranked:
+        start = min(max(start, left + pad), max(right - pad - width, left + pad))
+        high = max(min(high, highest), min(lowest, highest))
+        low_corner = np.array((start - pad / 2.0, high - height - pad / 2.0))
+        high_corner = np.array((start + width + pad / 2.0, high + pad / 2.0))
+        hits = int(_clip_rect(a, b, low_corner, high_corner)[2].sum()) if len(a) else 0
+        if hits < best[0]:
+            best = (hits, start, high)
+        if not hits:
+            break
+    return int(best[0]), best[1], best[2]
 
 
 # --- La traza en planta (pura; T41) --------------------------------------------------------------------------------------------

@@ -38,6 +38,8 @@ prueba**, inventados.
 - RF-028-09, UI-02, UI-05 (k; T42): con el alzado a ×10 sin caber en alto, Mayús+rueda y Ctrl+rueda sobre el alzado lo desplazan en
   vertical (la rueda hacia arriba, hacia cotas más altas) sin que pasen a Blender; fuera del alzado, sin modificador o con los dos, la
   rueda sigue siendo de Blender. La barra de estado con «ajustada» cabe en 1920 px. Nada se escribe en el proyecto.
+- UI-28 (l; T43, hallazgo 3 del H3): el área del alzado crece hasta su alto mínimo por la escala subiendo el borde con la planta (la
+  orden de Blender, sustituida); a 1,0 no se toca; si Blender no lo deja aún, se intenta en el siguiente evento.
 
 Se ejecuta con ``tools/run_blender_tests.py``.
 """
@@ -748,6 +750,59 @@ class ProfileToolTest(unittest.TestCase):
         self.i18n.set_language("es")
         tool.modal(self.context, press("ESC"))
         self.assertEqual(self.project_print(), before)
+
+    # --- (l) El alto del alzado crece con la escala (T43) ------------------------------------------------------------------------------
+
+    def test_l_the_elevation_area_grows_with_the_scale(self) -> None:
+        """UI-28 (T43, hallazgo 3 del H3): al encontrar el área del alzado, si mide menos que ``bl.draw.profile.area_height`` (un alto mínimo
+        por la escala, sin pasar de la mitad de la columna), se sube el borde con la planta de encima (``screen.area_move``, sustituida: en
+        ``blender -b`` no hay ventana) lo que falta, por un punto de ese borde; a 1,0 no se toca. Blender solo acepta mover un borde con el
+        ratón fuera de toda región: si no lo deja, se vuelve a intentar en el siguiente evento, una vez hecho no se repite y si el borde no
+        se encuentra no se insiste. Sin la planta justo encima (otra disposición del usuario), nada."""
+        tool, draw = self.tool, self.drawn
+        for scale in (1.0, 1.25, 1.5556):
+            column = int(1001 - 47 * scale)
+            elevation_h = int(0.35 * column)
+            elevation = SimpleNamespace(type="VIEW_3D", x=300, y=int(21 * scale), width=1400, height=elevation_h)
+            plan = SimpleNamespace(type="VIEW_3D", x=300, y=elevation.y + elevation_h + 2, width=1400, height=column - elevation_h - 2)
+            others = (SimpleNamespace(type="OUTLINER", x=1702, y=elevation.y, width=218, height=column),)
+            context = SimpleNamespace(window=SimpleNamespace(screen=SimpleNamespace(areas=(plan, elevation, *others))),
+                                      preferences=SimpleNamespace(system=SimpleNamespace(ui_scale=scale)))
+            moves: list[tuple[Any, ...]] = []
+
+            def move(_context: Any, _window: Any, area: Any, x: int, y: int, delta: int, *, moves: list[tuple[Any, ...]] = moves) -> str:
+                moves.append((area, x, y, delta))
+                return "FINISHED"
+
+            with self.subTest(escala=scale), mock.patch.object(tool, "_move_edge", side_effect=move):
+                self.assertTrue(tool.fit_elevation_area(context, elevation))
+                wanted = draw.area_height(elevation_h, plan.height + elevation_h + 2, scale)
+                if scale == 1.0:
+                    self.assertEqual(moves, [])
+                else:
+                    self.assertEqual(len(moves), 1)
+                    area, x, y, delta = moves[0]
+                    self.assertIs(area, elevation)
+                    self.assertEqual(delta, wanted - elevation_h)
+                    self.assertGreater(delta, 0)
+                    self.assertTrue(elevation.x <= x < elevation.x + elevation.width)
+                    self.assertTrue(elevation.y + elevation_h - 1 <= y <= plan.y)
+                lone = SimpleNamespace(window=SimpleNamespace(screen=SimpleNamespace(areas=(elevation, *others))), preferences=context.preferences)
+                self.assertTrue(tool.fit_elevation_area(lone, elevation))  # sin la planta encima: nada
+                self.assertEqual(len(moves), 0 if scale == 1.0 else 1)
+        for answer, expected in (("POLL", False), ("CANCELLED", True)):
+            with self.subTest(respuesta=answer), mock.patch.object(tool, "_move_edge", return_value=answer):
+                self.assertEqual(tool.fit_elevation_area(context, elevation), expected)
+        self.assertTrue(tool.fit_elevation_area(SimpleNamespace(window=None), elevation))
+        # En la herramienta: se intenta al encontrar el área y en cada evento hasta que se hace.
+        answers = iter((False, False, True))
+        with mock.patch.object(tool, "fit_elevation_area", side_effect=lambda *_args: next(answers)) as fit:
+            running = self.start()
+            self.assertEqual(fit.call_count, 1)
+            for _ in range(4):
+                running.modal(self.context, press("MOUSEMOVE", value="NOTHING"))
+            self.assertEqual(fit.call_count, 3)
+            running.modal(self.context, press("ESC"))
 
 
 if __name__ == "__main__":

@@ -11,7 +11,8 @@ RF-028-10, RF-028-11, RF-028-25; plan 028 §5.5, P-1, P-2 y P-3; UI-04, UI-07, U
   activa y el terreno del que parten marcadas (``reserves.surfaces.proposed_profile_surfaces``; si no hay ninguna que proponer, ninguna, con
   el aviso de elegir; spec 028, T33); las no marcadas al abrirla, plegadas en «Otras superficies» (UI-01). Al aceptarla comprueba que van en el mismo CRS y datum (RF-028-02), activa la
   disposición «Geoblender · Diseño y perfil» si no lo está (:func:`open_layout`; el cambio es diferido) y usa **su segunda Vista 3D**
-  para el alzado (:func:`elevation_area`, ``bl.draw.profile``).
+  para el alzado (:func:`elevation_area`, ``bl.draw.profile``), al que da su alto mínimo por la escala subiendo el borde con la planta
+  (:func:`fit_elevation_area`; T43, hallazgo 3 del H3).
 - **Clic** sobre la planta añade un vértice (el punto de lo que se ve bajo el ratón o, sin nada, el del plano de cota del GeoOrigin),
   **Retroceso** quita el último y **``L``** toma como traza la línea de una capa de líneas del proyecto que hay bajo el ratón
   (``gis.profiles.nearest_line``). Con cada cambio la traza se valida (``gis.profiles.validate_trace``) y el alzado se actualiza
@@ -62,7 +63,8 @@ RF-028-10, RF-028-11, RF-028-25; plan 028 §5.5, P-1, P-2 y P-3; UI-04, UI-07, U
   cada perfil de una serie por su PK, y el elegido en el alzado, como «Abrir en el alzado».
 
 En ``blender -b`` no hay regiones ni se aplica un cambio de espacio de trabajo: las pruebas sustituyen :func:`view_ray`,
-:func:`pick_tolerance_m`, :func:`open_layout`, :func:`elevation_area` y :func:`restore_layout` (y :func:`elevation_point`). El cálculo se importa al usarlo:
+:func:`pick_tolerance_m`, :func:`open_layout`, :func:`elevation_area` y :func:`restore_layout` (y :func:`elevation_point`; la orden de Blender
+que mueve el borde del alzado, ``_move_edge``). El cálculo se importa al usarlo:
 habilitar no carga ni el muestreo ni el alzado.
 """
 
@@ -389,6 +391,54 @@ def elevation_area(context: Any, workspace: str) -> Any:
         return None
     views = [area for area in window.screen.areas if area.type == "VIEW_3D"]
     return views[1] if len(views) > 1 else None
+
+
+EDGE_GAP_PX = 8
+"""Lo más que separa, en px de la ventana, dos áreas que comparten un borde (Blender deja uno o dos píxeles por lado)."""
+
+
+def _move_edge(context: Any, window: Any, area: Any, x: int, y: int, delta: int) -> str:
+    """Mueve ``delta`` px hacia arriba el borde de las áreas por el punto ``(x, y)`` de la ventana (``screen.area_move``, con la ventana,
+    su pantalla y ``area``): «FINISHED», «CANCELLED» o «POLL» si Blender no la acepta ahora (solo la deja con el ratón fuera de toda
+    región, como cuando se arrastra un borde; T43)."""
+    with bpy.context.temp_override(window=window, screen=window.screen, area=area):
+        if not bpy.ops.screen.area_move.poll():
+            return "POLL"
+        return next(iter(bpy.ops.screen.area_move(x=int(x), y=int(y), delta=int(delta))), "CANCELLED")
+
+
+def fit_elevation_area(context: Any, area: Any) -> bool:
+    """Da al área del alzado ``area`` su alto mínimo por la escala de la interfaz (spec 028, T43; hallazgo 3 del H3:
+    ``bl.draw.profile.area_height``), subiendo el borde que comparte con la vista en planta, justo encima y del mismo ancho, sin quitarle a
+    esta más de la mitad de la columna. Si ya lo tiene, sin la planta encima (otra disposición de la persona) o sin ventana, nada. Solo la
+    disposición: ni el perfil ni el proyecto. ``False`` si Blender no deja mover el borde ahora (hay que volver a intentarlo en otro
+    evento); ``True`` si está hecho o no hay nada que hacer (si Blender no encuentra el borde, no se insiste)."""
+    from ..draw import profile as drawn
+
+    window = getattr(context, "window", None)
+    screen = getattr(window, "screen", None)
+    try:
+        if area is None or screen is None:
+            return True
+        x, y, width, height = (int(getattr(area, name)) for name in ("x", "y", "width", "height"))
+        above = [other for other in getattr(screen, "areas", ()) if other is not area and other.type == "VIEW_3D"
+                 and abs(int(other.x) - x) <= EDGE_GAP_PX and abs(int(other.width) - width) <= EDGE_GAP_PX
+                 and 0 <= int(other.y) - (y + height) <= EDGE_GAP_PX]
+        if len(above) != 1:
+            return True
+        plan = above[0]
+        scale = float(context.preferences.system.ui_scale)
+        wanted = drawn.area_height(height, int(plan.y) + int(plan.height) - y, scale)
+        if wanted <= height:
+            return True
+        edge = (y + height - 1 + int(plan.y)) // 2
+        answer = _move_edge(context, window, area, x + width // 2, edge, wanted - height)
+    except Exception:  # noqa: BLE001 - la disposición es una ayuda: el alzado se dibuja igual
+        LOGGER.debug("No se pudo dar su alto al área del alzado", exc_info=True)
+        return True
+    if answer == "CANCELLED":
+        LOGGER.debug("Blender no movió el borde del área del alzado")
+    return answer != "POLL"
 
 
 def restore_layout(context: Any, name: str) -> None:
@@ -802,6 +852,7 @@ class _ProfileModal:
         self._exaggeration: float | None = 1.0  # H = V al abrir la herramienta o un perfil (RF-028-09; T40); None, «ajustada» (T42)
         self._target, self._previous = open_layout(context)
         self._arrived = False
+        self._fitting = True  # T43: el alto mínimo del área del alzado, en cuanto se encuentre y Blender deje mover su borde
         self._hook = self._abort
         switcher.add_blender_hook(self._hook)
         _RUNNING.append(self)
@@ -817,6 +868,8 @@ class _ProfileModal:
             return self._cancel(context, restore=False)
         if self._area is None and self._find_area(context):
             self._show()
+        elif self._fitting and self._area is not None:
+            self._fit(context)
         kind, value = getattr(event, "type", ""), getattr(event, "value", "")
         if kind in MOVE_KEYS:
             self._hover(context, event)
@@ -876,7 +929,14 @@ class _ProfileModal:
 
     def _find_area(self, context: Any) -> bool:
         self._area = elevation_area(context, self._target)
+        if self._area is not None:
+            self._fit(context)
         return self._area is not None
+
+    def _fit(self, context: Any) -> None:
+        """El alto mínimo del área del alzado por la escala (T43, :func:`fit_elevation_area`): hasta que se hace o no hay nada que hacer,
+        se intenta en cada evento (Blender solo deja mover un borde con el ratón fuera de toda región)."""
+        self._fitting = not fit_elevation_area(context, self._area)
 
     def _hover(self, context: Any, event: Any) -> None:
         """El cursor sobre el alzado (RF-028-11): lo que dice (``bl.draw.profile.hover``, desde el píxel) y su marca en planta; fuera del
@@ -2389,7 +2449,8 @@ __all__ = ["AREA_COMMAND", "AreaResult", "CACHE", "CHOSEN", "DRAW_PROFILE", "GEO
            "GEOBLENDER_OT_gis_draw_profile", "GEOBLENDER_OT_gis_export_profiles", "GEOBLENDER_OT_gis_open_profile",
            "GEOBLENDER_OT_gis_open_saved_profile", "GEOBLENDER_OT_gis_save_profile", "GridCache", "LineLayer", "OPEN_PROFILE", "OPEN_SAVED_PROFILE",
            "SAVE_PROFILE", "TRACE", "axis_layer_items", "axis_line_items", "chosen_surfaces", "classes", "close_all", "current_project", "draw_check",
-           "draw_surfaces", "elevation_area", "elevation_point", "fill_surfaces", "in_version", "line_layers", "offered_surfaces", "open_layout",
+           "draw_surfaces", "elevation_area", "elevation_point", "EDGE_GAP_PX", "fit_elevation_area",
+           "fill_surfaces", "in_version", "line_layers", "offered_surfaces", "open_layout",
            "open_save_dialog", "paint_trace", "pick_tolerance_m", "plan_point", "prepare_surfaces", "refresh_axes", "refresh_saved", "register", "remember_surfaces",
            "restore_layout", "running_tool", "save_unavailable", "saved_items", "saved_status_text", "saved_text", "section_items", "status_text",
            "surface_detail", "unregister", "view_ray"]

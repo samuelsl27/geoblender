@@ -26,6 +26,9 @@ norte, con trazas a −81° y a 0°.
 - RF-028-09, D-9, UI-02 (j; T42, hallazgo 2 del H3): el alzado se dibuja siempre con la exageración elegida y la rotula; si el perfil
   no cabe en alto, se encuadra en el centro de sus cotas, se recorta al rectángulo de las curvas, lo dice y se desplaza en vertical
   (``scroll``); «ajustada» lo encaja entero y lo rotula así. «Para que se lea» ya no sale; el perfil y su CSV no cambian.
+- UI-28, UI-12, RF-028-11 (l; T43, hallazgo 3 del H3): a 1,0, 1,25 y 1,5556 el área del alzado tiene un alto mínimo (la planta conserva
+  la mitad), el rectángulo de las curvas llega a su mínimo, el eje de cotas lleva al menos dos rótulos y ni la leyenda ni la lectura del
+  cursor tapan las líneas.
 - Principio 8, S-2 (f): ``show`` pone un manejador ``POST_PIXEL`` (uno solo aunque se repita), ``hide`` lo quita y desactivar
   Geoblender lo quita también; solo se pinta en el área elegida.
 
@@ -576,6 +579,73 @@ class ProfileDrawTest(unittest.TestCase):
             draw.paint_region(area, low, scale=1.0)
             self.assertFalse(draw.scroll(1))  # ajustada: cabe, no se mueve
         self.assertEqual(profile.z.tobytes(), z_before)
+
+    # --- (l) Legible a las tres escalas (T43, hallazgo 3 del H3) -----------------------------------------------------------------
+
+    @staticmethod
+    def _crosses(box: object, segments: list[np.ndarray]) -> bool:
+        """Si algún trazo pintado (``(2k, 2)`` px, cada dos filas uno) entra en el recuadro ``box``: cada trazo, muestreado cada medio
+        píxel."""
+        for painted in segments:
+            for a, b in zip(painted[0::2], painted[1::2], strict=True):
+                count = int(math.ceil(2.0 * float(np.hypot(*(b - a))))) + 2
+                t = np.linspace(0.0, 1.0, count)[:, None]
+                points = a + t * (b - a)
+                inside = ((points[:, 0] > box.x0) & (points[:, 0] < box.x1) & (points[:, 1] > box.y0) & (points[:, 1] < box.y1))
+                if inside.any():
+                    return True
+        return False
+
+    def test_the_elevation_reads_at_the_three_scales(self) -> None:
+        """UI-28, UI-12, RF-028-09, RF-028-11 (T43, hallazgo 3 del H3): en «Diseño y perfil» con la ventana de 1920 × 1001 (un modelo: la
+        columna de las vistas es la ventana menos la barra superior y la de estado, 47 px a la escala 1, y el alzado lleva sus dos
+        cabeceras, 26 px cada una, y la barra de herramientas, 40 px), a 1,0, 1,25 y 1,5556:
+
+        - el área del alzado mide al menos :data:`AREA_MIN_PX` × la escala (sin pasar de la mitad de la columna: la planta sigue siendo
+          útil) y nunca menos que con el reparto del generador (el 35 %); a 1,0 no cambia;
+        - con el perfil del H3 (600 m y 150 m de desnivel), sin guardar, a H = V, ×5 y «ajustada», el rectángulo de las curvas mide al
+          menos :data:`PLOT_MIN_PX` × la escala de alto (en el H3, a 1,5556, unos 50 px);
+        - el eje de cotas tiene al menos dos rótulos;
+        - ni el recuadro de la leyenda ni el de la lectura del cursor (en siete abscisas, de 0 a 600 m) tapan las líneas pintadas, y la
+          lectura cabe en el rectángulo de las curvas."""
+        draw, profiles = self.draw, self.profiles
+        profile = self._h3()
+        note = "Perfil provisional (sin guardar)"
+        for scale in (1.0, 1.25, 1.5556):
+            column = 1001.0 - 47.0 * scale
+            before = math.floor(0.35 * column)
+            height = draw.area_height(before, column, scale)
+            with self.subTest(escala=scale, area=height):
+                self.assertGreaterEqual(height, before)
+                self.assertGreaterEqual(height, min(draw.AREA_MIN_PX * scale, column / 2.0) - 1.0)
+                self.assertGreaterEqual(column - height, column / 2.0 - 1e-6)  # la planta, la mitad como poco
+                if scale == 1.0:
+                    self.assertEqual(height, before)  # lo que ya se leía, igual
+
+            def measure(text: str, scale: float = scale) -> float:
+                return 7.0 * scale * len(text)
+
+            insets = (40.0 * scale, 0.0, 0.0, 52.0 * scale)
+            for chosen in (1.0, 5.0, None):
+                with self.subTest(escala=scale, exageracion=chosen):
+                    built = draw.build(profile, (1400.0, float(height)), measure=measure, exaggeration=chosen, scale=scale,
+                                       insets=insets, note=note)
+                    left, bottom, right, top = built.plot
+                    self.assertGreaterEqual(top - bottom, draw.PLOT_MIN_PX * scale - 1e-6, built.plot)
+                    self.assertGreaterEqual(len(built.elevation_ticks), 2, built.elevation_ticks)
+                    segments = [curve.segments for curve in built.curves]
+                    legend = [item for item in built.items[1:] if isinstance(item, self.overlay.Box)]
+                    self.assertEqual(len(legend), 1)
+                    self.assertFalse(self._crosses(legend[0], segments), "la leyenda tapa una línea")
+                    for s in (0.0, 60.0, 150.0, 300.0, 450.0, 540.0, 600.0):
+                        found = profiles.probe(profile, min(s, float(profile.stations.s[-1])))
+                        boxes = [item for item in draw.cursor_items(built, found, measure=measure, scale=scale)
+                                 if isinstance(item, self.overlay.Box)]
+                        self.assertEqual(len(boxes), 1)
+                        box = boxes[0]
+                        self.assertFalse(self._crosses(box, segments), f"la lectura del cursor en {s} m tapa una línea")
+                        self.assertTrue(left - 1e-6 <= box.x0 and box.x1 <= right + 1e-6, (s, box))
+                        self.assertTrue(bottom - 1e-6 <= box.y0 and box.y1 <= top + 1e-6, (s, box))
 
     # --- (f) El manejador y el área ---------------------------------------------------------------------------------------------
 
