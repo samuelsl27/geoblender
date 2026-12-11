@@ -2,7 +2,7 @@
 """La comparación del banco A de las roturas de cabeza y pie con datos inventados (spec 028, T29; CE-028-06; RF-028-16, RF-028-19; D-13).
 
 ``tests/banco/a/test_breaklines.py`` solo lo ejecuta el arnés de los bancos con el banco real. Aquí se comprueba, en el «verde», que se omite sin la variable, la tolerancia de D-13
-(``check_totals``, ``unmatched_levels``, ``on_multiple``), las cuentas de la salida (``by_level``, ``covered``, ``jaggedness``) y la lectura del fichero privado, con cifras inventadas."""
+(``check_totals``, ``unmatched_levels``, ``on_multiple``), las bermas drenadas a la cota de su berma (``to_berm_levels``, decisión (a) del cierre), las cuentas de la salida (``by_level``, ``covered``, ``jaggedness``) y la lectura del fichero privado, con cifras inventadas."""
 
 from __future__ import annotations
 
@@ -80,6 +80,30 @@ class FiguresTest(unittest.TestCase):
         self.assertAlmostEqual(bank.jaggedness(straight), 1.0)
         teeth = [np.array([[float(x), 0.5 * (x % 2), 300.0] for x in range(11)])]
         self.assertGreater(bank.jaggedness(teeth, 1.0), 1.05)
+
+
+class DrainedBermsTest(unittest.TestCase):
+    def test_a_the_cells_within_the_level_tolerance_take_the_level_of_their_berm(self) -> None:
+        """CE-028-06, D-13, decisión (a) del cierre: las celdas con movimiento a ±0,05 m de la cota de su berma (ancla + k · altura) pasan a esa cota, también la que el fichero guarda
+        en float32 un pelo por encima de los 0,05 m; las de más, las que no se mueven y las que no tienen cota se quedan. Ancla 290 m y bancos de 4 m, inventados."""
+        values = np.array([[302.0, 302.02, float(np.float32(302.05)), 302.07, 306.0],
+                           [np.nan, 301.97, 302.04, 303.5, 298.0]])
+        before = values.copy()
+        moved = np.ones(values.shape, dtype=bool)
+        moved[1, 2] = False
+        found, count = bank.to_berm_levels(values, moved, 4.0, 290.0, 0.05)
+        expected = np.array([[302.0, 302.0, 302.0, 302.07, 306.0],
+                             [np.nan, 302.0, 302.04, 303.5, 298.0]])
+        np.testing.assert_array_equal(found, expected)
+        self.assertEqual(count, 3, "las que cambian de cota: 302,02, 302,05 y 301,97")
+        np.testing.assert_array_equal(values, before)
+
+    def test_b_an_anchor_grid(self) -> None:
+        """CE-028-06, decisión (a): con una rejilla de anclas, la cota de la berma de cada celda sale de su ancla."""
+        values = np.array([[302.03, 303.03]])
+        found, count = bank.to_berm_levels(values, np.ones(values.shape, dtype=bool), 4.0, np.array([[290.0, 291.0]]), 0.05)
+        np.testing.assert_array_equal(found, [[302.0, 303.0]])
+        self.assertEqual(count, 2)
 
 
 class PrivateFileTest(unittest.TestCase):

@@ -15,7 +15,9 @@ que **aparezcan donde el guion no las encontraba** (las bermas que no caen en un
 2. **Las cabezas y los pies en múltiplos** (``test_b_…``): por superficie, las roturas de Geoblender de **la superficie de la referencia** con **el escalonado registrado en la ficha de la
    cantera del banco** (la de la 014, ``test_quarry``: la altura de banco y el ancla del perfil de cada superficie, o los fondos «al fondo de cada muro», y el espesor mínimo):
    ``design.breaklines.profile_berm_grid`` (la rejilla de cotas de berma que mide la 013, RF-013-28, con su tolerancia de A12), ``from_berm_grid`` y ``filter_breaklines`` con los umbrales
-   por defecto de D-5. Nada se deduce de las curvas (RF-028-17). Por tipo (cabeza y pie), la longitud total en planta de las de Geoblender a cota múltiplo (±0,05 m) frente a la de las del
+   por defecto de D-5. **La referencia se mide con la tolerancia de cota de D-13** (decisión (a) del cierre de la 028, ``verificacion.md`` §9): sus bermas pueden tener pendiente de
+   drenaje (de L a L + 0,05 m), que la rejilla de la 013 (10⁻⁶ m) no toma por berma, así que antes las celdas con movimiento a ±0,05 m de la cota de su berma pasan a esa cota
+   (:func:`to_berm_levels`). El producto no cambia: un diseño de Geoblender no hace bermas drenadas. Nada se deduce de las curvas (RF-028-17). Por tipo (cabeza y pie), la longitud total en planta de las de Geoblender a cota múltiplo (±0,05 m) frente a la de las del
    guion, ±5 %; y cada cota de Geoblender, una del guion de la misma superficie y tipo, ±0,05 m. La salida da además, por cota, las longitudes de los dos, qué parte de cada una queda a
    una celda de la otra (:func:`covered`) y lo quebrada que es cada una (:func:`jaggedness`: su longitud frente a la simplificada a 1 m).
 3. **Las bermas fuera de los múltiplos** (``test_c_…``): las roturas de Geoblender a una cota que no es múltiplo. Solo pueden salir si la ficha registra un ancla que no cae en la
@@ -216,6 +218,22 @@ def covered(lines: Sequence[np.ndarray], others: Sequence[np.ndarray], reach_cel
     return hit / total if total else 1.0
 
 
+def to_berm_levels(values: np.ndarray, moved: np.ndarray, height: float | np.ndarray, anchor: float | np.ndarray, tol_m: float) -> tuple[np.ndarray, int]:
+    """La decisión (a) del cierre de la 028 (``verificacion.md`` §9): la referencia se mide con la tolerancia de cota de D-13. Una copia de ``values`` (m) con cada celda con movimiento
+    (``moved``) a ±``tol_m`` de la cota de su berma (``anchor + k · height``, la de A12) llevada a esa cota, y cuántas cambian de cota (más de 10⁻⁶ m). Así una berma con pendiente
+    de drenaje (de L a L + 0,05 m) es una berma para la rejilla de la 013, que solo toma las celdas a 10⁻⁶ m de su cota. La cota se compara como la guarda el fichero, en float32:
+    a ``tol_m`` se le suma un ulp de float32 de la cota (1,5·10⁻⁵ m a 200 m), para que L + 0,05 escrito en el fichero entre. Las entradas no se modifican."""
+    levels = np.asarray(values, dtype=np.float64)
+    with np.errstate(invalid="ignore", over="ignore"):
+        nearest = anchor + height * np.rint((levels - anchor) / height)
+        gap = np.abs(levels - nearest)
+        stored = np.spacing(np.abs(levels).astype(np.float32)).astype(np.float64)
+        take = np.asarray(moved, dtype=bool) & np.isfinite(levels) & (gap <= tol_m + stored)
+    found = levels.copy()
+    found[take] = nearest[take]
+    return found, int(np.count_nonzero(take & (gap > breaklines.ANCHOR_TOLERANCE_M)))
+
+
 def jaggedness(lines: Sequence[np.ndarray], simplify_m: float = JAGGED_SIMPLIFY_M) -> float:
     """La longitud en planta de ``lines`` frente a la de las mismas simplificadas con ``simplify_m`` (1 si no hay)."""
     whole = sum(plan_length(xyz) for xyz in lines)
@@ -262,7 +280,8 @@ def anchor_of(side: Any, floors: np.ndarray | None, grid: Any) -> float | np.nda
 @dataclass(frozen=True, slots=True)
 class SideResult:
     """Lo de una superficie: las roturas de Geoblender (cabezas y pies), lo que descartaron los filtros, las del guion, sus bordes de plataforma y su longitud, la altura y el ancla de la
-    ficha (``None`` si es una rejilla) y lo que de la referencia es meseta (celdas con movimiento y una vecina a su misma cota) fuera de los múltiplos (celdas y cotas distintas)."""
+    ficha (``None`` si es una rejilla), lo que de la referencia es meseta (celdas con movimiento y una vecina a su misma cota) fuera de los múltiplos (celdas y cotas distintas) y las
+    celdas que la tolerancia de cota de D-13 llevó a la cota de su berma (:func:`to_berm_levels`)."""
 
     mine: list[Line]
     discarded: Mapping[str, int]
@@ -274,6 +293,7 @@ class SideResult:
     off_cells: int
     off_levels: int
     seconds: float
+    drained_cells: int
 
 
 def off_multiple_flats(surface: np.ndarray, moved: np.ndarray, multiple_m: float, tol_m: float, min_cells: int = 30) -> tuple[int, int]:
@@ -299,13 +319,17 @@ def compare_side(surface: Any, start: np.ndarray, side: Any, floors: np.ndarray 
     began = time.perf_counter()
     anchor = anchor_of(side, floors, surface.grid)
     height = float(side.profile.height_m)
-    berms = breaklines.profile_berm_grid(surface, start, height, anchor, min_thickness_m)
-    found = breaklines.filter_breaklines(breaklines.from_berm_grid(berms, surface), "berms", breaklines.BreaklineFilters(), berms=berms, surface=surface)
+    values = np.asarray(surface.values, dtype=np.float64)
+    moved = design_report.moved_cells(start, values, min_thickness_m)
+    measured, drained = to_berm_levels(values, moved, height, anchor, expected.level_tol_m)
+    leveled = gis.Raster(surface.grid, measured, surface.crs, surface.vertical)
+    berms = breaklines.profile_berm_grid(leveled, start, height, anchor, min_thickness_m)
+    found = breaklines.filter_breaklines(breaklines.from_berm_grid(berms, leveled), "berms", breaklines.BreaklineFilters(), berms=berms, surface=leveled)
     seconds = time.perf_counter() - began
     mine = [Line(line.kind, float(line.level_m), line.xyz) for line in found.lines if line.kind in KINDS and line.level_m is not None]
-    moved = design_report.moved_cells(start, np.asarray(surface.values, dtype=np.float64), min_thickness_m)
-    off_cells, off_levels = off_multiple_flats(np.asarray(surface.values, dtype=np.float64), moved, expected.multiple_m, expected.level_tol_m)
-    return SideResult(mine, found.discarded, theirs, platforms, platform_m, height, None if isinstance(anchor, np.ndarray) else anchor, off_cells, off_levels, seconds)
+    off_cells, off_levels = off_multiple_flats(values, moved, expected.multiple_m, expected.level_tol_m)
+    return SideResult(mine, found.discarded, theirs, platforms, platform_m, height, None if isinstance(anchor, np.ndarray) else anchor, off_cells, off_levels, seconds,
+                      drained)
 
 
 def read_bank(folder: Path, expected: Expected, layout: Layout) -> dict[str, SideResult]:
@@ -398,7 +422,7 @@ class BreaklinesBankTest(unittest.TestCase):
             anchor = "una rejilla de anclas" if result.anchor_m is None else f"ancla {bank.number(result.anchor_m, 2)} m"
             discarded = ", ".join(f"{count} {reason}" for reason, count in sorted(result.discarded.items())) or "ninguna"
             bank.report(f"{NAME}: {surface}: escalonado de la ficha, banco de {bank.number(result.height_m, 1)} m y {anchor}; Geoblender da {len(result.mine)} cabezas y pies en "
-                        f"{bank.number(result.seconds, 1)} s (descartadas: {discarded})")
+                        f"{bank.number(result.seconds, 1)} s (descartadas: {discarded}); celdas llevadas a la cota de su berma con la tolerancia de cota: {result.drained_cells}")
             mine = [line for line in result.mine if on_multiple(line.level_m, expected.multiple_m, expected.level_tol_m)]
             totals_mine = {kind: sum(line.length_m for line in mine if line.kind == kind) for kind in KINDS}
             totals_theirs = {kind: sum(line.length_m for line in result.theirs if line.kind == kind) for kind in KINDS}
