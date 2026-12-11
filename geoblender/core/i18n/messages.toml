@@ -17231,8 +17231,8 @@ es = "Curvas y líneas de rotura de «{name}» exportadas a «{file}»: {layers}
 ["{first} and {second}"]
 es = "{first} y {second}"
 
-["{text}; without lines: {empty}"]
-es = "{text}; sin líneas: {empty}"
+["Contour lines and break lines of «{name}» exported to «{file}»: {written} of {asked} layers; without lines, not written: {empty}; written: {layers}"]
+es = "Curvas y líneas de rotura de «{name}» exportadas a «{file}»: {written} de {asked} capas; sin líneas, no se han escrito: {empty}; escritas: {layers}"
 
 ["Design surface of the active version whose lines are exported"]
 es = "Superficie de diseño de la versión activa cuyas líneas se exportan"
@@ -17350,6 +17350,18 @@ es = "Se exportará 1 capa"
 
 ["{count} layers will be exported"]
 es = "Se exportarán {count} capas"
+
+["Up to 1 layer will be exported; if it is empty, it is not written"]
+es = "Se exportará hasta 1 capa; si está vacía, no se escribe"
+
+["Up to {count} layers will be exported; the empty ones are not written"]
+es = "Se exportarán hasta {count} capas; las vacías no se escriben"
+
+["None of the marked layers has lines: there is nothing to export"]
+es = "Ninguna de las capas marcadas tiene líneas: no hay nada que exportar"
+
+["Without lines, they will not be written: {kinds}"]
+es = "Sin líneas, no se escribirán: {kinds}"
 
 ["GeoPackage"]
 es = "GeoPackage"

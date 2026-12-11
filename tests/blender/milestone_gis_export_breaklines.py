@@ -11,17 +11,23 @@ y el GeoPackage. Es un hito (la clase tarda más de 1 s: el proyecto y los traba
   en gris con su causa.
 - UI-04, UI-13, UI-21, UI-24 (b): el diálogo ofrece las superficies de V01 por su nombre para una persona, los tipos (los bordes sin
   marcar), el DXF en gris con «Disponible con la spec 023», lo avanzado plegado y, **antes de exportar**, lo que se calculará y lo que
-  tardará; con la superficie sin escalonado, la cabeza, el pie y las rampas en gris con el porqué de RF-028-17.
+  tardará; con la superficie sin escalonado, la cabeza, el pie y las rampas en gris con el porqué de RF-028-17. Sin nada calculado no
+  promete capas que pueden salir vacías: «Se exportarán hasta 6 capas; las vacías no se escriben» (T46, hallazgo 7 del H3).
 - RF-028-24, RF-028-20 (c): sin nada calculado, «Exportar» lanza los dos trabajos y, **al terminar**, el hilo de Blender escribe el
   GeoPackage en ``exports/``: una capa por tipo con las líneas guardadas **bit a bit**; el proyecto solo gana las dos operaciones del cálculo.
+- RF-028-20, UI-24 (ca; T46, hallazgo 7 del H3): con todo al día y la superficie sin rampas ni plataformas, el diálogo cuenta solo las capas
+  que tendrán líneas, sin «hasta», y dice cuáles no se escribirán; el mensaje final, un aviso, nombra las vacías.
 - RF-028-20 (d): con todo al día, exporta en el acto, sin operación nueva; un fichero que existe no se sustituye sin pedirlo.
 - RF-028-24 (e): si un cálculo se cancela, no se exporta nada y se dice por qué.
+- UI-03, UI-21 (f; T46, como la T45): el fichero propuesto sigue a la superficie elegida; uno escrito a mano no se toca y, vaciado, se vuelve
+  a proponer.
 
 Se ejecuta con ``tools/run_blender_tests.py``.
 """
 
 import dataclasses
 import importlib
+import re
 import sqlite3
 import tempfile
 import time
@@ -202,7 +208,8 @@ class ExportBreaklinesTest(unittest.TestCase):
         dxf = [item for item in layout.items if item.kind == "prop_enum" and "DXF" in str(item.options) + item.text + str(item.target)]
         self.assertTrue(dxf and not any(item.enabled for item in dxf))
         self.assertIn("Antes de exportar se calcularán en segundo plano las curvas (no están calculadas) y las líneas de rotura", texts)
-        self.assertIn("Se exportarán 6 capas", texts)
+        self.assertIn("Se exportarán hasta 6 capas; las vacías no se escriben", texts)  # T46: sin calcular, no se sabe cuáles tendrán líneas
+        self.assertNotIn("Se exportarán 6 capas", texts)
         self.assertNotIn("Recalcular aunque esté al día", texts)  # plegado
         flat = self.opened(FLAT)
         layout = self.drawn(flat)
@@ -239,6 +246,29 @@ class ExportBreaklinesTest(unittest.TestCase):
                         if line.kind in ("crest", "toe", "ramp_crest", "ramp_toe", "platform"))
         self.assertEqual(written, stored)
         self.assertEqual(len(conn.execute("SELECT * FROM layer_styles").fetchall()), len(tables))
+
+    def test_ca_up_to_date_counts_only_the_layers_with_lines_and_names_the_empty_ones(self) -> None:
+        """RF-028-20, UI-24 (T46, hallazgo 7 del H3): con todo al día y la superficie en terrazas (sin rampas ni plataformas), el diálogo
+        cuenta solo las capas que tendrán líneas (sin «hasta») y dice que las rampas y las plataformas no se escribirán; al exportar, el
+        mensaje es un aviso que nombra las capas vacías, y el fichero trae tantas capas como dijo el diálogo."""
+        target = self.root / "exports" / "sin_rampas.gpkg"
+        fake = self.opened(filepath=str(target))
+        texts = " ".join(self.drawn(fake).texts())
+        self.assertNotIn("hasta", texts)
+        self.assertNotIn("Antes de exportar", texts)  # al día: nada que calcular
+        counted = re.search(r"Se exportarán (\d+) capas", texts)
+        self.assertIsNotNone(counted, texts)
+        self.assertIn("Sin líneas, no se escribirán: bordes de rampa, contornos de plataforma", texts)
+        self.assertEqual(fake._cls.execute(fake, self.context), {"FINISHED"}, self.reports)
+        kind, told = self.reports[-1]
+        self.assertEqual(kind, "WARNING", told)
+        self.assertIn("sin líneas, no se han escrito: ROTURA_RAMPA, ROTURA_BORDE_PLATAFORMA", told)
+        conn = sqlite3.connect(target)
+        self.addCleanup(conn.close)
+        tables = {name for (name,) in conn.execute("SELECT table_name FROM gpkg_geometry_columns")}
+        self.assertFalse(tables & {"rotura_rampa", "rotura_borde_plataforma"}, tables)
+        self.assertEqual(len(tables), int(counted.group(1)))
+        self.assertIn(f"{len(tables)} de 6 capas", told)
 
     def test_d_up_to_date_exports_at_once_and_does_not_replace_unasked(self) -> None:
         """RF-028-20: con todo al día, exporta en el acto sin operación nueva; sobre el fichero que ya existe, sin «Sustituir», se rechaza."""
@@ -278,6 +308,30 @@ class ExportBreaklinesTest(unittest.TestCase):
         self.assertFalse(target.exists())
         self.assertEqual(self.op_module.pending_exports(), ())
         self.assertIn("no se han exportado", self.notices()[-1])
+
+    def test_f_the_proposed_file_follows_the_surface(self) -> None:
+        """UI-03, UI-21 (T46, como la T45 en «Exportar perfiles…»): al elegir otra superficie, el fichero propuesto pasa al suyo; uno escrito a
+        mano no se toca al elegir otra; vaciado, se vuelve a proponer. La prueba elige con el ``update`` registrado en la propiedad."""
+        fake = self.fake()
+        self.assertEqual(fake._cls.invoke(fake, self.context, None), {"RUNNING_MODAL"}, self.reports)
+        first = str(fake.surface)
+        other = FLAT if first != FLAT else SURFACE
+        proposed = {name: str(self.op_module.export_target(self.project, name)) for name in (first, other)}
+        self.assertNotEqual(proposed[first], proposed[other])
+        self.assertEqual(fake.filepath, proposed[first])
+        update = fake._cls.__annotations__["surface"].keywords["update"]
+        fake.surface = other
+        update(fake, self.context)
+        self.assertEqual(fake.filepath, proposed[other])
+        self.assertEqual(Path(fake.filepath).parent, self.root / "exports")
+        typed = str(self.root / "exports" / "escrito_a_mano.gpkg")
+        fake.filepath = typed
+        fake.surface = first
+        update(fake, self.context)
+        self.assertEqual(fake.filepath, typed)
+        fake.filepath = ""
+        update(fake, self.context)
+        self.assertEqual(fake.filepath, proposed[first])
 
 
 A1_LABEL = "MDT de «A1» de «Avance hacia la corta»"

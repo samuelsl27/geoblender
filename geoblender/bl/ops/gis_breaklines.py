@@ -2,7 +2,8 @@
 """«Curvas y líneas de rotura del diseño…» (spec 028, T23; HU-028-3; RF-028-20, RF-028-23, RF-028-24; plan 028 §5.3 y §5.5; D-6; UI-01,
 UI-02, UI-04, UI-13, UI-21, UI-24, UI-28).
 
-:class:`GEOBLENDER_OT_gis_export_breaklines` (``geoblender.gis_export_breaklines``, Proyecto ▸ Intercambio ▸ Exportar ▸ Terreno y SIG; R-61)
+:class:`GEOBLENDER_OT_gis_export_breaklines` (``geoblender.gis_export_breaklines``, Proyecto ▸ Intercambio ▸ Exportar ▸ Terreno y SIG; R-61;
+desde la T46, también ↗ en Diseño ▸ Exportar y en Topografía ▸ Exportar, junto a «Capas a GeoPackage…»: la misma orden, del catálogo)
 exporta a GeoPackage las curvas y las líneas de rotura de una superficie de diseño de la versión activa, **una capa por tipo** con el nombre
 y el color del catálogo de capas (``design.breakline_export``, ``gis.layer_catalog``):
 
@@ -12,7 +13,10 @@ y el color del catálogo de capas (``design.breakline_export``, ``gis.layer_cata
   RF-028-17), el formato (el DXF en gris con «Disponible con la spec 023» hasta la T27, UI-13), el fichero (``exports/`` del proyecto o, en
   solo lectura, la carpeta personal) y «Sustituir»; plegado en «Avanzado» (UI-02), las capas del catálogo de lo marcado (nombre y color
   ACI, UI-03) y «Recalcular aunque esté al día». **Antes de exportar dice lo que cuesta** (UI-24): las capas que saldrán y, si hay que
-  calcular algo, qué y por qué (no están, están obsoletas o les faltan los bordes) y cuánto tardará, en segundo plano y cancelable.
+  calcular algo, qué y por qué (no están, están obsoletas o les faltan los bordes) y cuánto tardará, en segundo plano y cancelable. **No
+  promete capas vacías** (T46, hallazgo 7 del H3): de lo guardado al día cuenta solo las capas con líneas y nombra las que no se escribirán;
+  si hay que calcular, «hasta N capas; las vacías no se escriben»; el mensaje final, un aviso si alguna salió vacía, las nombra antes que la
+  lista de lo escrito. **El fichero sigue a la superficie elegida** (T46, como la T45), salvo uno escrito a mano.
 - **Lo que falta se calcula** (RF-028-24): las curvas (``bl.ops.des_contours.start_design_contours``) y las roturas
   (``bl.ops.des_breaklines.start_breaklines``, con los bordes si se piden ellos o las plataformas) con sus trabajos, y **al terminar
   todos bien** el hilo de Blender exporta y lo dice (``project_session.notify``); si uno se cancela o falla, no se exporta nada y se dice por
@@ -83,6 +87,7 @@ class _Choices:
     labels: dict[str, str] = field(default_factory=dict)
     states: dict[tuple[str, bool], Any] = field(default_factory=dict)
     advances: dict[str, Any] = field(default_factory=dict)
+    counts: dict[tuple[str, bool, bool], dict[str, int | None]] = field(default_factory=dict)
 
 
 _CHOICES = _Choices()
@@ -121,7 +126,7 @@ def refresh_surfaces(project: Any, version_uid: str) -> None:
     from ...reserves.surfaces import ORIGIN_ADVANCE, ORIGIN_SURFACE
     from .gis_profile import offered_surfaces, surface_detail
 
-    _CHOICES.surfaces, _CHOICES.labels, _CHOICES.states, _CHOICES.advances = [], {}, {}, {}
+    _CHOICES.surfaces, _CHOICES.labels, _CHOICES.states, _CHOICES.advances, _CHOICES.counts = [], {}, {}, {}, {}
     if project is None or not version_uid:
         return
     offered = [surface for surface in offered_surfaces(project, version_uid)
@@ -142,6 +147,32 @@ def refresh_surfaces(project: Any, version_uid: str) -> None:
 def surface_items(_self: Any, _context: Any) -> list[tuple[str, str, str]]:
     """Las superficies de la versión activa, por su nombre para una persona."""
     return _CHOICES.surfaces or _nothing(_no_surface_text())
+
+
+def export_target(project: Any, surface: str) -> Path:
+    """El fichero que propone el diálogo para la superficie ``surface`` (el nombre de su dato): ``exports/<superficie>_<v01>_curvas_y_roturas.gpkg``
+    del proyecto o, en solo lectura, ese nombre en la carpeta personal (T23)."""
+    from ...gis import provenance as gis_provenance
+
+    shown = scene_versions.active()
+    code = f"_{str(shown.code).lower()}" if shown is not None else ""
+    folder = Path(project.root, gis_provenance.EXPORTS_FOLDER) if project.writable else Path.home()
+    return folder / f"{gis_provenance.dataset_slug(surface)}{code}_curvas_y_roturas.gpkg"
+
+
+def follow_surface(self: Any, _context: Any) -> None:
+    """El ``update`` de la lista de superficies (T46, el patrón de la T45 en «Exportar perfiles…»; UI-03, UI-21): al elegir otra, el fichero
+    propuesto pasa al de ella (:func:`export_target`), salvo que la persona lo haya escrito a mano o elegido con el explorador (el fichero ya
+    no es el último propuesto, ``proposed``): ese no se toca. Vacío, se vuelve a proponer. Con ``surface_name`` (desde un guion), la lista no
+    manda. Solo cambia el diálogo."""
+    shown = str(getattr(self, "filepath", "") or "")
+    if (shown and shown != str(getattr(self, "proposed", "") or "")) or str(getattr(self, "surface_name", "") or "").strip():
+        return
+    surface = str(getattr(self, "surface", "") or "")
+    project = current_project()
+    if project is None or surface not in _CHOICES.labels:
+        return
+    self.filepath = self.proposed = str(export_target(project, surface))
 
 
 @dataclass(frozen=True)
@@ -221,6 +252,39 @@ def cost_text(state: Any, contours: bool, breaklines: bool) -> str:
     seconds = format_number(max(1.0, round(total)), 0)
     return tr("Before exporting, {what} will be computed in the background (it can be cancelled): about {seconds} s for a grid of {cells} cells",
               what=listed, seconds=seconds, cells=format_number(state.cells, 0))
+
+
+def counts_of(project: Any, state: Any, kinds: Sequence[str], recompute: bool) -> dict[str, int | None]:
+    """Cuántas líneas tendrá cada capa de ``kinds`` (``design.breakline_export.known_counts``; ``None``: no se sabe antes de calcular), una
+    vez por diálogo para cada superficie, bordes y «Recalcular»; si no se puede leer, ninguna se sabe."""
+    from ...design.breakline_export import EXPORT_KINDS, known_counts
+
+    key = (state.surface, wants_edges(kinds), bool(recompute))
+    if key not in _CHOICES.counts:
+        try:
+            _CHOICES.counts[key] = known_counts(project, state, EXPORT_KINDS, recompute=bool(recompute))
+        except (GeoblenderError, sqlite3.Error, OSError, ValueError):
+            LOGGER.debug("No se pudo contar las líneas guardadas", exc_info=True)
+            _CHOICES.counts[key] = dict.fromkeys(EXPORT_KINDS)
+    return {kind: _CHOICES.counts[key].get(kind) for kind in kinds}
+
+
+def count_texts(counts: dict[str, int | None]) -> tuple[str, str, bool]:
+    """Lo que dice el diálogo de las capas (T46; hallazgo 7 del H3; UI-24): cuántas se exportarán, **sin prometer capas vacías** —solo las
+    que tendrán líneas si se sabe; si alguna no se sabe antes de calcular, «hasta N; las vacías no se escriben»—, cuáles no se escribirán
+    por no tener líneas (vacío si ninguna) y si no saldría ninguna."""
+    unknown = any(count is None for count in counts.values())
+    empty = [kind for kind, count in counts.items() if count == 0]
+    total = len(counts) - len(empty)
+    if unknown:
+        text = (tr("Up to 1 layer will be exported; if it is empty, it is not written") if total == 1
+                else tr("Up to {count} layers will be exported; the empty ones are not written", count=total))
+    elif total == 0:
+        text = tr("None of the marked layers has lines: there is nothing to export")
+    else:
+        text = tr("1 layer will be exported") if total == 1 else tr("{count} layers will be exported", count=total)
+    told = tr("Without lines, they will not be written: {kinds}", kinds=", ".join(kind_text(kind).lower() for kind in empty)) if empty else ""
+    return text, told, not unknown and total == 0
 
 
 # --- La exportación al terminar los cálculos ----------------------------------------------------------------------------------------------
@@ -308,7 +372,13 @@ def _advance_lines(project: Any, pending: _Pending) -> tuple[Any, str, str]:
 
 def export_now(project: Any, pending: _Pending) -> str:
     """Exporta lo de ``pending`` (``design.breakline_export.export_breaklines_gpkg``; del MDT de un avance, con sus roturas recortadas, T37) y
-    devuelve lo que se dice (lo escrito o el error)."""
+    devuelve lo que se dice (lo escrito o el error; :func:`exported`)."""
+    return exported(project, pending)[0]
+
+
+def exported(project: Any, pending: _Pending) -> tuple[str, bool]:
+    """Como :func:`export_now`, y si lo dicho es un aviso: algo no se exportó, o alguna capa pedida salió sin líneas y no se escribió. Las
+    vacías se nombran **antes** de la lista de lo escrito, que puede ser larga (T46; hallazgo 7 del H3: la barra de estado la corta)."""
     from ...design import breakline_export
 
     told = ""
@@ -322,15 +392,18 @@ def export_now(project: Any, pending: _Pending) -> str:
                                                        **extra)
     except (GeoblenderError, sqlite3.Error, OSError, ValueError) as exc:
         reason = error_text(exc) if isinstance(exc, GeoblenderError) else str(exc)
-        return tr("The contour lines and break lines of «{name}» have not been exported: {reason}", name=pending.label, reason=reason)
+        return tr("The contour lines and break lines of «{name}» have not been exported: {reason}", name=pending.label, reason=reason), True
     layers = ", ".join(f"{name} ({format_number(count, 0)})" for name, count in done.layers)
-    text = tr("Contour lines and break lines of «{name}» exported to «{file}»: {layers}", name=pending.label, file=done.target.name,
-              layers=layers)
     if done.empty:
-        text = tr("{text}; without lines: {empty}", text=text, empty=", ".join(_kind_layer(kind) for kind in done.empty))
+        text = tr("Contour lines and break lines of «{name}» exported to «{file}»: {written} of {asked} layers; without lines, not written: "
+                  "{empty}; written: {layers}", name=pending.label, file=done.target.name, written=len(done.layers),
+                  asked=len(done.layers) + len(done.empty), empty=", ".join(_kind_layer(kind) for kind in done.empty), layers=layers)
+    else:
+        text = tr("Contour lines and break lines of «{name}» exported to «{file}»: {layers}", name=pending.label, file=done.target.name,
+                  layers=layers)
     if told:
         text = tr("{text}; {more}", text=text, more=told)
-    return text
+    return text, bool(done.empty)
 
 
 def _kind_layer(kind: str) -> str:
@@ -373,7 +446,8 @@ class GEOBLENDER_OT_gis_export_breaklines(bpy.types.Operator):
     bl_options = {"REGISTER"}
 
     surface: EnumProperty(  # type: ignore[valid-type]
-        name="Surface", description="Design surface of the active version whose lines are exported", items=surface_items, options=_FIELD)
+        name="Surface", description="Design surface of the active version whose lines are exported", items=surface_items, options=_FIELD,
+        update=follow_surface)
     surface_name: StringProperty(  # type: ignore[valid-type]
         name="Surface name", description="Name of the dataset of the surface (from a script; empty: the one chosen in the list)",
         options={"SKIP_SAVE"})
@@ -394,6 +468,8 @@ class GEOBLENDER_OT_gis_export_breaklines(bpy.types.Operator):
         name="Format", description="Format of the file", items=FORMAT_ITEMS, default="GPKG", options=_FIELD)
     filepath: StringProperty(  # type: ignore[valid-type]
         name="File", description="File to write (never over an input of the project)", subtype="FILE_PATH", options={"SKIP_SAVE"})
+    # El último fichero propuesto (T46, como la T45): mientras ``filepath`` sea él, sigue a la superficie elegida (:func:`follow_surface`).
+    proposed: StringProperty(options=_HIDDEN)  # type: ignore[valid-type]
     overwrite: BoolProperty(  # type: ignore[valid-type]
         name="Replace", description="Replace the file if it already exists", options=_FIELD)
     recompute: BoolProperty(  # type: ignore[valid-type]
@@ -427,14 +503,6 @@ class GEOBLENDER_OT_gis_export_breaklines(bpy.types.Operator):
         if not name or name == NONE:
             raise ValueError(tr("Choose the design surface"))
         return name, _CHOICES.labels.get(name, name)
-
-    def _default_target(self, project: Any, surface: str) -> Path:
-        from ...gis import provenance as gis_provenance
-
-        shown = scene_versions.active()
-        code = f"_{str(shown.code).lower()}" if shown is not None else ""
-        folder = Path(project.root, gis_provenance.EXPORTS_FOLDER) if project.writable else Path.home()
-        return folder / f"{gis_provenance.dataset_slug(surface)}{code}_curvas_y_roturas.gpkg"
 
     def _needs(self, state: Any, kinds: Sequence[str]) -> tuple[bool, bool]:
         from ...design import breakline_export
@@ -493,7 +561,7 @@ class GEOBLENDER_OT_gis_export_breaklines(bpy.types.Operator):
         if str(getattr(self, "surface", "") or "") not in _CHOICES.labels:
             self.surface = _CHOICES.surfaces[0][0]
         if not self.filepath:
-            self.filepath = str(self._default_target(project, str(self.surface)))
+            self.filepath = self.proposed = str(export_target(project, str(self.surface)))
         from ..ui import commands
 
         title = commands.text(commands.catalog().commands[EXPORT_BREAKLINES].label)
@@ -556,9 +624,14 @@ class GEOBLENDER_OT_gis_export_breaklines(bpy.types.Operator):
         if state is not None:
             blocker = self._blocker(project, state, kinds)
             kinds = effective(state, kinds)
-            count = len(kinds)
-            layout.label(text=tr("1 layer will be exported") if count == 1 else tr("{count} layers will be exported", count=count),
-                         translate=False)
+            if kinds:
+                count, without, nothing = count_texts(counts_of(project, state, kinds, bool(self.recompute)))
+                if nothing and not blocker:
+                    blocker = count
+                else:
+                    _wrapped(layout, count)
+                if without:
+                    _wrapped(layout, without, icon="INFO")
             cost = cost_text(state, *self._needs(state, kinds)) if not blocker else ""
             if cost:
                 _wrapped(layout, cost, icon="TIME")
@@ -603,8 +676,8 @@ class GEOBLENDER_OT_gis_export_breaklines(bpy.types.Operator):
             pending = _Pending(str(project.uid), version, surface, label, kinds, target, bool(self.overwrite),
                                advance=bool(getattr(state, "bench_apart", False)))
             if not contours and not lines:
-                text = export_now(project, pending)
-                self.report({"INFO"}, text)
+                text, warn = exported(project, pending)
+                self.report({"WARNING"} if warn else {"INFO"}, text)
                 return {"FINISHED"}
             self._launch(project, pending, contours, lines)
         except GisError as exc:
@@ -660,4 +733,5 @@ classes: tuple[type, ...] = (GEOBLENDER_OT_gis_export_breaklines,)
 """T23: «Curvas y líneas de rotura del diseño…» (R-61)."""
 
 __all__ = ["EXPORT_BREAKLINES", "FORMAT_ITEMS", "AdvanceSource", "GEOBLENDER_OT_gis_export_breaklines", "kind_text", "classes", "cost_text",
-           "advance_of", "effective", "export_now", "pending_exports", "refresh_surfaces", "state_of", "surface_items", "unregister", "wants_edges"]
+           "advance_of", "count_texts", "counts_of", "effective", "export_now", "export_target", "exported", "follow_surface", "pending_exports",
+           "refresh_surfaces", "state_of", "surface_items", "unregister", "wants_edges"]

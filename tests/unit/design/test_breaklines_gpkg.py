@@ -17,6 +17,7 @@ D-6 de la 028 y D-7 de la 023).
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import sqlite3
 import unittest
@@ -285,6 +286,29 @@ class BreaklineGpkgProjectTest(unittest.TestCase):
         self.assertEqual((other.contours, other.breaklines, other.contours_current, other.breaklines_current), (None, None, False, False))
         self.assertEqual(bexport.missing_contours(other, ("toe",)), False)
         self.assertEqual(bexport.missing_contours(other, ("contours",)), True)
+
+    def test_d_the_lines_of_each_layer_known_before_exporting(self) -> None:
+        """RF-028-20 (T46, hallazgo 7 del H3): ``known_counts`` dice, sin escribir nada, cuántas líneas tendrá cada capa de lo guardado al día
+        (0: la capa no se escribirá) y ``None`` de lo que no se sabe antes de calcular: lo que falta o está obsoleto, todo con
+        ``recompute`` y, con ``bench_apart`` (un avance, T37), la cabeza, el pie y las rampas."""
+        before = self.snapshot()
+        state = dataclasses.replace(bexport.export_state(self.project, self.v1.uid, SURFACE), contours_current=True, breaklines_current=True)
+        everything = {"contours": 2, "index_contours": 1, "crest": 1, "toe": 1, "ramp": 2, "edge_cut": 1, "edge_fill": 0, "platform": 1}
+        self.assertEqual(bexport.known_counts(self.project, state, bexport.EXPORT_KINDS), everything)
+        self.assertEqual(bexport.known_counts(self.project, state, ("toe", "edge_fill")), {"toe": 1, "edge_fill": 0})
+        self.assertEqual(bexport.known_counts(self.project, state, bexport.EXPORT_KINDS, recompute=True),
+                         dict.fromkeys(bexport.EXPORT_KINDS))
+        stale_lines = dataclasses.replace(state, breaklines_current=False)
+        self.assertEqual(bexport.known_counts(self.project, stale_lines, ("contours", "index_contours", "crest", "platform")),
+                         {"contours": 2, "index_contours": 1, "crest": None, "platform": None})
+        stale_contours = dataclasses.replace(state, contours_current=False)
+        self.assertEqual(bexport.known_counts(self.project, stale_contours, ("contours", "toe")), {"contours": None, "toe": 1})
+        advance = dataclasses.replace(state, bench_apart=True)
+        self.assertEqual(bexport.known_counts(self.project, advance, ("crest", "toe", "ramp", "edge_cut")),
+                         {"crest": None, "toe": None, "ramp": None, "edge_cut": 1})
+        other = bexport.export_state(self.project, self.v1.uid, "des_srf_otra")
+        self.assertEqual(bexport.known_counts(self.project, other, ("contours", "crest")), {"contours": None, "crest": None})
+        self.assertEqual(self.snapshot(), before)
 
 
 if __name__ == "__main__":

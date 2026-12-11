@@ -397,5 +397,10 @@ entry = "006"
 action = "D"
 frequency = 2
 
+# «Curvas y líneas de rotura del diseño…» (spec 028, T46; hallazgo 6 del H3): junto a «Capas a GeoPackage…», donde se busca. La misma
+# orden (↗); su casa, Proyecto ▸ Intercambio ▸ Exportar ▸ Terreno y SIG.
+[[menu.group.item]]
+ref = "geoblender.gis_export_breaklines"
+
 [[menu.group.item]]
 ref = "geoblender.io_export_dxf"

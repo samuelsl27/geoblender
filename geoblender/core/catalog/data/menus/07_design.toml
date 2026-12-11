@@ -459,3 +459,13 @@ entry = "R-45"
 action = "D"
 background = true
 frequency = 1
+
+# Exportar ------------------------------------------------------------------------------
+# «Curvas y líneas de rotura del diseño…» (spec 028, T46; hallazgo 6 del H3): el entregable de la cantera y de la corta, también aquí,
+# donde se busca. La misma orden (↗); su casa, Proyecto ▸ Intercambio ▸ Exportar ▸ Terreno y SIG.
+[[menu.group]]
+label.en = "Export"
+label.es = "Exportar"
+
+[[menu.group.item]]
+ref = "geoblender.gis_export_breaklines"

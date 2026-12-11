@@ -28,7 +28,8 @@ hace que solo ellos pidan calcular las roturas).
 
 **Qué falta** (:func:`export_state`, :func:`missing_contours`, :func:`missing_breaklines`): lo que la orden calcula antes de exportar: las
 curvas o las roturas que no están, no están vigentes o están obsoletas, y las roturas guardadas sin las fuentes que se pedirían hoy (por
-ejemplo, sin los bordes). Python puro y numpy (nivel 8).
+ejemplo, sin los bordes). **Cuántas líneas tendrá cada capa** antes de exportar (:func:`known_counts`, T46): de lo guardado al día, su
+número; de lo que hay que calcular, no se sabe. Python puro y numpy (nivel 8).
 """
 
 from __future__ import annotations
@@ -79,6 +80,7 @@ __all__ = [
     "export_layers",
     "export_state",
     "kind_style",
+    "known_counts",
     "missing_breaklines",
     "missing_contours",
     "read_lines",
@@ -281,6 +283,34 @@ def missing_breaklines(state: ExportState, kinds: Iterable[str]) -> bool:
     ``state.bench_apart``, solo los bordes y las plataformas) y no están al día."""
     stored = [kind for kind in kinds if kind in BREAKLINE_KINDS and not (state.bench_apart and kind in BENCH_KINDS)]
     return bool(stored) and not state.breaklines_current
+
+
+def known_counts(project: StoreProject, state: ExportState, kinds: Iterable[str], *, recompute: bool = False) -> dict[str, int | None]:
+    """Cuántas líneas tendrá la capa de cada tipo de ``kinds`` (de :data:`EXPORT_KINDS`, en su orden) si se exporta ``state`` (T46; hallazgo 7
+    del H3): de lo guardado al día, su número (0: la capa no se escribirá); ``None`` de lo que no se sabe antes de calcular: lo que falta o
+    está obsoleto, todo con ``recompute`` y, con ``state.bench_apart`` (el MDT de un avance, T37), la cabeza, el pie y las rampas, que se
+    calculan al exportar. Solo lee (un recuento por tabla). ``ValueError`` si un tipo no existe."""
+    wanted = _check_kinds(kinds)
+    contours_known = not recompute and state.contours_current and state.contours is not None
+    lines_known = not recompute and state.breaklines_current and state.breaklines is not None
+    by_index: dict[bool, int] = {}
+    by_kind: dict[str, int] = {}
+    with project.read() as conn:
+        if contours_known and any(kind in CONTOUR_KINDS for kind in wanted):
+            by_index = {bool(index): int(count) for index, count in conn.execute(
+                f'SELECT is_index, count(*) FROM "{state.contours.locator}" GROUP BY is_index')}
+        if lines_known and any(kind in BREAKLINE_KINDS for kind in wanted):
+            by_kind = {str(kind): int(count) for kind, count in conn.execute(
+                f'SELECT kind, count(*) FROM "{state.breaklines.locator}" GROUP BY kind')}
+    found: dict[str, int | None] = {}
+    for kind in wanted:
+        if kind in CONTOUR_KINDS:
+            found[kind] = by_index.get(kind == "index_contours", 0) if contours_known else None
+        elif not lines_known or (state.bench_apart and kind in BENCH_KINDS):
+            found[kind] = None
+        else:
+            found[kind] = sum(by_kind.get(row_kind, 0) for row_kind in BREAKLINE_KINDS[kind])
+    return found
 
 
 # --- Exportar ---------------------------------------------------------------------------------------------------------------
