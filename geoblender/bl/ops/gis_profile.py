@@ -1029,7 +1029,11 @@ class _ProfileModal:
         if self._saved is None:
             return tr("Provisional profile (not saved)")
         name = tr("Saved profile «{name}»", name=self._saved[0])
-        return " · ".join(part for part in (name, self._position_text(), self._stale) if part)
+        if self._series is None:
+            return f"{name} · {self._stale}" if self._stale else name
+        # De una serie (T47): la causa entera y lo que la rehace, aquí y en cabeceras aparte; la barra de estado lleva la forma corta.
+        redo = tr("{path} redoes it", path=_recompute_path()) if self._stale else ""
+        return "\n".join(part for part in (f"{name} · {self._position_text()}", self._stale, redo) if part)
 
     def _position_text(self) -> str:
         """«2 de 12» con un perfil de una serie abierto (T47); si no, nada."""
@@ -1099,8 +1103,12 @@ class _ProfileModal:
         if self._saved is None:
             self._text = status_text(len(self._points), self._length(), source=self._source_text, notice=notice, view=self._view_keys())
         else:
-            saved = " · ".join(part for part in (self._saved_text, self._position_text()) if part)
-            self._text = saved_status_text(saved, self._stale, notice=notice, view=self._view_keys())
+            if self._series is None:
+                self._text = saved_status_text(self._saved_text, self._stale, notice=notice, view=self._view_keys())
+            else:
+                saved = f"{self._saved_text} · {self._position_text()}"
+                self._text = series_status_text(saved, self._stale, notice=notice, view=self._view_keys(),
+                                                width_px=_status_width(getattr(self, "_window", None)))
         self._put(context)
         _redraw(context)
 
@@ -1463,6 +1471,57 @@ def saved_status_text(saved: str, stale: str, *, notice: str = "", view: str = "
     causa y lo que lo rehace (RF-028-06), las teclas de la vista del alzado (``view``; T40) y la tecla que lo cierra."""
     redo = tr("{path} redoes it", path=_recompute_path()) if stale else ""
     return " · ".join(part for part in (notice, saved, stale, redo, view, tr("Esc: close")) if part)
+
+
+STATUS_MARGIN_PX = 20.0
+"""Lo que se deja a cada lado de la barra de estado al medir lo que cabe en ella (px de pantalla; T40, T47)."""
+STATUS_WINDOW_PX = 1920.0
+"""El ancho de la ventana cuando no se sabe (``blender -b``, una prueba): el de la pantalla de referencia de IMGA."""
+
+
+def _status_width(window: Any) -> float:
+    """Lo que cabe en la barra de estado de ``window``, en px de pantalla: su ancho menos los márgenes."""
+    try:
+        width = float(getattr(window, "width", 0) or 0)
+    except (ReferenceError, TypeError, ValueError):
+        width = 0.0
+    return (width if width > 0 else STATUS_WINDOW_PX) - 2.0 * STATUS_MARGIN_PX
+
+
+def _shortened(text: str, fits: Any) -> str:
+    """``text`` acortado por palabras con «…» hasta que ``fits`` lo acepta; si no cabe ni su primera palabra, ésta con «…»."""
+    if fits(text):
+        return text
+    words = text.split(" ")
+    for count in range(len(words) - 1, 0, -1):
+        candidate = " ".join(words[:count]).rstrip(",;:·") + "…"
+        if fits(candidate):
+            return candidate
+    return words[0].rstrip(",;:·") + "…"
+
+
+def series_status_text(saved: str, stale: str, *, notice: str = "", view: str = "", width_px: float | None = None,
+                       scale: float | None = None) -> str:
+    """La barra de estado con un perfil de una serie abierto (spec 028, T47; UI-11, UI-28): lo último que pasó, el perfil con su «n de N»,
+    «Obsoleto» en su **forma corta** si lo está (la causa, sin lo que la rehace, que va con la causa entera en el rótulo del alzado), las
+    teclas y «Esc: cerrar». Si no cabe en ``width_px`` (px de pantalla, a la escala ``scale``; por defecto, la de la interfaz), se acorta
+    la causa con «…» y, si aún no cabe, el nombre del perfil: nunca las teclas ni «Esc: cerrar»."""
+    from .. import compat
+    from ..ui import labels
+
+    scale = compat.ui_scale() if scale is None else float(scale)
+    room = _status_width(None) if width_px is None else float(width_px)
+    close = tr("Esc: close")
+
+    def joined(name: str, cause: str) -> str:
+        return " · ".join(part for part in (notice, name, cause, view, close) if part)
+
+    def fits_with(name: str, cause: str) -> bool:
+        return labels.label_px(joined(name, cause), scale=scale) * scale <= room
+
+    cause = _shortened(stale, lambda text: fits_with(saved, text)) if stale else ""
+    name = saved if fits_with(saved, cause) else _shortened(saved, lambda text: fits_with(text, cause))
+    return joined(name, cause)
 
 
 class GEOBLENDER_OT_gis_save_profile(ProvenanceAwareOperator, bpy.types.Operator):

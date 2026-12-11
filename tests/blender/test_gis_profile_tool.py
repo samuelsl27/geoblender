@@ -42,7 +42,8 @@ prueba**, inventados.
   orden de Blender, sustituida); a 1,0 no se toca; si Blender no lo deja aún, se intenta en el siguiente evento.
 - UI-05, UI-11, UI-32 (m; T47, hallazgo 9 del H3): con un perfil de una serie en el alzado, AvPág y RePág pasan al siguiente y al anterior,
   con la exageración elegida y la cota a la que se desplazó; en los extremos no hacen nada y la barra lo dice hasta la siguiente tecla; con
-  modificadores, en un perfil suelto y en la herramienta pasan a Blender. Al crear una serie se abre su primer perfil con dato.
+  modificadores, en un perfil suelto y en la herramienta pasan a Blender. Al crear una serie se abre su primer perfil con dato. Con un perfil
+  obsoleto, la barra lleva la causa corta (con «…» si hace falta) y termina en «Esc: cerrar»; la causa entera y lo que la rehace, en el rótulo.
 
 Se ejecuta con ``tools/run_blender_tests.py``.
 """
@@ -821,7 +822,9 @@ class ProfileToolTest(unittest.TestCase):
         """UI-05, UI-11, UI-32 (T47, hallazgo 9 del H3): con el primer perfil de una serie de 12 en el alzado, la barra de estado dice
         «RePág/AvPág: perfil anterior/siguiente» y el rótulo, su PK y «1 de 12»; AvPág abre el 2.º y RePág vuelve al 1.º, con la exageración
         elegida y la cota a la que se desplazó el alzado (T42). En el primero, RePág, y en el último, AvPág, no hacen nada y la barra lo dice
-        hasta la siguiente tecla (UI-11); la barra más larga cabe en 1920 px a 1,0, 1,25 y 1,5556 en español y en inglés. Con Ctrl (cambiar de
+        hasta la siguiente tecla (UI-11); la barra más larga cabe en 1920 px a 1,0, 1,25 y 1,5556 en español y en inglés, también obsoleta
+        con la causa más larga (seis superficies de nombre largo): acortada con «…», sin lo que la rehace (va con la causa entera en el rótulo
+        del alzado) y terminando en «Esc: cerrar» (UI-28). Con Ctrl (cambiar de
         espacio de trabajo en Blender), Mayús o Alt (las secciones de Geoblender), en un perfil suelto y en la herramienta, RePág y AvPág
         pasan a Blender. «Crear la serie» abre su primer perfil **con dato**, no uno «Sin dato» a la entrada del eje; si ninguno tiene,
         el primero, con su aviso. Ninguna tecla escribe en el proyecto."""
@@ -886,6 +889,25 @@ class ProfileToolTest(unittest.TestCase):
                     self.assertIn("PgUp/PgDn: previous/next profile" if language == "en" else "RePág/AvPág: perfil anterior/siguiente", self.status[-1])
                     self.assertIn("is the last profile" if language == "en" else "es el último perfil", self.status[-1])
                     self.assertLessEqual(labels.label_px(self.status[-1], scale=scale) * scale, STATUS_BAR_PX)
+            # Obsoleto (T47, la regresión): la causa más larga que se puede construir —seis superficies de nombre largo— y el aviso del extremo.
+            names = ", ".join(f"«Superficie final restaurada de la fase {index} con los rellenos del frente norte»" for index in range(1, 7))
+            cause = f"Obsoleto: cambió {names}" if language == "es" else f"Stale: {names} changed"
+            redo = self.tool._recompute_path()
+            last.view_saved(self.context, stored, cause, stored.sections[11].index)
+            for scale in dh.SCALES:
+                with mock.patch.object(labels.compat, "ui_scale", return_value=scale):
+                    last.modal(self.context, press("PAGE_DOWN"))
+                bar = self.status[-1]
+                with self.subTest(idioma=language, escala=scale, barra=bar, obsoleto=True):
+                    self.assertLessEqual(labels.label_px(bar, scale=scale) * scale, STATUS_BAR_PX)
+                    self.assertTrue(bar.endswith("Esc: close" if language == "en" else "Esc: cerrar"), bar)
+                    self.assertIn("Stale" if language == "en" else "Obsoleto", bar)
+                    self.assertIn("…", bar)
+                    self.assertNotIn(redo, bar)
+                    self.assertIn("is the last profile" if language == "en" else "es el último perfil", bar)
+            note = self.drawn._STATE.note  # la causa entera y lo que la rehace, en el rótulo del alzado
+            self.assertIn(cause, note)
+            self.assertIn(redo, note)
             last.modal(self.context, press("ESC"))
         self.i18n.set_language("es")
         self.assertEqual(self.project_print(), before)  # pasar de un perfil a otro no escribe nada

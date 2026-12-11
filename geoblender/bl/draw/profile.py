@@ -427,7 +427,8 @@ def build(profile: Profile, size: Sequence[float], *, measure: Callable[[str], f
     ella (T42): si así no cabe en alto, el centro del alzado va a la cota ``centre`` (por defecto, la del medio de sus cotas) dentro de
     sus cotas (``Elevation.scroll``), lo de fuera se recorta y la leyenda lo dice. ``measure`` da el ancho en px de un texto a esa
     escala. ``frame`` (``s0, s1, z_bot, z_top``) es el encuadre; sin él, el perfil entero. ``note``, si lo hay, va en la primera fila
-    de la leyenda (el perfil sin guardar de la herramienta, UI-14; T09). Solo usa las abscisas y las cotas del perfil (nunca X ni Y) y
+    de la leyenda (el perfil sin guardar de la herramienta, UI-14; T09); con saltos de línea, cada parte es una cabecera aparte, que
+    va en la misma fila que la anterior si cabe (spec 028, T47: un perfil obsoleto de una serie, con su causa y lo que lo rehace). Solo usa las abscisas y las cotas del perfil (nunca X ni Y) y
     no lo modifica. Una exageración, una escala o un encuadre imposibles, ``ValueError``."""
     requested = None if exaggeration is None else _positive("la exageración vertical", exaggeration)
     scale = _positive("la escala de la interfaz", scale)
@@ -470,8 +471,9 @@ def build(profile: Profile, size: Sequence[float], *, measure: Callable[[str], f
     # (PLOT_MIN_PX): antes se resumen en «… y N más».
     head_gap = HEAD_GAP_PX * scale
     guess = _exaggeration_text(1e-4 if requested is None else requested, requested is None)
+    notes = tuple(part for part in str(note).split("\n") if part)
     for extra in (0, 1):
-        wanted_heads = [text for text in (note, guess, hint if extra else "") if text]
+        wanted_heads = [text for text in (*notes, guess, hint if extra else "") if text]
         head_rows = len(_flow([measure(text) for text in wanted_heads], room, head_gap))
         shown, more = len(names), ""
         column_w, columns, legend_rows = 0.0, 1, 0
@@ -507,7 +509,7 @@ def build(profile: Profile, size: Sequence[float], *, measure: Callable[[str], f
         middle = min(max(middle if centre is None or not math.isfinite(centre) else float(centre), limits[0]), limits[1])
     mapping = Mapping(s0, middle, px0 + pad, (py0 + py1) / 2.0, k, e)
     exaggeration_text = _exaggeration_text(e, requested is None)
-    heads = tuple(text for text in (note, exaggeration_text, hint if clipped else "") if text)
+    heads = tuple(text for text in (*notes, exaggeration_text, hint if clipped else "") if text)
     _vis_s0, vis_z0 = mapping.from_px(px0, py0)
     _vis_s1, vis_z1 = mapping.from_px(px1, py1)
 
