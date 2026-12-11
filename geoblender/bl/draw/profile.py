@@ -26,6 +26,9 @@ llegan en float64 y solo los píxeles finales son ``float``). La abscisa es la l
   marca en cada cota con su color y un cuadro con la abscisa, X e Y y la cota de cada superficie, «sin dato» en un hueco, UI-07).
   :func:`hover` lo pone o lo quita. **Nunca entra en lo construido** (``Elevation.items``) **ni en el perfil**: se pinta encima, aparte,
   así que nada de lo que se guarde o se exporte puede llevarlo (RF-028-11).
+- **La traza en planta** (T41, hallazgo 1 del H3): :func:`plan_trace` proyecta en float64 sus vértices y la marca del cursor a píxeles
+  de cada región con la matriz de la vista (lógica pura); la orden los pinta sin profundidad, así que la traza sale entera con
+  cualquier encuadre, sin que la recorten ``clip_start`` ni ``clip_end`` ni la cota de sus vértices.
 - :func:`show` pone el perfil en un área (y el manejador, uno solo), :func:`hide` lo quita; :func:`paint_region` pinta solo en el
   área elegida (lo que Blender llama en cada Vista 3D) y guarda lo construido mientras no cambien la región, la escala o el idioma.
   :func:`unregister` (desde ``bl.draw.unregister``) lo quita al desactivar Geoblender (principio 8). Un error al dibujar se
@@ -56,9 +59,10 @@ if TYPE_CHECKING:
     from ...gis.profiles import Probe, Profile
 
 __all__ = [
-    "BACKGROUND_HEX", "DASHES", "EXAGGERATIONS", "FONT_PX", "ROW_PX", "STROKES", "Curve", "Elevation", "Mapping", "build", "cursor",
+    "BACKGROUND_HEX", "DASHES", "EXAGGERATIONS", "FONT_PX", "PLAN_W_MIN", "ROW_PX", "STROKES", "Curve", "Elevation", "Mapping",
+    "PlanTrace", "build", "cursor",
     "cursor_items", "cursor_texts", "dash_segments", "drawing", "exaggeration_text", "hex_of", "hide", "hover", "next_exaggeration",
-    "nice_ticks", "overlap_insets", "paint_region", "probe_at", "register", "show", "shown", "unregister",
+    "nice_ticks", "overlap_insets", "paint_region", "plan_trace", "probe_at", "register", "show", "shown", "unregister",
 ]
 
 LOGGER = logging.getLogger("geoblender.bl.draw")
@@ -580,6 +584,82 @@ def cursor_items(elevation: Elevation, found: Probe, *, measure: Callable[[str],
     items.append(Box(start - pad / 2.0, high - height - pad / 2.0, start + width + pad / 2.0, high + pad / 2.0, PANEL))
     items.extend(Text(start, high - (index + 1) * row + baseline, text, TEXT_COLOR) for index, text in enumerate(texts))
     return tuple(items)
+
+
+# --- La traza en planta (pura; T41) --------------------------------------------------------------------------------------------
+
+PLAN_W_MIN = 1e-6
+"""Lo más cerca del ojo (la ``w`` de la proyección, en perspectiva la distancia a lo largo de la mirada) que se dibuja de la traza: lo
+de detrás, no."""
+
+
+@dataclass(frozen=True, eq=False)
+class PlanTrace:
+    """La traza en planta en píxeles de la región (float64): ``segments`` (2k, 2), cada dos filas un tramo, recortados a la parte
+    delante del ojo y a la región ampliada un ancho de ella por cada lado; ``vertices`` (m, 2), los vértices que se ven; ``mark``, la
+    marca del cursor o ``None``."""
+
+    segments: np.ndarray
+    vertices: np.ndarray
+    mark: np.ndarray | None
+
+
+def _clip_rect(a: np.ndarray, b: np.ndarray, low: np.ndarray, high: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Los tramos ``a``–``b`` (k, 2) recortados al rectángulo ``low``–``high`` (Liang y Barsky): los extremos y cuáles quedan."""
+    d = b - a
+    t0, t1 = np.zeros(len(a)), np.ones(len(a))
+    keep = np.ones(len(a), dtype=bool)
+    for p, q in ((-d[:, 0], a[:, 0] - low[0]), (d[:, 0], high[0] - a[:, 0]), (-d[:, 1], a[:, 1] - low[1]), (d[:, 1], high[1] - a[:, 1])):
+        parallel = p == 0.0
+        keep &= ~(parallel & (q < 0.0))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            r = np.where(parallel, 0.0, q / np.where(parallel, 1.0, p))
+        t0 = np.where(~parallel & (p < 0.0), np.maximum(t0, r), t0)
+        t1 = np.where(~parallel & (p > 0.0), np.minimum(t1, r), t1)
+    keep &= t0 <= t1
+    return a + t0[:, None] * d, a + t1[:, None] * d, keep
+
+
+def plan_trace(points: np.ndarray, mark: np.ndarray | None, matrix: Any, size: Sequence[float]) -> PlanTrace:
+    """La traza en planta (``points``, los vértices (n, 3) en locales; ``mark``, la marca del cursor (3,) o ``None``) en píxeles de la
+    región de tamaño ``size`` con la matriz de la vista ``matrix`` (``RegionView3D.perspective_matrix``, 4 × 4), en float64 (T41,
+    hallazgo 1 del H3). Lo que se dibuja en píxeles no lo recorta la profundidad de la vista (``clip_start`` y ``clip_end``: en
+    ortográfica, ±``clip_end``/2 alrededor de su centro), así que la traza sale **entera** con cualquier encuadre y cualquier cota de sus
+    vértices. Solo se quita lo de detrás del ojo (en perspectiva, cada tramo se corta en ``w`` = :data:`PLAN_W_MIN`) y lo que cae lejos
+    de la región. Ni ``points`` ni ``mark`` cambian."""
+    width, height = float(size[0]), float(size[1])
+    extent = np.array((width, height), dtype=np.float64)
+    reach = max(width, height)
+    low, high = np.array((-reach, -reach)), extent + reach
+    projection = np.asarray(matrix, dtype=np.float64).reshape(4, 4)
+
+    def clip_of(values: np.ndarray) -> np.ndarray:
+        found = np.asarray(values, dtype=np.float64).reshape(-1, 3)
+        return np.column_stack((found, np.ones(len(found)))) @ projection.T
+
+    def to_px(clip: np.ndarray) -> np.ndarray:
+        return (clip[:, :2] / clip[:, 3:4] + 1.0) / 2.0 * extent
+
+    def visible(clip: np.ndarray) -> np.ndarray:
+        px = to_px(clip[clip[:, 3] >= PLAN_W_MIN])
+        return px[np.all((px >= low) & (px <= high), axis=1)]
+
+    clip = clip_of(points)
+    segments = np.empty((0, 2), dtype=np.float64)
+    if len(clip) > 1:
+        a, b = clip[:-1].copy(), clip[1:].copy()
+        wa, wb = a[:, 3], b[:, 3]
+        keep = (wa >= PLAN_W_MIN) | (wb >= PLAN_W_MIN)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            ta = np.where(wa < PLAN_W_MIN, (PLAN_W_MIN - wa) / (wb - wa), 0.0)
+            tb = np.where(wb < PLAN_W_MIN, (PLAN_W_MIN - wb) / (wa - wb), 0.0)
+        a, b = a + ta[:, None] * (b - a), b + tb[:, None] * (a - b)
+        a, b = a[keep], b[keep]
+        start, stop, inside = _clip_rect(to_px(a), to_px(b), low, high)
+        segments = np.column_stack((start[inside], stop[inside])).reshape(-1, 2)
+    vertices = visible(clip)
+    marked = visible(clip_of(mark)) if mark is not None else np.empty((0, 2))
+    return PlanTrace(segments, vertices, marked[0] if len(marked) else None)
 
 
 # --- El dibujo (``gpu`` y ``blf``) ------------------------------------------------------------------------------------------

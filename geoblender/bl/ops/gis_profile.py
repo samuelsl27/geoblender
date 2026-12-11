@@ -17,8 +17,9 @@ RF-028-10, RF-028-11, RF-028-25; plan 028 §5.5, P-1, P-2 y P-3; UI-04, UI-07, U
   (``gis.profiles.nearest_line``). Con cada cambio la traza se valida (``gis.profiles.validate_trace``) y el alzado se actualiza
   muestreando **en proceso** (P-1): las rejillas se leen **por ventana** —la caja de la traza más una celda,
   ``gis.profiles.trace_window``— y se guardan **por su hash** en :data:`CACHE` mientras la herramienta está abierta (P-2): una ventana
-  que ya cubre la traza no se vuelve a leer, y una mayor sustituye a la anterior. La traza provisional se dibuja en la planta en
-  **coordenadas locales** (ADR-0005) y el alzado lleva «Perfil provisional (sin guardar)» en su leyenda y en la barra de estado (UI-14).
+  que ya cubre la traza no se vuelve a leer, y una mayor sustituye a la anterior. La traza provisional se guarda en
+  **coordenadas locales** (ADR-0005) y se dibuja en la planta **entera y encima de todo** con cualquier encuadre: proyectada a píxeles
+  en float64 y pintada sin profundidad (:func:`paint_trace`; spec 028, T41), así que no la recorta la profundidad de la vista; el alzado lleva «Perfil provisional (sin guardar)» en su leyenda y en la barra de estado (UI-14).
 - **El cursor sobre el alzado** (T10; RF-028-11): al mover el ratón por la región del alzado (:func:`elevation_point`), ``bl.draw.profile.hover``
   dice la abscisa, X, Y y la cota de cada superficie en ese punto, y la planta lleva su **marca** sobre la traza (``TRACE.mark``). Los dos
   se quitan al salir del alzado, al cambiar la traza y al cerrar, y **nunca** entran en el perfil, en lo guardado ni en lo exportado
@@ -82,6 +83,7 @@ import numpy as np
 from bpy.props import BoolProperty, CollectionProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
 from bpy_extras import view3d_utils
 from gpu_extras.batch import batch_for_shader
+from mathutils import Matrix
 
 from ...core.errors import GeoblenderError
 from ...core.georef import GeoOrigin, local_to_world, world_to_local
@@ -138,8 +140,6 @@ PICK_FALLBACK_M = 10.0
 TRACE_COLOR = (1.0, 0.85, 0.25, 1.0)
 LINE_PX = 2.0
 POINT_PX = 7.0
-LIFT_M = 0.05
-"""Lo que se levanta la traza sobre las superficies (m) para que no la tapen."""
 MARK_COLOR = (1.0, 1.0, 1.0, 1.0)
 MARK_PX = 11.0
 """La marca en planta del cursor sobre el alzado (RF-028-11): un punto blanco mayor que los vértices."""
@@ -241,7 +241,8 @@ CACHE = GridCache()
 
 
 class _TraceDrawing:
-    """La traza provisional en las Vistas 3D (``POST_VIEW``, en locales float32 calculadas en float64; ADR-0005): uno a la vez."""
+    """La traza provisional en las Vistas 3D (``POST_VIEW``): sus vértices y la marca del cursor en locales float64 (ADR-0005), que
+    :func:`_draw_trace` proyecta a píxeles en cada región (T41); uno a la vez."""
 
     def __init__(self) -> None:
         self.handle: Any = None
@@ -258,8 +259,7 @@ class _TraceDrawing:
         if points is None or not len(points) or origin is None:
             self.local = None
             return
-        lifted = np.asarray(points, dtype=np.float64) + np.array((0.0, 0.0, LIFT_M))
-        self.local = world_to_local(lifted, origin).astype(np.float32)
+        self.local = world_to_local(np.asarray(points, dtype=np.float64), origin)
 
     def mark_at(self, point: np.ndarray | None) -> bool:
         """La marca del cursor en el punto absoluto ``point`` (X, Y, Z en float64) o ninguna (``None``); si cambió."""
@@ -267,8 +267,7 @@ class _TraceDrawing:
         if point is None or origin is None:
             changed, self.mark = self.mark is not None, None
             return changed
-        lifted = np.asarray(point, dtype=np.float64).reshape(1, 3) + np.array((0.0, 0.0, LIFT_M))
-        self.mark = world_to_local(lifted, origin).astype(np.float32)[0]
+        self.mark = world_to_local(np.asarray(point, dtype=np.float64).reshape(1, 3), origin)[0]
         return True
 
     def stop(self) -> None:
@@ -292,34 +291,62 @@ def _origin() -> GeoOrigin | None:
 
 
 def _draw_trace() -> None:
-    """El manejador ``POST_VIEW``: la traza, sus vértices y la marca del cursor."""
+    """El manejador ``POST_VIEW``: la traza, sus vértices y la marca del cursor, proyectados a píxeles de la región con su matriz
+    (``bl.draw.profile.plan_trace``) y pintados encima de todo (:func:`paint_trace`; T41). En el área del alzado los tapa su fondo
+    (``POST_PIXEL``, después)."""
     try:
         local, mark = TRACE.local, TRACE.mark
-        if local is None:
+        context = bpy.context
+        region, rv3d = context.region, context.region_data
+        if local is None or region is None or rv3d is None:
             return
-        region = bpy.context.region
-        state = gpu.state.blend_get()
-        gpu.state.blend_set("ALPHA")
-        try:
-            size = float(bpy.context.preferences.system.pixel_size)
-            if len(local) > 1:
-                shader = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
-                shader.uniform_float("viewportSize", (float(region.width), float(region.height)))
-                shader.uniform_float("lineWidth", LINE_PX * size)
-                shader.uniform_float("color", TRACE_COLOR)
-                batch_for_shader(shader, "LINE_STRIP", {"pos": [tuple(p) for p in local]}).draw(shader)
-            points = gpu.shader.from_builtin("POINT_UNIFORM_COLOR")
-            gpu.state.point_size_set(POINT_PX * size)
-            points.uniform_float("color", TRACE_COLOR)
-            batch_for_shader(points, "POINTS", {"pos": [tuple(p) for p in local]}).draw(points)
-            if mark is not None:
-                gpu.state.point_size_set(MARK_PX * size)
-                points.uniform_float("color", MARK_COLOR)
-                batch_for_shader(points, "POINTS", {"pos": [tuple(mark)]}).draw(points)
-        finally:
-            gpu.state.blend_set(state)
+        from ..draw import profile as drawn
+
+        size = (float(region.width), float(region.height))
+        shown = drawn.plan_trace(local, mark, np.array(rv3d.perspective_matrix), size)
+        paint_trace(shown, size, scale=float(context.preferences.system.pixel_size))
     except Exception:  # una traza por fotograma no ayuda a nadie
         LOGGER.debug("No se pudo dibujar la traza del perfil", exc_info=True)
+
+
+def paint_trace(shown: Any, size: Sequence[float], *, scale: float) -> None:
+    """Pinta la traza ``shown`` (un ``bl.draw.profile.PlanTrace``, en píxeles de la región de tamaño ``size``) **encima de todo**
+    (T41, hallazgo 1 del H3): en coordenadas normalizadas de la región con z = 0, con la identidad en lugar de las matrices de la vista
+    y sin prueba ni escritura de profundidad, así que ni el recorte en profundidad de la vista (``clip_start``, ``clip_end``) ni lo que
+    hay delante la cortan. Deja el estado de ``gpu`` como estaba."""
+    extent = np.array((float(size[0]), float(size[1])), dtype=np.float64)
+
+    def ndc(px: np.ndarray) -> list[tuple[float, float, float]]:
+        found = np.asarray(px, dtype=np.float64).reshape(-1, 2) / extent * 2.0 - 1.0
+        return [(float(x), float(y), 0.0) for x, y in found]
+
+    state = (gpu.state.depth_test_get(), gpu.state.depth_mask_get(), gpu.state.blend_get())
+    gpu.state.depth_test_set("NONE")
+    gpu.state.depth_mask_set(False)
+    gpu.state.blend_set("ALPHA")
+    try:
+        with gpu.matrix.push_pop(), gpu.matrix.push_pop_projection():
+            gpu.matrix.load_identity()
+            gpu.matrix.load_projection_matrix(Matrix.Identity(4))
+            if len(shown.segments):
+                shader = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
+                shader.uniform_float("viewportSize", (float(extent[0]), float(extent[1])))
+                shader.uniform_float("lineWidth", LINE_PX * scale)
+                shader.uniform_float("color", TRACE_COLOR)
+                batch_for_shader(shader, "LINES", {"pos": ndc(shown.segments)}).draw(shader)
+            points = gpu.shader.from_builtin("POINT_UNIFORM_COLOR")
+            if len(shown.vertices):
+                gpu.state.point_size_set(POINT_PX * scale)
+                points.uniform_float("color", TRACE_COLOR)
+                batch_for_shader(points, "POINTS", {"pos": ndc(shown.vertices)}).draw(points)
+            if shown.mark is not None:
+                gpu.state.point_size_set(MARK_PX * scale)
+                points.uniform_float("color", MARK_COLOR)
+                batch_for_shader(points, "POINTS", {"pos": ndc(shown.mark)}).draw(points)
+    finally:
+        gpu.state.depth_test_set(state[0])
+        gpu.state.depth_mask_set(state[1])
+        gpu.state.blend_set(state[2])
 
 
 # --- La disposición, las áreas y el ratón (sustituibles en las pruebas) ----------------------------------------------------------------
@@ -2344,6 +2371,6 @@ __all__ = ["AREA_COMMAND", "AreaResult", "CACHE", "CHOSEN", "DRAW_PROFILE", "GEO
            "GEOBLENDER_OT_gis_open_saved_profile", "GEOBLENDER_OT_gis_save_profile", "GridCache", "LineLayer", "OPEN_PROFILE", "OPEN_SAVED_PROFILE",
            "SAVE_PROFILE", "TRACE", "axis_layer_items", "axis_line_items", "chosen_surfaces", "classes", "close_all", "current_project", "draw_check",
            "draw_surfaces", "elevation_area", "elevation_point", "fill_surfaces", "in_version", "line_layers", "offered_surfaces", "open_layout",
-           "open_save_dialog", "pick_tolerance_m", "plan_point", "prepare_surfaces", "refresh_axes", "refresh_saved", "register", "remember_surfaces",
+           "open_save_dialog", "paint_trace", "pick_tolerance_m", "plan_point", "prepare_surfaces", "refresh_axes", "refresh_saved", "register", "remember_surfaces",
            "restore_layout", "running_tool", "save_unavailable", "saved_items", "saved_status_text", "saved_text", "section_items", "status_text",
            "surface_detail", "unregister", "view_ray"]

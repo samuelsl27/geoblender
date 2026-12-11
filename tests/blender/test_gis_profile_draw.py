@@ -21,6 +21,8 @@ norte, con trazas a −81° y a 0°.
   (plegada) y los rótulos de las líneas caben y no se pisan.
 - RF-028-09, D-9 (h; T40): la exageración se elige a la vista entre H = V, ×2, ×5 y ×10; la elegida se aplica y se rotula y, si con
   ella el perfil no cabe, manda el encuadre de la T34 (rotulado); el perfil, sus filas del CSV y sus bytes no cambian.
+- UI-07 (i; T41, hallazgo 1 del H3): la traza en planta sale entera en una vista en planta alejada, sea cual sea la cota de sus
+  vértices: se proyecta a píxeles en float64 y se pinta sin profundidad ni matrices de la vista.
 - Principio 8, S-2 (f): ``show`` pone un manejador ``POST_PIXEL`` (uno solo aunque se repita), ``hide`` lo quita y desactivar
   Geoblender lo quita también; solo se pinta en el área elegida.
 
@@ -491,6 +493,82 @@ class ProfileDrawTest(unittest.TestCase):
             self.assertEqual(list(paint.call_args.args[0]), list(built.items))
             self.assertEqual(paint.call_args.kwargs["scale"], 1.25)
             self.assertIs(draw.paint_region(area, region, scale=1.25), built)  # lo mismo, sin rehacerlo
+
+    # --- (i) La traza en planta, entera con cualquier encuadre (T41) ----------------------------------------------------------------
+
+    @staticmethod
+    def _ortho_plan_view(size: tuple[int, int], px_per_m: float, centre: tuple[float, float, float], clip_end: float) -> np.ndarray:
+        """La matriz de proyección por la de vista (``RegionView3D.perspective_matrix``) de una Vista 3D ortográfica en planta, como
+        la hace Blender: el ojo en el centro de la vista (``view_location``), ``px_per_m`` px por metro y, en profundidad, de
+        −``clip_end``/2 a ``clip_end``/2 alrededor del centro a lo largo de la mirada."""
+        width, height = size
+        window = np.diag([2.0 * px_per_m / width, 2.0 * px_per_m / height, -2.0 / clip_end, 1.0])
+        view = np.eye(4)
+        view[:3, 3] = -np.asarray(centre, dtype=np.float64)
+        return window @ view
+
+    def test_the_plan_trace_is_whole_with_any_framing(self) -> None:
+        """UI-07 (T41, hallazgo 1 del H3): en la vista en planta alejada del H3 (ortográfica, 0,37 px por metro) una traza de dos
+        vértices y 600 m sobre una superficie de cotas de 1.200 a 1.400 m (GeoOrigin con Z = 0) se dibujaba solo hasta la mitad. La
+        causa: era una línea 3D a la cota de la superficie, y la vista recorta en profundidad (en ortográfica, ±``clip_end``/2 alrededor
+        de su centro; con el de una Vista 3D nueva, 1.000 m, y el centro a 800 m, todo lo que pasa de 1.300 m). Ahora la traza se
+        proyecta a píxeles en float64 (``bl.draw.profile.plan_trace``): sus dos vértices caen dentro de la región, el tramo va de uno a
+        otro entero, y se pinta en coordenadas de la región con z = 0, sin matrices de la vista ni prueba ni escritura de profundidad.
+        En perspectiva, lo de detrás del ojo se recorta en el plano w = 0 y no sale nada fuera de una región ampliada. La traza y la
+        marca guardadas por la herramienta no cambian."""
+        draw, tool = self.draw, _module("bl.ops.gis_profile")
+        size = (1200, 800)
+        centre = (150.0, -40.0, 800.0)
+        matrix = self._ortho_plan_view(size, 0.37, centre, 1000.0)
+        angle = math.radians(-81.0)
+        local = np.array([[0.0, 0.0, 1200.0], [600.0 * math.cos(angle), 600.0 * math.sin(angle), 1400.0]])
+        mark = np.array([300.0 * math.cos(angle), 300.0 * math.sin(angle), 1300.0])
+        local_before, mark_before = local.tobytes(), mark.tobytes()
+        # La causa: con las matrices de la vista, el vértice lejano cae fuera de la profundidad que se dibuja (|z| > w).
+        clip = np.column_stack((local, np.ones(2))) @ matrix.T
+        self.assertLessEqual(abs(clip[0, 2]), clip[0, 3])
+        self.assertGreater(abs(clip[1, 2]), clip[1, 3])
+
+        shown = draw.plan_trace(local, mark, matrix, size)
+        self.assertEqual((local.tobytes(), mark.tobytes()), (local_before, mark_before))
+        expected = np.array([[size[0] / 2 + 0.37 * (x - centre[0]), size[1] / 2 + 0.37 * (y - centre[1])] for x, y, _z in local])
+        self.assertEqual(shown.vertices.shape, (2, 2))
+        np.testing.assert_allclose(shown.vertices, expected, atol=1e-9)
+        self.assertTrue(np.all((shown.vertices >= 0.0) & (shown.vertices <= np.array(size, dtype=np.float64))))
+        np.testing.assert_allclose(shown.segments, expected, atol=1e-9)  # un tramo, de un vértice al otro: entero
+        self.assertAlmostEqual(float(np.hypot(*(shown.segments[1] - shown.segments[0]))), 0.37 * 600.0, delta=1e-9)
+        np.testing.assert_allclose(shown.mark, expected.mean(axis=0), atol=1e-9)
+
+        # Se pinta encima de todo: z = 0 en las coordenadas de la región, la identidad por matrices, sin profundidad.
+        calls: list[tuple[str, list[tuple[float, ...]]]] = []
+        fake = mock.MagicMock()
+        fake.state.depth_test_get.return_value = "LESS_EQUAL"
+        fake.state.depth_mask_get.return_value = True
+        with mock.patch.object(tool, "gpu", fake), mock.patch.object(
+                tool, "batch_for_shader", side_effect=lambda shader, kind, content: calls.append((kind, content["pos"])) or mock.MagicMock()):
+            tool.paint_trace(shown, size, scale=1.0)
+        self.assertEqual([kind for kind, _pos in calls], ["LINES", "POINTS", "POINTS"])
+        for _kind, positions in calls:
+            ndc = np.array(positions, dtype=np.float64)
+            self.assertTrue(np.all(ndc[:, 2] == 0.0))
+            self.assertTrue(np.all(np.abs(ndc[:, :2]) <= 1.0))
+        np.testing.assert_allclose(np.array(calls[0][1])[:, :2], expected / np.array(size) * 2.0 - 1.0, atol=1e-6)
+        fake.matrix.load_identity.assert_called_once_with()
+        projection = fake.matrix.load_projection_matrix.call_args.args[0]
+        np.testing.assert_array_equal(np.array(projection), np.eye(4))
+        self.assertEqual(fake.state.depth_test_set.call_args_list, [mock.call("NONE"), mock.call("LESS_EQUAL")])
+        self.assertEqual(fake.state.depth_mask_set.call_args_list, [mock.call(False), mock.call(True)])
+
+        # En perspectiva, con el ojo entre los dos vértices: lo de detrás no se dibuja y nada sale lejos de la región.
+        perspective = np.array([[1.0, 0.0, 0.0, 0.0], [0.0, 1.5, 0.0, 0.0], [0.0, 0.0, -1.0, -0.2], [0.0, 0.0, -1.0, 0.0]])
+        behind = draw.plan_trace(np.array([[0.0, 0.0, -50.0], [0.0, 0.0, 50.0], [10.0, 5.0, -80.0]]), None, perspective, size)
+        self.assertEqual(behind.vertices.shape, (2, 2))  # el de z = 50 queda detrás del ojo
+        self.assertIsNone(behind.mark)
+        self.assertEqual(len(behind.segments) % 2, 0)
+        self.assertTrue(np.all(np.isfinite(behind.segments)))
+        reach = max(size) + 1e-6
+        self.assertTrue(np.all((behind.segments >= -reach) & (behind.segments <= np.array(size) + reach)))
+        self.assertEqual(len(behind.segments), 4)  # los dos tramos, cortados en el ojo o enteros, delante de él
 
 
 
